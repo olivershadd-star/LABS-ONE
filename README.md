@@ -8,7 +8,7 @@ LABS ONE est une groovebox portable à seize pads. Joue tes samples, charge **Mo
 
 1. Extrais le ZIP dans un dossier et lance `LabsOne.exe`.
 2. Ouvre `LABS-ONE-Demo.kicklab` et appuie sur **PLAY**. La démo associe samples et synthés sur plusieurs pads.
-3. En **PAD MODE**, sélectionne un pad et ouvre **TONE**. Choisis **Modular** ou **MS1**, puis valide par clic ou **Entrée**.
+3. En **PAD MODE**, sélectionne un pad et ouvre **TONE**. Choisis **Modular** ou **MS1** à gauche et le preset à droite, puis valide avec **OPEN** ou **Entrée**.
 4. Joue une note en **KEYBOARD**, puis passe en **STEP** pour la poser. En **SÉQ**, sélectionne un pas et utilise **HAUTEUR** et **P5** pour changer sa note.
 
 Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dossier `demo-kit` près du fichier de démo pour que le projet retrouve les sons.

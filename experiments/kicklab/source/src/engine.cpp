@@ -1075,12 +1075,13 @@ bool validTonePatch(const TonePatch& patch){
             return std::all_of(page.begin(),page.end(),[](double value){return std::isfinite(value)&&value>=0.&&value<=1.;});
         });
     if(patch.instrument!=ToneInstrument::Modular)return false;
-    if(patch.waveform<1||patch.waveform>4||patch.order<0||patch.order>=40320)return false;
-    for(const auto& slot:patch.slots){
-        if(slot.type!=0&&slot.type!=2&&slot.type!=3&&slot.type!=5)return false;
-        for(double value:slot.values)if(!std::isfinite(value)||value<0.||value>1.)return false;
-    }
-    return true;
+    if(patch.waveform<0||patch.waveform>5||patch.order<0||patch.order>=40320)return false;
+    const auto& g=patch.modular;
+    const auto in=[](double v,double lo,double hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
+    return in(g.inputDb,-24,24)&&in(g.outputDb,-24,24)&&in(g.attack,0,1)&&in(g.release,.01,4)&&
+           in(g.root,0,127)&&in(g.fm[0],.125,16)&&in(g.fm[1],0,12)&&in(g.fm[2],0,.95)&&
+           in(g.fm[3],.001,2)&&in(g.fm[4],.005,8)&&in(g.fm[5],0,1)&&in(g.fm[6],.005,8)&&
+           in(g.fm[7],0,1)&&in(g.fm[8],.005,8)&&in(g.fm[9],0,1)&&std::all_of(patch.slots.begin(),patch.slots.end(),validModularSlot);
 }
 }
 
@@ -1457,6 +1458,11 @@ void Engine::render(float* out){
     for(int p=0;p<Pads;++p){s.active[p]=impl->players[p]->isPlaying();s.progress[p]=impl->players[p]->progress();float current=impl->players[p]->outputPeak();updateMeter(current,s.trackPeaks[p],impl->trackMeterHold[p]);}
 }
 namespace {
+bool usesModularFields(const TonePatch& patch){
+    return patch.instrument==ToneInstrument::Modular&&(patch.waveform==0||patch.waveform==5||patch.source||patch.modular.inputDb!=0||patch.modular.outputDb!= -6||
+        patch.modular.attack!=0||patch.modular.release!=.12||patch.modular.root!=60||patch.modular.loop||patch.modular.legacyFm||
+        std::any_of(patch.slots.begin(),patch.slots.end(),[](const auto& slot){return !slot.fields.empty()||(slot.type!=0&&slot.type!=2&&slot.type!=3&&slot.type!=5);}));
+}
 void writeTonePatch(std::ostream& output,const TonePatch& patch){
     if(patch.instrument==ToneInstrument::Ms1){
         output<<6;
@@ -1464,14 +1470,27 @@ void writeTonePatch(std::ostream& output,const TonePatch& patch){
         output<<'\n';
         return;
     }
-    output<<patch.waveform<<' '<<patch.order<<'\n';
+    const bool extended=usesModularFields(patch);
+    if(extended)output<<"7 ";
+    output<<patch.waveform<<' '<<patch.order;
+    if(extended){
+        const auto& g=patch.modular;
+        output<<' '<<g.inputDb<<' '<<g.outputDb<<' '<<g.attack<<' '<<g.release<<' '<<g.root<<' '<<g.loop<<' '<<g.legacyFm;
+        for(double value:g.fm)output<<' '<<value;
+        output<<' '<<std::quoted(patch.source?modularSourceEncoding(*patch.source):std::string{});
+    }
+    output<<'\n';
     for(const auto& slot:patch.slots){
         output<<slot.type<<' '<<slot.bypass;
         for(double value:slot.values)output<<' '<<value;
+        if(extended){
+            output<<' '<<slot.fields.size();
+            for(float value:slot.fields)output<<' '<<value;
+        }
         output<<'\n';
     }
 }
-bool readTonePatch(std::istream& input,TonePatch& patch,bool allowMs1,bool allowPages){
+bool readTonePatch(std::istream& input,TonePatch& patch,bool allowMs1,bool allowPages,bool allowModularFields){
     if(!(input>>patch.waveform))return false;
     if(allowMs1&&patch.waveform==5){
         patch.waveform=1;
@@ -1487,10 +1506,30 @@ bool readTonePatch(std::istream& input,TonePatch& patch,bool allowMs1,bool allow
         for(auto& page:patch.ms1)for(auto& value:page)if(!(input>>value))return false;
         return validTonePatch(patch);
     }
+    const bool extended=allowModularFields&&patch.waveform==7;
+    if(extended&&!(input>>patch.waveform))return false;
+    if(!extended&&(patch.waveform<1||patch.waveform>4))return false;
     if(!(input>>patch.order))return false;
+    if(extended){
+        auto& g=patch.modular;
+        std::string source;
+        if(!(input>>g.inputDb>>g.outputDb>>g.attack>>g.release>>g.root>>g.loop>>g.legacyFm))return false;
+        for(auto& value:g.fm)if(!(input>>value))return false;
+        if(!(input>>std::quoted(source)))return false;
+        if(!source.empty()){
+            patch.source=decodeModularSource(std::move(source));
+            if(!patch.source)return false;
+        }
+    }
     for(auto& slot:patch.slots){
         if(!(input>>slot.type>>slot.bypass))return false;
         for(auto& value:slot.values)if(!(input>>value))return false;
+        if(extended){
+            size_t count=0;
+            if(!(input>>count)||(count!=0&&count!=ModularFieldCount))return false;
+            slot.fields.resize(count);
+            for(auto& value:slot.fields)if(!(input>>value))return false;
+        }
     }
     return validTonePatch(patch);
 }
@@ -1516,13 +1555,14 @@ bool Engine::save(const std::string& path,std::string& error){
                 pitches.emplace_back(seq,pad,step,sequence.drumEvents[pad][step].pitch);
         }
     const bool hasMs1=std::any_of(tones.begin(),tones.end(),[](const auto& tone){return std::get<2>(tone).instrument==ToneInstrument::Ms1;});
-    const bool newFormat=hasMs1||!pitches.empty();
+    const bool hasModularFields=std::any_of(tones.begin(),tones.end(),[](const auto& tone){return usesModularFields(std::get<2>(tone));});
+    const bool newFormat=hasModularFields||hasMs1||!pitches.empty();
     const bool writeToneSections=newFormat||!tones.empty();
     const bool hasHarmony=std::any_of(s.sequences.begin(),s.sequences.end(),[](const auto& sequence){return !sequence.harmony.empty();});
     const int keygroupCount=int(std::count_if(s.programs.begin(),s.programs.end(),[](const auto& program){return program.keyZones;}));
     const bool hasChordSettings=std::any_of(s.sequences.begin(),s.sequences.end(),[](const auto& sequence){return !sequence.chords.isDefault();});
     const bool hasSwing=std::any_of(s.sequences.begin(),s.sequences.end(),[](const auto& sequence){return sequence.swing!=50;});
-    std::ofstream f(std::filesystem::u8path(path));if(!f){error="Impossible d'enregistrer.";return false;}f<<std::setprecision(17)<<"KICKLAB "<<(hasMs1?23:newFormat?22:writeToneSections?21:hasSwing?20:hasChordSettings?19:keygroupCount?18:hasHarmony?17:16)<<'\n'<<s.tempo<<' '<<s.volume<<' '<<s.group<<' '<<s.selectedTrack<<'\n';
+    std::ofstream f(std::filesystem::u8path(path));if(!f){error="Impossible d'enregistrer.";return false;}f<<std::setprecision(17)<<"KICKLAB "<<(hasModularFields?24:hasMs1?23:newFormat?22:writeToneSections?21:hasSwing?20:hasChordSettings?19:keygroupCount?18:hasHarmony?17:16)<<'\n'<<s.tempo<<' '<<s.volume<<' '<<s.group<<' '<<s.selectedTrack<<'\n';
     const auto projectDirectory=std::filesystem::absolute(std::filesystem::u8path(path)).parent_path().lexically_normal();
     auto storedSamplePath=[&](const std::string& sample){
         if(!writeToneSections||sample.empty())return sample;
@@ -1586,7 +1626,8 @@ bool Engine::saveKit(const std::string& path,const std::string& sampleRoot,std::
     std::ofstream file(std::filesystem::u8path(path),std::ios::trunc);if(!file){error="Impossible d'enregistrer le kit.";return false;}
     const int toneCount=int(std::count_if(tones.begin(),tones.end(),[](const auto& patch){return bool(patch);}));
     const bool hasMs1=std::any_of(tones.begin(),tones.end(),[](const auto& patch){return patch&&patch->instrument==ToneInstrument::Ms1;});
-    file<<std::setprecision(17)<<"KICKKIT "<<(hasMs1?8:toneCount?6:programInfo.keyZones?5:4)<<'\n';
+    const bool hasModularFields=std::any_of(tones.begin(),tones.end(),[](const auto& patch){return patch&&usesModularFields(*patch);});
+    file<<std::setprecision(17)<<"KICKKIT "<<(hasModularFields?9:hasMs1?8:toneCount?6:programInfo.keyZones?5:4)<<'\n';
     file<<"COLOURS "<<int(programInfo.emptyPadColor)<<' '<<int(programInfo.padOffColor)<<' '<<int(programInfo.padOnColor)<<'\n';
     if(toneCount)file<<"ZONES "<<programInfo.keyZones<<'\n';
     if(programInfo.keyZones){
@@ -1608,8 +1649,8 @@ bool Engine::saveKit(const std::string& path,const std::string& sampleRoot,std::
 }
 bool Engine::openKit(const std::string& path,const std::string& sampleRoot,std::string& error){
     std::ifstream file(std::filesystem::u8path(path),std::ios::ate);
-    if(!file||file.tellg()>512*1024){error="Kit introuvable ou trop volumineux.";return false;}file.seekg(0);
-    std::string tag;int version=0;if(!(file>>tag>>version)||tag!="KICKKIT"||(version<1||version>8)){error="Fichier KICKKIT invalide.";return false;}
+    if(!file||file.tellg()>384*1024*1024){error="Kit introuvable ou trop volumineux.";return false;}file.seekg(0);
+    std::string tag;int version=0;if(!(file>>tag>>version)||tag!="KICKKIT"||(version<1||version>9)){error="Fichier KICKKIT invalide.";return false;}
     const auto root=std::filesystem::absolute(std::filesystem::u8path(sampleRoot)).lexically_normal();
     EmptyPadColorMode emptyMode=EmptyPadColorMode::Off;PadOffColorMode offMode=PadOffColorMode::Dim;PadOnColorMode onMode=PadOnColorMode::Velocity;
     if(version>=4){int empty=0,off=0,on=0;if(!(file>>tag>>empty>>off>>on)||tag!="COLOURS"||empty<0||empty>1||off<0||off>1||on<0||on>2){error="Modes de couleur KICKKIT invalides.";return false;}emptyMode=EmptyPadColorMode(empty);offMode=PadOffColorMode(off);onMode=PadOnColorMode(on);}
@@ -1638,7 +1679,7 @@ bool Engine::openKit(const std::string& path,const std::string& sampleRoot,std::
             for(int i=0;i<count;++i){
                 int pad=-1;
                 TonePatch patch;
-                if(!(file>>tag>>pad)||tag!="TONE"||pad<0||pad>=Pads||parsed[pad].tone||!readTonePatch(file,patch,version>=7,version>=8)){
+                if(!(file>>tag>>pad)||tag!="TONE"||pad<0||pad>=Pads||parsed[pad].tone||!readTonePatch(file,patch,version>=7,version>=8,version>=9)){
                     error="Patch Tone du kit invalide.";return false;
                 }
                 parsed[pad].tone=patch;
@@ -1729,12 +1770,12 @@ bool Engine::exportWav(const std::string& path,std::string& error,bool song){
     return true;
 }
 bool Engine::open(const std::string& path,std::string& error,const std::string& sampleRoot){
-    std::ifstream f(std::filesystem::u8path(path),std::ios::ate);if(!f||f.tellg()>4*1024*1024){error="Projet introuvable ou trop volumineux.";return false;}f.seekg(0);
+    std::ifstream f(std::filesystem::u8path(path),std::ios::ate);if(!f||f.tellg()>384*1024*1024){error="Projet introuvable ou trop volumineux.";return false;}f.seekg(0);
     std::string tag;int version;Snapshot s;
     for(int index=0;index<Programs;++index){s.programs[index].name=index<Groups?"Drum Program "+std::string(1,char('A'+index)):"Program "+std::to_string(index+1);s.programs[index].used=index<Groups;}
     for(int index=0;index<Sequences;++index){s.sequences[index].name="Sequence "+std::to_string(index+1);s.sequences[index].program=index<Groups?index:0;}
     std::vector<std::tuple<int,int,TonePatch>> tones;
-    if(!(f>>tag>>version>>s.tempo>>s.volume)||tag!="KICKLAB"||(version<1||version>23)||!std::isfinite(s.tempo)||!std::isfinite(s.volume)||s.tempo<40||s.tempo>240||s.volume<0||s.volume>1){error="Projet KICKLAB invalide.";return false;}
+    if(!(f>>tag>>version>>s.tempo>>s.volume)||tag!="KICKLAB"||(version<1||version>24)||!std::isfinite(s.tempo)||!std::isfinite(s.volume)||s.tempo<40||s.tempo>240||s.volume<0||s.volume>1){error="Projet KICKLAB invalide.";return false;}
     std::array<std::array<std::array<std::string,PadLayers>,Pads>,Programs> bankPaths{};std::array<std::array<PadEdit,Pads>,Programs> bankEdits{};
     std::array<std::array<std::array<int,PadLayers>,Pads>,Programs> velocityStart{},velocityEnd{};std::array<std::array<std::array<bool,PadLayers>,Pads>,Programs> reverse{};
     for(auto& program:velocityStart)for(auto& pad:program)pad.fill(1);for(auto& program:velocityEnd)for(auto& pad:program)pad.fill(127);
@@ -1828,7 +1869,7 @@ bool Engine::open(const std::string& path,std::string& error,const std::string& 
                 int program=-1,pad=-1;
                 TonePatch patch;
                 if(!(f>>tag>>program>>pad)||tag!="TONE"||program<0||program>=Programs||
-                   pad<0||pad>=Pads||!s.programs[program].used||seen[program][pad]||!readTonePatch(f,patch,version>=22,version>=23)){
+                   pad<0||pad>=Pads||!s.programs[program].used||seen[program][pad]||!readTonePatch(f,patch,version>=22,version>=23,version>=24)){
                     error="Patch Tone du projet invalide.";return false;
                 }
                 seen[program][pad]=true;

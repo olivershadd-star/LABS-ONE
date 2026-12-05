@@ -1,10 +1,20 @@
 #include "modular_tone.hpp"
 #include "engine.hpp"
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <charconv>
+#include "../vendor/AudIO/3rdparty/AudioFile.h"
 #include "Engine.h"
 #include "ms1_tone.hpp"
+#include "RackSchema.h"
+#include <iomanip>
+#include <sstream>
+#include <string_view>
 
 namespace lab {
+#include "modular_controls.inc"
+#include "modular_preset_io.inc"
 int toneSlotIdentity(const TonePatch& patch, int slot) {
     return anks::rackOrders()[size_t(patch.order)][size_t(slot)];
 }
@@ -36,6 +46,7 @@ struct ModularTone::Impl {
     static constexpr int VoiceCount = 4;
     std::unique_ptr<anks::PolyphonicEngine<VoiceCount>> engine;
     std::unique_ptr<Ms1Tone<VoiceCount>> ms1;
+    std::shared_ptr<const ModularSource> source;
     explicit Impl(ToneInstrument instrument){
         if(instrument==ToneInstrument::Ms1)ms1=std::make_unique<Ms1Tone<VoiceCount>>();
         else engine=std::make_unique<anks::PolyphonicEngine<VoiceCount>>();
@@ -74,7 +85,22 @@ ModularTone::~ModularTone() = default;
 void ModularTone::setPatch(const TonePatch& patch) {
     if(impl->ms1){impl->ms1->setPatch(patch.ms1);return;}
     auto& p = impl->engine->parameters;
-    p.waveform = patch.waveform;
+    p.waveform = patch.waveform==5?0:patch.waveform;
+    p.noSource=patch.waveform==5;
+    if(impl->source!=patch.source){
+        stop();
+        impl->source=patch.source;
+        impl->engine->sample=impl->source?&impl->source->sample:nullptr;
+    }
+    p.useSample=bool(patch.source);
+    p.loop=patch.modular.loop;
+    p.root=patch.modular.root;
+    p.inputDb=patch.modular.inputDb;
+    p.outputDb=patch.modular.outputDb;
+    p.attack=patch.modular.attack;
+    p.release=patch.modular.release;
+    const auto& fm=patch.modular.fm;
+    p.fm={patch.modular.legacyFm,fm[0],fm[1],fm[2],fm[3],fm[4],fm[5],fm[6],fm[7],fm[8],fm[9]};
     p.rack.enabled = true;
     p.rack.order = patch.order;
     for (size_t i = 0; i < patch.slots.size(); ++i) {
@@ -83,6 +109,14 @@ void ModularTone::setPatch(const TonePatch& patch) {
         anks::RackParameters module;
         module.type = slot.type;
         module.on = !slot.bypass;
+        if(!slot.fields.empty()){
+            auto& p=module;
+            const auto v=[&](size_t index){return slot.fields[index];};
+#include "modular_fields.inc"
+            p.on=!slot.bypass;
+            impl->engine->parameters.rack.modules[i]=p;
+            continue;
+        }
         module.mix = v[6];
         module.level = v[7] * 36. - 24.;
         switch (anks::ModuleType(slot.type)) {

@@ -963,10 +963,16 @@ public:
         selectPad(15);
         press(performanceButtonBox(1));
         if(surface.displays[0].module!=lab::DisplayModule::TonePicker)smokeFailed=true;
+        const bool hadPatch=bool(engine.tonePatch(15));
         press(toneChoiceBox(0));
+        if(surface.displays[0].module!=lab::DisplayModule::TonePicker||bool(engine.tonePatch(15))!=hadPatch)smokeFailed=true;
+        press(toneActionBox(1,2));
         if(!engine.tonePatch(15)){smokeFailed=true;return;}
         press(surfaceSoftButtonBox(1,2));
         if(surface.displays[0].slot!=6||surface.displays[1].slot!=6)smokeFailed=true;
+        press(toneActionBox(1,0));
+        setSurfaceQLink(1,0,1.);
+        if(engine.tonePatch(15)->slots[6].type==19)smokeFailed=true;
         key(VK_RETURN,0);
         setSurfaceQLink(0,0,.7);
         setSurfaceQLink(1,2,.4);
@@ -975,10 +981,15 @@ public:
         const auto patch=engine.tonePatch(15);
         if(!patch){smokeFailed=true;return;}
         const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,7)];
-        if(slot.type!=2||!slot.bypass||slot.values[0]!=.7||slot.values[6]!=.4)smokeFailed=true;
+        if(slot.type!=19||!slot.bypass||
+           std::abs(lab::modularControlRatio(slot,0,0)-.7)>.01||
+           std::abs(lab::modularControlRatio(slot,0,6)-.4)>.01)smokeFailed=true;
         selectPad(14);
         press(performanceButtonBox(1));
         key(VK_DOWN,0);
+        const bool beforeMs1=bool(engine.tonePatch(14));
+        press(toneListBox(1,1));
+        if(surface.displays[0].module!=lab::DisplayModule::TonePicker||bool(engine.tonePatch(14))!=beforeMs1)smokeFailed=true;
         key(VK_RETURN,0);
         const auto ms1=engine.tonePatch(14);
         if(!ms1||ms1->instrument!=lab::ToneInstrument::Ms1)smokeFailed=true;
@@ -997,6 +1008,8 @@ public:
         }
         press(performanceButtonBox(1));
         press(toneChoiceBox(2));
+        if(!engine.tonePatch(14))smokeFailed=true;
+        press(toneActionBox(1,2));
         if(engine.tonePatch(14)||!engine.tonePatch(15))smokeFailed=true;
     }
     void logSmoke(const std::string& message){

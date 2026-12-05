@@ -9,7 +9,7 @@ add_library(kicklab_engine STATIC
 target_include_directories(kicklab_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../upstream/0700-AAM/AudIO/AudIO/airwindows/src")
 target_include_directories(kicklab_engine PUBLIC src PRIVATE vendor/AudIO)
 target_link_libraries(kicklab_engine PUBLIC Threads::Threads)
-add_library(groovebox_modular STATIC src/modular_tone.cpp)
+add_library(groovebox_modular STATIC src/modular_tone.cpp src/tone_presets.cpp)
 target_compile_features(groovebox_modular PRIVATE cxx_std_20)
 target_include_directories(groovebox_modular PRIVATE vendor/Modular/src vendor/Modular/third_party/surge/include)
 target_compile_definitions(groovebox_modular PRIVATE FMT_HEADER_ONLY=1 SIMDE_UNAVAILABLE=1 _USE_MATH_DEFINES=1)

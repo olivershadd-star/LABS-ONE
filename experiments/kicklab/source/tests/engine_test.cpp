@@ -148,6 +148,76 @@ void testModularTone(const std::filesystem::path& dir){
     }
 }
 
+void testTonePresetCatalog(const std::filesystem::path& dir){
+    Engine engine;
+    std::string error;
+    for(int type=1;type<ModularModuleCount;++type){
+        auto slot=defaultModularSlot(type);
+        check(validModularSlot(slot)&&slot.fields.size()==ModularFieldCount,"Modular module defaults are incomplete");
+        check(std::strlen(modularModuleName(type))>0&&std::strlen(modularControlLabel(slot,0,0))>0,
+              "Modular module is missing its display controls");
+        setModularControl(slot,0,6,.35);
+        check(std::abs(modularControlRatio(slot,0,6)-.35)<.002,"Modular mix control does not round trip");
+        TonePatch patch;
+        patch.slots[0]=slot;
+        check(engine.setTonePatch(0,patch),"a Modular module was rejected");
+        const auto note=engine.pressMelody(0,62,60,106,16,false);
+        float output[Block*2]{};
+        engine.render(output);
+        check(std::all_of(std::begin(output),std::end(output),[](float sample){return std::isfinite(sample);}),
+              "a Modular module rendered invalid audio");
+        engine.releaseMelody(note);
+        engine.stop();
+    }
+    const auto& ms1=tonePresetNames(ToneInstrument::Ms1);
+    check(ms1.size()==51,"MS1 factory preset names are missing");
+    for(int index=0;index<int(ms1.size());++index)
+        check(engine.setTonePatch(1,factoryTonePreset(ToneInstrument::Ms1,index)),"a factory MS1 preset was rejected");
+
+    const auto waveFile=(dir/"preset-exciter.wav").u8string();
+    wav(waveFile,Rate,1,4096);
+    std::ifstream waveInput(std::filesystem::u8path(waveFile),std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(waveInput)),{});
+    const std::string alphabet=".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+";
+    std::string encoding=std::to_string(bytes.size())+".";
+    for(size_t bit=0;bit<bytes.size()*8;bit+=6){
+        unsigned digit=0;
+        for(unsigned offset=0;offset<6&&bit+offset<bytes.size()*8;++offset)
+            digit|=((static_cast<unsigned char>(bytes[(bit+offset)/8])>>((bit+offset)%8))&1u)<<offset;
+        encoding+=alphabet[digit];
+    }
+    const auto preset=(dir/"modular-preset.anksres").u8string();
+    {
+        std::ofstream file(std::filesystem::u8path(preset),std::ios::binary);
+        file<<"<ANKS3 audioBase64=\""<<encoding<<"\"><PARAM id=\"rack_on\" value=\"1\"/>"
+            "<PARAM id=\"sample\" value=\"1\"/><PARAM id=\"m1_kind\" value=\"14\"/>"
+            "<PARAM id=\"m1_gen_ratio\" value=\"4\"/><PARAM id=\"rack_order8\" value=\"800\"/></ANKS3>";
+    }
+    TonePatch imported;
+    check(importModularPreset(preset,imported,error),error.c_str());
+    check(imported.source&&imported.slots[0].type==14&&imported.slots[0].fields[104]==4&&imported.order==800,
+          "Modular creation lost its sample, module settings or rack order");
+    const auto recipe=(dir/"modular-chain.ankschain").u8string();
+    {
+        std::ofstream file(std::filesystem::u8path(recipe));
+        file<<"<ANKS_RECIPE schema=\"7\" kind=\"chain\"><PARAM id=\"m2_surge_kind\" value=\"19\"/>"
+            "<PARAM id=\"m2_sg_feedback\" value=\"0.8\"/></ANKS_RECIPE>";
+    }
+    auto chain=imported;
+    check(importModularPreset(recipe,chain,error)&&chain.source==imported.source&&
+          chain.slots[1].type==19&&std::abs(chain.slots[1].fields[131]-.8)<1e-6,
+          "Modular chain did not preserve the current excitation or map the Surge module");
+    check(engine.setTonePatch(0,imported),"the imported Modular patch could not be assigned");
+    const auto project=(dir/"modular-preset.kicklab").u8string();
+    check(engine.save(project,error),error.c_str());
+    engine.resetProject();
+    check(engine.open(project,error),error.c_str());
+    const auto restored=engine.tonePatch(0);
+    check(restored&&restored->source&&modularSourceEncoding(*restored->source)==encoding&&
+          restored->slots[0].fields==imported.slots[0].fields&&restored->order==800,
+          "the imported Modular patch was not restored by the project");
+}
+
 void testSampleImport(const std::filesystem::path& dir){
     const auto folder=dir/"XloopsX"/"Pack 140 BPM"/"20261128123456";
     std::filesystem::create_directories(folder);
@@ -910,6 +980,7 @@ int main(int argc,char**argv){try{
     auto dir=std::filesystem::absolute(argc>1?argv[1]:"test-output");std::filesystem::create_directories(dir);
     testSampleImport(dir);
     testModularTone(dir);
+    testTonePresetCatalog(dir);
     testSwingAndVariation(dir);
     testSamplingAndSong(dir);
     testSampleEditor(dir/"editor");

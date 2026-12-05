@@ -351,34 +351,66 @@ Box toneChoiceBox(int row)const{
     return {box.x+14,box.y+55+row*61,box.w-28,50};
 }
 
-void moveToneChoice(int delta){toneChoice=std::clamp(toneChoice+delta,0,int(toneChoices.size())-1);}
+int tonePresetChoice=0;
+int toneModuleChoice=-1;
+std::vector<std::filesystem::path> modularPresetFiles;
+static constexpr int ToneListRows=5;
 
-
-static const wchar_t* toneTypeName(int type){
-    switch(type){
-    case 2:return L"Filtre";
-    case 3:return L"Saturation";
-    case 5:return L"Délai";
-    default:return L"Vide";
+lab::ToneInstrument toneInstrumentChoice()const{
+    return toneChoice==1?lab::ToneInstrument::Ms1:lab::ToneInstrument::Modular;
+}
+bool canKeepTonePatch()const{
+    const auto patch=engine.tonePatch(surface.displays[0].pad);
+    return patch&&patch->instrument==toneInstrumentChoice();
+}
+int tonePresetCount()const{
+    if(toneChoice==2)return 0;
+    return int(lab::tonePresetNames(toneInstrumentChoice()).size())+int(canKeepTonePatch())+
+           (toneChoice==0?int(modularPresetFiles.size()):0);
+}
+std::wstring tonePresetName(int index)const{
+    if(canKeepTonePatch()){
+        if(index==0)return L"Patch actuel du pad";
+        --index;
     }
+    const auto& names=lab::tonePresetNames(toneInstrumentChoice());
+    if(index<int(names.size()))return wide(names[index]);
+    return modularPresetFiles[index-int(names.size())].stem().wstring();
+}
+void selectToneInstrument(int index){
+    index=std::clamp(index,0,int(toneChoices.size())-1);
+    if(index!=toneChoice){toneChoice=index;tonePresetChoice=0;}
+}
+int toneListFirst(int cursor,int count)const{return std::clamp(cursor-2,0,std::max(0,count-ToneListRows));}
+Box toneListBox(int display,int row)const{
+    const auto box=surfaceDisplayBox(display);
+    return {box.x+14,box.y+55+row*36,box.w-28,32};
+}
+void moveToneChoice(int display,int delta){
+    if(display==0)selectToneInstrument(toneChoice+delta);
+    else if(tonePresetCount()>0)tonePresetChoice=std::clamp(tonePresetChoice+delta,0,tonePresetCount()-1);
 }
 
-static const wchar_t* toneParameterLabel(int type,int control){
-    static constexpr const wchar_t* filter[]={L"Fréquence",L"Résonance",L"Mode",L"Vitesse LFO",L"Profondeur LFO",L"Forme LFO",L"Mix",L"Sortie dB"};
-    static constexpr const wchar_t* saturation[]={L"Drive",L"Couleur",L"Type",L"",L"",L"",L"Mix",L"Sortie dB"};
-    static constexpr const wchar_t* delay[]={L"Temps",L"Feedback",L"Largeur",L"Saturation",L"",L"",L"Mix",L"Sortie dB"};
-    return type==2?filter[control]:type==3?saturation[control]:type==5?delay[control]:L"";
-}
-
-static lab::ToneSlot defaultToneSlot(int type){
-    lab::ToneSlot slot;
-    slot.type=type;
-    slot.values[6]=.8;
-    slot.values[7]=2./3.;
-    if(type==2)slot.values={std::log(200.)/std::log(600.),.018,0.,.466,0.,0.,.8,2./3.};
-    if(type==3)slot.values={1./6.,std::log(200.)/std::log(600.),0.,0.,0.,0.,.8,2./3.};
-    if(type==5)slot.values={.12,.315,0.,0.,0.,0.,.35,2./3.};
-    return slot;
+void browseModularPreset(){
+    std::array<wchar_t,32768> selectedFile{};
+    auto initial=(base/L"presets"/L"Modular").wstring();
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize=sizeof(dialog);
+    dialog.hwndOwner=window;
+    dialog.lpstrFile=selectedFile.data();
+    dialog.nMaxFile=DWORD(selectedFile.size());
+    dialog.lpstrInitialDir=initial.c_str();
+    dialog.lpstrFilter=L"Presets Modular (*.anksres;*.ankschain)\0*.anksres;*.ankschain\0\0";
+    dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST;
+    if(!GetOpenFileNameW(&dialog))return;
+    std::filesystem::path path(selectedFile.data());
+    auto found=std::find(modularPresetFiles.begin(),modularPresetFiles.end(),path);
+    if(found==modularPresetFiles.end()){
+        modularPresetFiles.push_back(std::move(path));
+        found=modularPresetFiles.end()-1;
+    }
+    tonePresetChoice=int(canKeepTonePatch())+int(lab::tonePresetNames(lab::ToneInstrument::Modular).size())+
+                     int(found-modularPresetFiles.begin());
 }
 
 Box toneActionBox(int display,int action)const{
@@ -390,6 +422,17 @@ void showSurfaceTone(){
     sequencerView=false;
     const auto patch=engine.tonePatch(selected);
     toneChoice=patch&&patch->instrument==lab::ToneInstrument::Ms1?1:0;
+    tonePresetChoice=0;
+    toneModuleChoice=-1;
+    std::error_code ec;
+    for(std::filesystem::directory_iterator it(base/L"presets"/L"Modular",ec),end;it!=end&&!ec;it.increment(ec)){
+        const auto& file=*it;
+        if(!file.is_regular_file(ec))continue;
+        const auto ext=file.path().extension();
+        if((ext==L".anksres"||ext==L".ankschain")&&
+           std::find(modularPresetFiles.begin(),modularPresetFiles.end(),file.path())==modularPresetFiles.end())
+            modularPresetFiles.push_back(file.path());
+    }
     for(int display=0;display<2;++display)
         surface.bindDisplay(display,lab::DisplayModule::TonePicker,selected,0);
     surface.focusDisplay(0);
@@ -410,6 +453,8 @@ void selectToneSlot(int slot,bool move=false){
             if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
         }
     }
+    if(binding.slot!=slot)for(auto& screen:surface.displays)screen.page=0;
+    toneModuleChoice=-1;
     for(auto& screen:surface.displays)if(screen.module==lab::DisplayModule::Tone)screen.slot=slot;
 }
 
@@ -421,11 +466,24 @@ void chooseSurfaceTone(){
         status=L"Source du pad "+padName(pad)+L" : sample.";
         return;
     }
-    const auto device=toneChoice==0?lab::ToneInstrument::Modular:lab::ToneInstrument::Ms1;
-    auto patch=engine.tonePatch(pad);
-    if(!patch||patch->instrument!=device){
-        patch=lab::TonePatch{};
-        patch->instrument=device;
+    const auto device=toneInstrumentChoice();
+    const bool keep=canKeepTonePatch();
+    if(!(keep&&tonePresetChoice==0)){
+        const int chosen=tonePresetChoice-int(keep);
+        const auto& presets=lab::tonePresetNames(device);
+        lab::TonePatch patch;
+        if(chosen<int(presets.size()))patch=lab::factoryTonePreset(device,chosen);
+        else {
+            const int index=chosen-int(presets.size());
+            if(index<0||index>=int(modularPresetFiles.size()))return;
+            const auto& path=modularPresetFiles[index];
+            if(keep)patch=*engine.tonePatch(pad);
+            std::string error;
+            if(!lab::importModularPreset(path.u8string(),patch,error)){
+                status=wide(error);
+                return;
+            }
+        }
         if(!engine.setTonePatch(pad,patch))return;
         markProjectDirty();
     }
@@ -435,25 +493,37 @@ void chooseSurfaceTone(){
     surface.focusDisplay(0);
 }
 
+void applyToneModule(){
+    const auto& binding=surface.displays[0];
+    auto patch=engine.tonePatch(binding.pad);
+    if(!patch||toneModuleChoice<0)return;
+    auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
+    if(slot.type!=toneModuleChoice){
+        slot=lab::defaultModularSlot(toneModuleChoice);
+        for(auto& screen:surface.displays)screen.page=0;
+        if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+    }
+    toneModuleChoice=-1;
+}
+
 void toneAction(int display,int action){
     const auto& binding=surface.displays[display];
     auto patch=engine.tonePatch(binding.pad);
     if(!patch||patch->instrument==lab::ToneInstrument::Ms1)return;
     auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
     if(display==0){
-        if(action==0){
-            showSurfaceTone();
+        if(action==0){showSurfaceTone();return;}
+        if(action==1){
+            if(patch->source||patch->modular.legacyFm){patch->source.reset();patch->modular.legacyFm=false;patch->waveform=1;}
+            else patch->waveform=(patch->waveform+1)%6;
+        }
+        if(action==2){
+            const int page=(binding.page+1)%lab::modularControlPages(slot.type);
+            for(auto& screen:surface.displays)screen.page=page;
             return;
         }
-        if(action==1)patch->waveform=patch->waveform%4+1;
-        if(action==2){
-            const bool clean=patch->waveform==2;
-            *patch=lab::TonePatch{};
-            if(!clean){patch->waveform=2;patch->slots[0]=defaultToneSlot(2);patch->slots[1]=defaultToneSlot(5);}
-            selectToneSlot(0);
-        }
     }else{
-        if(action==0)slot=defaultToneSlot(slot.type==0?2:slot.type==2?3:slot.type==3?5:0);
+        if(action==0){toneModuleChoice=slot.type;surface.focusDisplay(1);return;}
         if(action==1&&slot.type)slot.bypass=!slot.bypass;
         if(action==2){selectToneSlot((binding.slot+1)%8,true);return;}
     }
@@ -1086,6 +1156,7 @@ void showSurfaceBrowser(int display){
 void closeSurfaceModule(){
     const int display=surface.focusedDisplay;
     const auto module=surface.displays[display].module;
+    if(module==lab::DisplayModule::Tone&&toneModuleChoice>=0){toneModuleChoice=-1;return;}
     if(module==lab::DisplayModule::Tone||module==lab::DisplayModule::TonePicker){showSurfaceHome();return;}
 
     if(surface.displays[display].module==lab::DisplayModule::Browser){
@@ -1131,7 +1202,15 @@ void handleAutomationCommand(bool clear){
 void setSurfaceQLink(int display,int knob,double ratio){
     if(display<0||display>=lab::SurfaceDisplays||knob<0||knob>=lab::SurfaceQLinks)return;
     auto& binding=surface.displays[display];ratio=std::clamp(ratio,0.,1.);if(binding.module==lab::DisplayModule::Sample){setSurfaceProgramRatio(display,knob,ratio);return;}
-    if(binding.module==lab::DisplayModule::TonePicker){toneChoice=int(std::lround(2*ratio));return;}
+    if(binding.module==lab::DisplayModule::TonePicker){
+        if(display==0)selectToneInstrument(int(std::lround(2*ratio)));
+        else if(tonePresetCount()>0)tonePresetChoice=int(std::lround((tonePresetCount()-1)*ratio));
+        return;
+    }
+    if(binding.module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+        toneModuleChoice=int(std::lround((lab::ModularModuleCount-1)*ratio));
+        return;
+    }
     if(binding.module==lab::DisplayModule::Tone){
         auto patch=engine.tonePatch(binding.pad);
         if(patch){
@@ -1144,8 +1223,8 @@ void setSurfaceQLink(int display,int knob,double ratio){
             }
             auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
             const int control=display*4+knob;
-            if(*toneParameterLabel(slot.type,control)){
-                slot.values[control]=ratio;
+            if(*lab::modularControlLabel(slot,binding.page,control)){
+                lab::setModularControl(slot,binding.page,control,ratio);
                 if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
             }
         }
@@ -1188,7 +1267,11 @@ void setSurfaceQLink(int display,int knob,double ratio){
 void turnSurfaceQLink(int display,int knob,int delta){
     if(display<0||display>=lab::SurfaceDisplays||knob<0||knob>=lab::SurfaceQLinks||!delta)return;
     auto& binding=surface.displays[display];
-    if(binding.module==lab::DisplayModule::TonePicker){moveToneChoice(delta);return;}
+    if(binding.module==lab::DisplayModule::TonePicker){moveToneChoice(display,delta);return;}
+    if(binding.module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+        toneModuleChoice=std::clamp(toneModuleChoice+delta,0,lab::ModularModuleCount-1);
+        return;
+    }
     if(binding.module==lab::DisplayModule::Tone){
         const auto patch=engine.tonePatch(binding.pad);
         if(patch){
@@ -1201,11 +1284,8 @@ void turnSurfaceQLink(int display,int knob,int delta){
             }
             const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
             const int control=display*4+knob;
-            double step=.01;
-            if(slot.type==2&&control==2)step=.25;
-            if(slot.type==2&&control==5)step=1.;
-            if(slot.type==3&&control==2)step=.5;
-            setSurfaceQLink(display,knob,slot.values[control]+delta*step);
+            const auto step=lab::modularControlStep(slot,binding.page,control);
+            setSurfaceQLink(display,knob,lab::modularControlRatio(slot,binding.page,control)+delta*step);
         }
         return;
     }
@@ -1319,7 +1399,15 @@ void selectSurfaceMenu(int item){
 
 void moveSurfaceMenu(int dx,int dy){
     const auto module=surface.displays[surface.focusedDisplay].module;
-    if(module==lab::DisplayModule::TonePicker){moveToneChoice(dx+dy);return;}
+    if(module==lab::DisplayModule::TonePicker){
+        if(dx)surface.focusDisplay(dx>0?1:0);
+        if(dy)moveToneChoice(surface.focusedDisplay,dy);
+        return;
+    }
+    if(module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+        toneModuleChoice=std::clamp(toneModuleChoice+dx+dy,0,lab::ModularModuleCount-1);
+        return;
+    }
     if(module==lab::DisplayModule::Tone){
         if(dx)toneControl=std::clamp(toneControl+dx,0,3);
         if(dy)turnSurfaceQLink(surface.focusedDisplay,toneControl,-dy);
@@ -1357,7 +1445,11 @@ void moveSurfaceMenu(int dx,int dy){
 
 void turnSurfaceMenu(int delta){
     if(!delta)return;const auto module=surface.displays[surface.focusedDisplay].module;
-    if(module==lab::DisplayModule::TonePicker){moveToneChoice(delta);return;}
+    if(module==lab::DisplayModule::TonePicker){moveToneChoice(surface.focusedDisplay,delta);return;}
+    if(module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+        toneModuleChoice=std::clamp(toneModuleChoice+delta,0,lab::ModularModuleCount-1);
+        return;
+    }
     if(module==lab::DisplayModule::Tone){
         selectToneSlot(surface.displays[surface.focusedDisplay].slot+delta,surface.shift);
         return;
@@ -1395,6 +1487,7 @@ void activateSurfaceMenu(){
     if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::TonePicker){chooseSurfaceTone();return;}
 
     if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
+        if(toneModuleChoice>=0){applyToneModule();return;}
         if(surfaceIsMs1(surface.focusedDisplay)){ms1Bank=1-ms1Bank;return;}
         if(engine.tonePatch(surface.displays[surface.focusedDisplay].pad))toneAction(1,surface.shift?1:0);
         else showSurfaceTone();
@@ -1458,7 +1551,9 @@ bool surfaceWheel(int x,int y,int delta){
                     return true;
                 }
         }
-        if(surface.displays[display].module==lab::DisplayModule::TonePicker)moveToneChoice(-delta);
+        if(surface.displays[display].module==lab::DisplayModule::Tone&&toneModuleChoice>=0)
+            toneModuleChoice=std::clamp(toneModuleChoice-delta,0,lab::ModularModuleCount-1);
+        else if(surface.displays[display].module==lab::DisplayModule::TonePicker)moveToneChoice(display,-delta);
         else if(surface.displays[display].module==lab::DisplayModule::Menu)turnSurfaceMenu(delta);
         else if(surface.displays[display].module==lab::DisplayModule::Browser)moveSurfaceBrowserSelection(display,-delta);
         else if(surface.displays[display].module==lab::DisplayModule::Chords)turnSurfaceMenu(-delta);
@@ -1488,8 +1583,26 @@ bool surfaceClick(int x,int y,bool right){
         surface.focusDisplay(display);
         auto& binding=surface.displays[display];
         if(binding.module==lab::DisplayModule::TonePicker){
-            if(display==0)for(int row=0;row<int(toneChoices.size());++row)
-                if(toneChoiceBox(row).contains(x,y)){toneChoice=row;chooseSurfaceTone();return true;}
+            if(display==0){
+                for(int row=0;row<int(toneChoices.size());++row)
+                    if(toneChoiceBox(row).contains(x,y)){selectToneInstrument(row);return true;}
+            }else{
+                if(toneActionBox(1,2).contains(x,y)){chooseSurfaceTone();return true;}
+                if(toneChoice==0&&toneActionBox(1,0).contains(x,y)){browseModularPreset();return true;}
+                const int count=tonePresetCount(),first=toneListFirst(tonePresetChoice,count);
+                for(int row=0;row<ToneListRows&&first+row<count;++row)
+                    if(toneListBox(1,row).contains(x,y)){tonePresetChoice=first+row;return true;}
+            }
+            return true;
+        }
+        if(binding.module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+            if(display==1){
+                if(toneActionBox(1,0).contains(x,y)){toneModuleChoice=-1;return true;}
+                if(toneActionBox(1,2).contains(x,y)){applyToneModule();return true;}
+                const int first=toneListFirst(toneModuleChoice,lab::ModularModuleCount);
+                for(int row=0;row<ToneListRows;++row)
+                    if(toneListBox(1,row).contains(x,y)){toneModuleChoice=first+row;return true;}
+            }
             return true;
         }
         if(surfaceIsMs1(display)){
@@ -1873,8 +1986,8 @@ void paintSurfaceKnob(HDC dc,int display,int knob,const lab::Snapshot& snapshot)
             }else{
             const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
             const int parameter=display*4+knob;
-            ratio=slot.values[parameter];
-            assigned=*toneParameterLabel(slot.type,parameter)!=0;
+            ratio=lab::modularControlRatio(slot,binding.page,parameter);
+            assigned=*lab::modularControlLabel(slot,binding.page,parameter)!=0;
             }
         }
     }
@@ -1925,12 +2038,31 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
     round(dc,box,RGB(9,18,22),focused?accent:RGB(34,48,57));
     const auto& binding=surface.displays[display];
     if(binding.module==lab::DisplayModule::TonePicker){
-        const auto patch=engine.tonePatch(binding.pad);
-        const auto loaded=patch?(patch->instrument==lab::ToneInstrument::Ms1?L"MS1":L"Modular"):L"Sample";
-        text(dc,{box.x+14,box.y+9,box.w-28,24},L"TONE  ·  PAD "+padName(binding.pad),12,focused?accent:muted,FW_SEMIBOLD);
-        if(display==0)for(int row=0;row<int(toneChoices.size());++row)
-            button(dc,toneChoiceBox(row),toneChoices[row],row==toneChoice);
-        else text(dc,{box.x+14,box.y+55,box.w-28,35},L"Source actuelle · "+std::wstring(loaded),13,ink);
+        const auto heading=display?L"PRESETS  ·  "+toneChoices[toneChoice]:L"TONE  ·  PAD "+padName(binding.pad);
+        text(dc,{box.x+14,box.y+9,box.w-28,24},heading,12,focused?accent:muted,FW_SEMIBOLD);
+        if(display==0){
+            for(int row=0;row<int(toneChoices.size());++row)
+                button(dc,toneChoiceBox(row),toneChoices[row],row==toneChoice);
+        }else{
+            const int count=tonePresetCount();
+            const int first=toneListFirst(tonePresetChoice,count);
+            for(int row=0;row<ToneListRows&&first+row<count;++row)
+                button(dc,toneListBox(1,row),tonePresetName(first+row),first+row==tonePresetChoice);
+            if(toneChoice==0)button(dc,toneActionBox(1,0),L"Parcourir…");
+            button(dc,toneActionBox(1,2),toneChoice==2?L"RETIRER":L"OPEN");
+        }
+        return;
+    }
+    if(binding.module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
+        const auto title=L"MODULAR  ·  SLOT "+number(binding.slot+1);
+        text(dc,{box.x+14,box.y+9,box.w-28,24},title,12,focused?accent:muted,FW_SEMIBOLD);
+        if(display==1){
+            const int first=toneListFirst(toneModuleChoice,lab::ModularModuleCount);
+            for(int row=0;row<ToneListRows;++row)
+                button(dc,toneListBox(1,row),wide(lab::modularModuleName(first+row)),first+row==toneModuleChoice);
+            button(dc,toneActionBox(1,0),L"Annuler");
+            button(dc,toneActionBox(1,2),L"CHOISIR");
+        }
         return;
     }
     if(binding.module==lab::DisplayModule::Tone){
@@ -1964,24 +2096,24 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
             return;
         }
         const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
-        text(dc,{box.x+14,box.y+40,box.w-28,24},L"Slot "+number(binding.slot+1)+L" · "+toneTypeName(slot.type)+(slot.bypass?L" · Bypass":L""),11,ink);
+        text(dc,{box.x+14,box.y+40,box.w-28,24},L"Slot "+number(binding.slot+1)+L" · "+wide(lab::modularModuleName(slot.type))+(slot.bypass?L" · Bypass":L""),11,ink);
         for(int knob=0;knob<4;++knob){
             const int parameter=display*4+knob;
-            const auto* label=toneParameterLabel(slot.type,parameter);
+            const auto* label=lab::modularControlLabel(slot,binding.page,parameter);
             if(!*label)continue;
             const int y=box.y+71+knob*41;
             const bool current=focused&&toneControl==knob;
             fill(dc,{box.x+14,y,box.w-28,35},RGB(18,31,35));
             text(dc,{box.x+24,y,44,35},L"P"+number(parameter+1),10,current?ink:accent,FW_SEMIBOLD);
-            text(dc,{box.x+68,y,210,35},label,11,ink);
-            const auto value=parameter==7?decimal(slot.values[parameter]*36.-24.,1)+L" dB":decimal(slot.values[parameter]*100.,0)+L" %";
+            text(dc,{box.x+68,y,210,35},wide(label),11,ink);
+            const auto value=wide(lab::modularControlValue(slot,binding.page,parameter));
             text(dc,{box.x+290,y,box.w-316,35},value,11,ink,FW_SEMIBOLD,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
         }
-        static const std::array<const wchar_t*,4> waves={L"Sinus",L"Triangle",L"Dent de scie",L"Carré"};
+        static const std::array<const wchar_t*,6> waves={L"Impact",L"Sinus",L"Triangle",L"Dent de scie",L"Carré",L"Sans source"};
         if(display==0){
             button(dc,toneActionBox(0,0),L"Choix TONE");
-            button(dc,toneActionBox(0,1),waves[patch->waveform-1]);
-            button(dc,toneActionBox(0,2),patch->waveform==2?L"Preset · Sinus":L"Preset · Écho");
+            button(dc,toneActionBox(0,1),patch->modular.legacyFm?L"FM historique":patch->source?L"Audio intégré":waves[patch->waveform]);
+            button(dc,toneActionBox(0,2),L"Paramètres "+number(binding.page+1)+L"/"+number(lab::modularControlPages(slot.type)));
         }else{
             button(dc,toneActionBox(1,0),L"Type");
             button(dc,toneActionBox(1,1),slot.bypass?L"Activer":L"Bypass");
@@ -2311,7 +2443,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
 
 std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot)const{
     const auto module=surface.displays[display].module;
-    if(module==lab::DisplayModule::TonePicker)return L"";
+    if(module==lab::DisplayModule::TonePicker)return display==1&&soft==3?L"OPEN":L"";
     if(module==lab::DisplayModule::Tone){
         const auto patch=engine.tonePatch(surface.displays[display].pad);
         if(!patch)return L"";
@@ -2351,6 +2483,7 @@ std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot
 
 void activateSurfaceSoft(int display,int soft,int bank=-1){
     display=std::clamp(display,0,1);soft=std::clamp(soft,0,3);surface.focusDisplay(display);auto module=surface.displays[display].module;if(bank>=0){if(module==lab::DisplayModule::PadMixer)padMixerBank=std::clamp(bank,0,1);else mixerBank=std::clamp(bank,0,1);}
+    if(module==lab::DisplayModule::TonePicker){if(display==1&&soft==3)chooseSurfaceTone();return;}
     if(module==lab::DisplayModule::Tone){selectToneSlot(display*4+soft,surface.shift);return;}
     if(module==lab::DisplayModule::Mixer){showSurfaceMixer();const int track=mixerTrackFor(display,soft);selectTrack(track);if(surface.shift)toggleTrackArm(track);status=L"Track "+number(track+1)+(surface.shift?L" : armement basculé.":L" sélectionnée dans le Mixer.");return;}
     if(module==lab::DisplayModule::PadMixer){showSurfacePadMixer();const int pad=padMixerPadFor(display,soft);selectPad(pad);if(surface.shift)toggleProgramPadMute(pad);status=L"Pad "+padName(pad)+(surface.shift?L" : mute basculé.":L" sélectionné dans le Pad Mixer.");return;}
