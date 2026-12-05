@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["labs-one-v*"]
 
 permissions:
   contents: read
@@ -46,3 +47,25 @@ jobs:
           $log = "build/incremental-port/Release/labs-one-smoke.log"
           if (Test-Path $log) { Get-Content $log }
           if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/labs-one-v')
+    needs: windows-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LABS-ONE-Windows-x64
+          path: LABS-ONE-Windows-x64
+      - name: Publish portable Windows ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          zip -qr LABS-ONE-Windows-x64.zip LABS-ONE-Windows-x64
+          gh release create "$RELEASE_TAG" LABS-ONE-Windows-x64.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "LABS ONE ${RELEASE_TAG#labs-one-}" \
+            --notes "Version portable Windows x64. Le ZIP contient LabsOne.exe, un projet de démo, ses samples et le mode d’emploi."

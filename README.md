@@ -1,12 +1,22 @@
 # LABS ONE
 
-Groovebox Windows x64 dérivée de KICK. Les seize pads peuvent jouer des samples ou des instruments TONE. Modular et MS1 sont intégrés dans la même application. Le séquenceur, le mixeur et l’export WAV partagent ces sources.
+**[Télécharger la dernière version pour Windows x64](https://github.com/olivershadd-star/LABS-ONE/releases/latest/download/LABS-ONE-Windows-x64.zip)** · [Versions et notes de publication](https://github.com/olivershadd-star/LABS-ONE/releases)
 
-[Mode d’emploi et compilation](LABS-ONE.md)
+LABS ONE est une groovebox portable à seize pads. Joue tes samples, charge **Modular** ou **MS1** dans **TONE**, construis ton morceau pas par pas et exporte-le en WAV.
 
-## Projets autonomes
+## Démarrer
 
-- [MODULAR](https://github.com/olivershadd-star/MODULAR)
-- [MS1](https://github.com/olivershadd-star/MS1)
+1. Extrais le ZIP dans un dossier et lance `LabsOne.exe`.
+2. Ouvre `LABS-ONE-Demo.kicklab` et appuie sur **PLAY**. La démo associe samples et synthés sur plusieurs pads.
+3. En **PAD MODE**, sélectionne un pad et ouvre **TONE**. Choisis **Modular** ou **MS1**, puis valide par clic ou **Entrée**.
+4. Joue une note en **KEYBOARD**, puis passe en **STEP** pour la poser. En **SÉQ**, sélectionne un pas et utilise **HAUTEUR** et **P5** pour changer sa note.
 
-Cette base reprend le commit Groovebox `4977478`. Les sources utilisées par la compilation intégrée et les notices de provenance figurent dans `experiments/kicklab/source/vendor/`.
+Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dossier `demo-kit` près du fichier de démo pour que le projet retrouve les sons.
+
+[Mode d’emploi complet](LABS-ONE.md), avec les commandes des deux écrans, les huit pages de MS1, le rack Modular, le retour à un sample et l’export WAV.
+
+## Sources et versions
+
+LABS ONE reprend Groovebox, dérivée de KICK. Les versions autonomes de [Modular](https://github.com/olivershadd-star/MODULAR) et [MS1](https://github.com/olivershadd-star/MS1) vivent dans leurs propres dépôts. Les sources intégrées et les notices sont dans [vendor](experiments/kicklab/source/vendor).
+
+Le [guide de compilation](LABS-ONE.md#compilation) explique comment construire LABS ONE. Un tag `labs-one-vX.Y.Z` déclenche le build Windows, les tests du moteur et de l’interface, puis la publication du ZIP. Le lien en haut de ce README pointe vers la dernière version publiée.
