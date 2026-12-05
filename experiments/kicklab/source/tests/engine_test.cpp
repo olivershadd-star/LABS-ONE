@@ -70,7 +70,15 @@ void testModularTone(const std::filesystem::path& dir){
     engine.setTrackMute(15,false);
     TonePatch ms1;
     ms1.instrument=ToneInstrument::Ms1;
-    ms1.ms1[4]=.85;
+    ms1.ms1[Ms1Osc][12]=.7;
+    ms1.ms1[Ms1Sources][1]=.15;
+    ms1.ms1[Ms1Filters][1]=.85;
+    ms1.ms1[Ms1Envelopes][5]=.32;
+    ms1.ms1[Ms1Lfo][5]=.42;
+    ms1.ms1[Ms1Routes][0]=.2;
+    ms1.ms1[Ms1Routes][2]=.7;
+    ms1.ms1[Ms1Effects][7]=.35;
+    ms1.ms1[Ms1Output][15]=.3;
     check(engine.setTonePatch(14,ms1),"could not assign MS1 alongside Modular");
     check(engine.togglePadStep(14,0,53),"could not enter an independent MS1 pitch");
     engine.setTrackPan(14,1);
@@ -95,7 +103,7 @@ void testModularTone(const std::filesystem::path& dir){
     check(restored.drumEvents[15][0].length==2&&restored.drumEvents[15][0].pitch==76&&
           restored.drumEvents[14][0].pitch==53&&restored.sourcePad==12,"pad pitch, length or legacy route was not restored");
     check(engine.tonePatch(14)&&engine.tonePatch(14)->instrument==ToneInstrument::Ms1&&
-          engine.tonePatch(14)->ms1[4]==.85,"MS1 patch was not restored");
+          engine.tonePatch(14)->ms1==ms1.ms1,"MS1 pages were not restored");
     check(engine.saveKit(kit,dir.u8string(),error),error.c_str());
     check(!engine.load(15,(dir/"absent.wav").u8string(),error)&&engine.tonePatch(15),
           "failed WAV load displaced the instrument");
@@ -105,6 +113,24 @@ void testModularTone(const std::filesystem::path& dir){
           "removing Tone lost the previous sample or the step");
     check(engine.openKit(kit,dir.u8string(),error),error.c_str());
     check(engine.tonePatch(15)&&engine.tonePatch(15)->order==patch.order&&engine.tonePatch(14)&&engine.tonePatch(14)->instrument==ToneInstrument::Ms1,"kit lost rack order");
+    const auto legacy=(dir/"tone-ms1-v22.kicklab").u8string();
+    {
+        std::ifstream input(std::filesystem::u8path(project));
+        std::ofstream output(std::filesystem::u8path(legacy));
+        std::string line;
+        while(std::getline(input,line)){
+            if(line=="KICKLAB 23")line="KICKLAB 22";
+            if(line.rfind("TONE 0 14 6 ",0)==0)line="TONE 0 14 5 .3 .6 .5 .4 .8 .15 .1 .3";
+            output<<line<<'\n';
+        }
+    }
+    {
+        Engine previous;
+        check(previous.open(legacy,error),error.c_str());
+        const auto migrated=previous.tonePatch(14);
+        check(migrated&&migrated->ms1==migrateMs1Controls({.3,.6,.5,.4,.8,.15,.1,.3}),
+              "opening the compact MS1 patch lost its settings");
+    }
     check(engine.exportCurrentPatternWav(pattern,error),error.c_str());
     check(engine.exportSongWav(song,error),error.c_str());
     check(std::filesystem::file_size(song)-44==2*(std::filesystem::file_size(pattern)-44),

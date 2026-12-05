@@ -161,6 +161,7 @@ bool ModularTone::render(float* left, float* right, double tempo, double ppq, bo
         engine->parameters.rack.clockRunning = playing;
         engine->beginBlock();
     }
+    std::array<float,Block> synthLeft{},synthRight{};
     for (int frame = 0; frame < Block; ++frame) {
         for (size_t i = 0; i < impl->gates.size(); ++i) {
             auto& gate = impl->gates[i];
@@ -174,11 +175,16 @@ bool ModularTone::render(float* left, float* right, double tempo, double ppq, bo
         }
         anks::Stereo stereo;
         if(impl->ms1){
-            const auto mono=impl->ms1->next();
-            stereo={mono,mono};
+            const auto output=impl->ms1->next();
+            synthLeft[frame]=output[0];
+            synthRight[frame]=output[1];
         }else stereo=engine->nextStereo();
         left[frame] += float(stereo.left);
         right[frame] += float(stereo.right);
+    }
+    if(impl->ms1){
+        impl->ms1->process(synthLeft.data(),synthRight.data());
+        for(int i=0;i<Block;++i){left[i]+=synthLeft[i];right[i]+=synthRight[i];}
     }
     for (size_t i = 0; i < impl->gates.size(); ++i) {
         auto& gate=impl->gates[i];

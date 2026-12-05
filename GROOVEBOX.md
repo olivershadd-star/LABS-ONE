@@ -4,7 +4,11 @@
 
 Sélectionne un pad en **PAD MODE**, puis appuie sur **TONE**. Parcours le sélecteur avec la molette, un potentiomètre ou les flèches. Clique sur **Modular** ou **MS1**, ou valide avec **Entrée**. L’instrument se charge sur le pad et son éditeur occupe les deux écrans.
 
-Dans Modular, les huit touches au-dessus des écrans ouvrent les huit slots. **Type** ajoute ou change le module, **Bypass** le désactive et **Déplacer →** le décale. **Shift** et une touche de slot déplacent le module directement. La vue MS1 donne accès à huit réglages des oscillateurs, du filtre et de l’enveloppe.
+Dans Modular, les huit touches au-dessus des écrans ouvrent les huit slots. **Type** ajoute ou change le module, **Bypass** le désactive et **Déplacer →** le décale. **Shift** et une touche de slot déplacent le module directement. Dans MS1, les huit touches du haut ouvrent les pages **OSC, Sources, Filtres, ENV, LFO, Routes, Effets et Sortie**. Les deux oscillateurs partagent la page **OSC**, avec A sur l’écran gauche et B sur l’écran droit.
+
+Chaque page affiche seize réglages, huit répartis sur chacun des deux écrans. Les huit potentiomètres pilotent la colonne de la **banque** sélectionnée sur les deux écrans. Clique sur **Banque 1** ou **Banque 2**, sur le réglage voulu, ou appuie sur **Entrée** pour changer de banque. Tu peux aussi régler chaque valeur avec la molette ou en faisant glisser le réglage. **Page précédente/suivante** change de page. **Maj + Page précédente/suivante** change de banque. Les encodeurs MIDI assignés aux Q-Links suivent la banque active.
+
+La page **Routes** relie un LFO, une enveloppe, la vélocité ou le clavier à un paramètre sonore. La page **Effets** donne accès au chorus, au délai, au phaser et à la réverbération. **Sortie** regroupe notamment la distorsion, l’unison et la compression.
 
 **Échap** ferme l’éditeur. Pour enlever le synthé, ouvre **TONE** et choisis **Retirer l’instrument**. Le pad retrouve son sample précédent, ou devient vide. Déposer un WAV sur le pad affecte ce WAV dès que son chargement réussit. La ligne conserve ses pas, ses hauteurs et ses réglages dans les deux cas.
 
@@ -25,8 +29,8 @@ Les profils MIDI KICK s’utilisent depuis `profiles/`. Les touches Soft 1 à 8 
 ## Périmètre
 
 - Modular reprend le moteur 1.7.0. Quatre ondes internes, quatre voix par pad et huit slots. Filtre, saturation et délai sont disponibles.
-- MS1 reprend les formes BASIC et le filtre échelle de son moteur. Cet aperçu portable expose deux oscillateurs et huit réglages, avec quatre voix par pad. Les banques AKWF, les presets d’usine, la matrice de modulation et l’éditeur complet du VST3 restent dans MS1 autonome.
-- Les nouvelles hauteurs par pad et les patches MS1 utilisent KICKLAB 22. Un kit contenant MS1 utilise KICKKIT 7. Groovebox ouvre les formats KICK antérieurs. Les projets Tone peuvent référencer les WAV placés près du projet par chemin relatif.
+- L’éditeur MS1 de Groovebox expose 128 réglages répartis sur ses huit pages. Cette intégration utilise les formes BASIC, quatre voix par pad et une matrice à quatre routes. Les banques AKWF, les presets d’usine et certains réglages du VST3 restent propres à MS1 autonome.
+- Les patches MS1 à huit pages utilisent KICKLAB 23 et KICKKIT 8. Groovebox récupère les valeurs des huit anciens réglages MS1 à l’ouverture des projets KICKLAB 22 et des kits KICKKIT 7. Les formats KICK antérieurs restent lisibles. Les projets Tone peuvent référencer les WAV placés près du projet par chemin relatif.
 
 ## Compilation
 

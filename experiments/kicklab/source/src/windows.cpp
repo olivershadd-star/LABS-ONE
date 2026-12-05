@@ -982,6 +982,19 @@ public:
         key(VK_RETURN,0);
         const auto ms1=engine.tonePatch(14);
         if(!ms1||ms1->instrument!=lab::ToneInstrument::Ms1)smokeFailed=true;
+        for(int page=0;page<lab::Ms1PageCount;++page){
+            press(surfaceSoftButtonBox(page/4,page%4));
+            if(surface.displays[0].slot!=page||surface.displays[1].slot!=page)smokeFailed=true;
+            press(ms1BankBox(0,0));
+            setSurfaceQLink(0,0,.4);
+            press(ms1BankBox(1,1));
+            setSurfaceQLink(1,3,.75);
+            const auto saved=engine.tonePatch(14);
+            const int choicesA=ms1Choices(page,0),choicesB=ms1Choices(page,15);
+            const double a=choicesA?std::round(.4*choicesA)/choicesA:.4;
+            const double b=choicesB?std::round(.75*choicesB)/choicesB:.75;
+            if(!saved||saved->ms1[page][0]!=a||saved->ms1[page][15]!=b)smokeFailed=true;
+        }
         press(performanceButtonBox(1));
         press(toneChoiceBox(2));
         if(engine.tonePatch(14)||!engine.tonePatch(15))smokeFailed=true;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ms1_controls.hpp"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -19,7 +20,7 @@ struct TonePatch {
     int order = 0;
     std::array<ToneSlot, 8> slots{};
     ToneInstrument instrument = ToneInstrument::Modular;
-    std::array<double, 8> ms1{.36,.63,.40,.5,.75,.12,.02,.22};
+    Ms1Controls ms1=DefaultMs1Controls;
 };
 
 int toneSlotIdentity(const TonePatch&, int slot);

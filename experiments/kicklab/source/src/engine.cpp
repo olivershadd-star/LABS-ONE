@@ -1071,7 +1071,9 @@ void Engine::setPerformanceMode(PerformanceMode mode){if(int(mode)<0||int(mode)>
 namespace {
 bool validTonePatch(const TonePatch& patch){
     if(patch.instrument==ToneInstrument::Ms1)
-        return std::all_of(patch.ms1.begin(),patch.ms1.end(),[](double value){return std::isfinite(value)&&value>=0.&&value<=1.;});
+        return std::all_of(patch.ms1.begin(),patch.ms1.end(),[](const auto& page){
+            return std::all_of(page.begin(),page.end(),[](double value){return std::isfinite(value)&&value>=0.&&value<=1.;});
+        });
     if(patch.instrument!=ToneInstrument::Modular)return false;
     if(patch.waveform<1||patch.waveform>4||patch.order<0||patch.order>=40320)return false;
     for(const auto& slot:patch.slots){
@@ -1457,8 +1459,8 @@ void Engine::render(float* out){
 namespace {
 void writeTonePatch(std::ostream& output,const TonePatch& patch){
     if(patch.instrument==ToneInstrument::Ms1){
-        output<<5;
-        for(double value:patch.ms1)output<<' '<<value;
+        output<<6;
+        for(const auto& page:patch.ms1)for(double value:page)output<<' '<<value;
         output<<'\n';
         return;
     }
@@ -1469,12 +1471,20 @@ void writeTonePatch(std::ostream& output,const TonePatch& patch){
         output<<'\n';
     }
 }
-bool readTonePatch(std::istream& input,TonePatch& patch,bool allowMs1){
+bool readTonePatch(std::istream& input,TonePatch& patch,bool allowMs1,bool allowPages){
     if(!(input>>patch.waveform))return false;
     if(allowMs1&&patch.waveform==5){
         patch.waveform=1;
         patch.instrument=ToneInstrument::Ms1;
-        for(auto& value:patch.ms1)if(!(input>>value))return false;
+        auto legacy=LegacyMs1Defaults;
+        for(auto& value:legacy)if(!(input>>value))return false;
+        patch.ms1=migrateMs1Controls(legacy);
+        return validTonePatch(patch);
+    }
+    if(allowPages&&patch.waveform==6){
+        patch.waveform=1;
+        patch.instrument=ToneInstrument::Ms1;
+        for(auto& page:patch.ms1)for(auto& value:page)if(!(input>>value))return false;
         return validTonePatch(patch);
     }
     if(!(input>>patch.order))return false;
@@ -1512,7 +1522,7 @@ bool Engine::save(const std::string& path,std::string& error){
     const int keygroupCount=int(std::count_if(s.programs.begin(),s.programs.end(),[](const auto& program){return program.keyZones;}));
     const bool hasChordSettings=std::any_of(s.sequences.begin(),s.sequences.end(),[](const auto& sequence){return !sequence.chords.isDefault();});
     const bool hasSwing=std::any_of(s.sequences.begin(),s.sequences.end(),[](const auto& sequence){return sequence.swing!=50;});
-    std::ofstream f(std::filesystem::u8path(path));if(!f){error="Impossible d'enregistrer.";return false;}f<<std::setprecision(17)<<"KICKLAB "<<(newFormat?22:writeToneSections?21:hasSwing?20:hasChordSettings?19:keygroupCount?18:hasHarmony?17:16)<<'\n'<<s.tempo<<' '<<s.volume<<' '<<s.group<<' '<<s.selectedTrack<<'\n';
+    std::ofstream f(std::filesystem::u8path(path));if(!f){error="Impossible d'enregistrer.";return false;}f<<std::setprecision(17)<<"KICKLAB "<<(hasMs1?23:newFormat?22:writeToneSections?21:hasSwing?20:hasChordSettings?19:keygroupCount?18:hasHarmony?17:16)<<'\n'<<s.tempo<<' '<<s.volume<<' '<<s.group<<' '<<s.selectedTrack<<'\n';
     const auto projectDirectory=std::filesystem::absolute(std::filesystem::u8path(path)).parent_path().lexically_normal();
     auto storedSamplePath=[&](const std::string& sample){
         if(!writeToneSections||sample.empty())return sample;
@@ -1576,7 +1586,7 @@ bool Engine::saveKit(const std::string& path,const std::string& sampleRoot,std::
     std::ofstream file(std::filesystem::u8path(path),std::ios::trunc);if(!file){error="Impossible d'enregistrer le kit.";return false;}
     const int toneCount=int(std::count_if(tones.begin(),tones.end(),[](const auto& patch){return bool(patch);}));
     const bool hasMs1=std::any_of(tones.begin(),tones.end(),[](const auto& patch){return patch&&patch->instrument==ToneInstrument::Ms1;});
-    file<<std::setprecision(17)<<"KICKKIT "<<(hasMs1?7:toneCount?6:programInfo.keyZones?5:4)<<'\n';
+    file<<std::setprecision(17)<<"KICKKIT "<<(hasMs1?8:toneCount?6:programInfo.keyZones?5:4)<<'\n';
     file<<"COLOURS "<<int(programInfo.emptyPadColor)<<' '<<int(programInfo.padOffColor)<<' '<<int(programInfo.padOnColor)<<'\n';
     if(toneCount)file<<"ZONES "<<programInfo.keyZones<<'\n';
     if(programInfo.keyZones){
@@ -1599,7 +1609,7 @@ bool Engine::saveKit(const std::string& path,const std::string& sampleRoot,std::
 bool Engine::openKit(const std::string& path,const std::string& sampleRoot,std::string& error){
     std::ifstream file(std::filesystem::u8path(path),std::ios::ate);
     if(!file||file.tellg()>512*1024){error="Kit introuvable ou trop volumineux.";return false;}file.seekg(0);
-    std::string tag;int version=0;if(!(file>>tag>>version)||tag!="KICKKIT"||(version<1||version>7)){error="Fichier KICKKIT invalide.";return false;}
+    std::string tag;int version=0;if(!(file>>tag>>version)||tag!="KICKKIT"||(version<1||version>8)){error="Fichier KICKKIT invalide.";return false;}
     const auto root=std::filesystem::absolute(std::filesystem::u8path(sampleRoot)).lexically_normal();
     EmptyPadColorMode emptyMode=EmptyPadColorMode::Off;PadOffColorMode offMode=PadOffColorMode::Dim;PadOnColorMode onMode=PadOnColorMode::Velocity;
     if(version>=4){int empty=0,off=0,on=0;if(!(file>>tag>>empty>>off>>on)||tag!="COLOURS"||empty<0||empty>1||off<0||off>1||on<0||on>2){error="Modes de couleur KICKKIT invalides.";return false;}emptyMode=EmptyPadColorMode(empty);offMode=PadOffColorMode(off);onMode=PadOnColorMode(on);}
@@ -1628,7 +1638,7 @@ bool Engine::openKit(const std::string& path,const std::string& sampleRoot,std::
             for(int i=0;i<count;++i){
                 int pad=-1;
                 TonePatch patch;
-                if(!(file>>tag>>pad)||tag!="TONE"||pad<0||pad>=Pads||parsed[pad].tone||!readTonePatch(file,patch,version>=7)){
+                if(!(file>>tag>>pad)||tag!="TONE"||pad<0||pad>=Pads||parsed[pad].tone||!readTonePatch(file,patch,version>=7,version>=8)){
                     error="Patch Tone du kit invalide.";return false;
                 }
                 parsed[pad].tone=patch;
@@ -1724,7 +1734,7 @@ bool Engine::open(const std::string& path,std::string& error,const std::string& 
     for(int index=0;index<Programs;++index){s.programs[index].name=index<Groups?"Drum Program "+std::string(1,char('A'+index)):"Program "+std::to_string(index+1);s.programs[index].used=index<Groups;}
     for(int index=0;index<Sequences;++index){s.sequences[index].name="Sequence "+std::to_string(index+1);s.sequences[index].program=index<Groups?index:0;}
     std::vector<std::tuple<int,int,TonePatch>> tones;
-    if(!(f>>tag>>version>>s.tempo>>s.volume)||tag!="KICKLAB"||(version<1||version>22)||!std::isfinite(s.tempo)||!std::isfinite(s.volume)||s.tempo<40||s.tempo>240||s.volume<0||s.volume>1){error="Projet KICKLAB invalide.";return false;}
+    if(!(f>>tag>>version>>s.tempo>>s.volume)||tag!="KICKLAB"||(version<1||version>23)||!std::isfinite(s.tempo)||!std::isfinite(s.volume)||s.tempo<40||s.tempo>240||s.volume<0||s.volume>1){error="Projet KICKLAB invalide.";return false;}
     std::array<std::array<std::array<std::string,PadLayers>,Pads>,Programs> bankPaths{};std::array<std::array<PadEdit,Pads>,Programs> bankEdits{};
     std::array<std::array<std::array<int,PadLayers>,Pads>,Programs> velocityStart{},velocityEnd{};std::array<std::array<std::array<bool,PadLayers>,Pads>,Programs> reverse{};
     for(auto& program:velocityStart)for(auto& pad:program)pad.fill(1);for(auto& program:velocityEnd)for(auto& pad:program)pad.fill(127);
@@ -1818,7 +1828,7 @@ bool Engine::open(const std::string& path,std::string& error,const std::string& 
                 int program=-1,pad=-1;
                 TonePatch patch;
                 if(!(f>>tag>>program>>pad)||tag!="TONE"||program<0||program>=Programs||
-                   pad<0||pad>=Pads||!s.programs[program].used||seen[program][pad]||!readTonePatch(f,patch,version>=22)){
+                   pad<0||pad>=Pads||!s.programs[program].used||seen[program][pad]||!readTonePatch(f,patch,version>=22,version>=23)){
                     error="Patch Tone du projet invalide.";return false;
                 }
                 seen[program][pad]=true;
