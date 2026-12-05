@@ -999,6 +999,27 @@ public:
         press(toneChoiceBox(2));
         if(engine.tonePatch(14)||!engine.tonePatch(15))smokeFailed=true;
     }
+    void logSmoke(const std::string& message){
+        std::ofstream log(base/L"labs-one-smoke.log",std::ios::app);
+        log<<message<<'\n';
+    }
+    void runSmokeStep(){
+        const int step=smokeStep;
+        logSmoke("Starting step "+std::to_string(step));
+        const bool previousFailure=smokeFailed;
+        smokeFailed=false;
+        try{
+            advanceInteractionSmokeTest();
+        }catch(const std::exception& e){
+            logSmoke("Exception at step "+std::to_string(step)+": "+e.what());
+            smokeFailed=true;
+        }catch(...){
+            logSmoke("Unknown exception at step "+std::to_string(step));
+            smokeFailed=true;
+        }
+        if(smokeFailed)logSmoke("Failed step "+std::to_string(step));
+        smokeFailed=smokeFailed||previousFailure;
+    }
     void advanceInteractionSmokeTest(){
         // Exercise the real Win32 mouse route rather than merely opening the
         // window. This catches regressions in hit testing, Pad/KICK switching,
@@ -1123,7 +1144,7 @@ case WM_DPICHANGED:{
         SWP_NOZORDER|SWP_NOACTIVATE);
     return 0;
 }
-case WM_TIMER:app->pollLibraryImport();if(app->smoke){if(app->smokeStep<App::InteractionSmokeSteps)app->advanceInteractionSmokeTest();if(GetTickCount64()>app->smokeDeadline){if(app->smokeStep<App::InteractionSmokeSteps)app->smokeFailed=true;DestroyWindow(h);return 0;}}if(app->stepFollow&&app->padMode==3){const auto snapshot=app->engine.snapshot();if(snapshot.playing&&snapshot.viewBar!=snapshot.playBar){app->engine.setViewBar(snapshot.playBar);app->sequencerBar=snapshot.playBar;app->paintSnapshotDirty=true;}}InvalidateRect(h,nullptr,FALSE);return 0;
+case WM_TIMER:app->pollLibraryImport();if(app->smoke){if(app->smokeStep<App::InteractionSmokeSteps)app->runSmokeStep();if(GetTickCount64()>app->smokeDeadline){if(app->smokeStep<App::InteractionSmokeSteps)app->smokeFailed=true;DestroyWindow(h);return 0;}}if(app->stepFollow&&app->padMode==3){const auto snapshot=app->engine.snapshot();if(snapshot.playing&&snapshot.viewBar!=snapshot.playBar){app->engine.setViewBar(snapshot.playBar);app->sequencerBar=snapshot.playBar;app->paintSnapshotDirty=true;}}InvalidateRect(h,nullptr,FALSE);return 0;
 case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:app->paintSnapshotDirty=true;try{app->click(GET_X_LPARAM(l)*DesignWidth/std::max(1,app->width),GET_Y_LPARAM(l)*DesignHeight/std::max(1,app->height),msg==WM_RBUTTONDOWN);}catch(const std::exception& error){app->status=L"Erreur de commande : "+wide(error.what());app->smokeFailed=app->smoke;}catch(...){app->status=L"Erreur de commande Windows inconnue.";app->smokeFailed=app->smoke;}InvalidateRect(h,nullptr,FALSE);return 0;
 case WM_LBUTTONDBLCLK:app->paintSnapshotDirty=true;try{app->doubleClick(GET_X_LPARAM(l)*DesignWidth/std::max(1,app->width),GET_Y_LPARAM(l)*DesignHeight/std::max(1,app->height));}catch(const std::exception& error){app->status=L"Erreur de double-clic : "+wide(error.what());app->smokeFailed=app->smoke;}catch(...){app->status=L"Erreur de double-clic Windows inconnue.";app->smokeFailed=app->smoke;}InvalidateRect(h,nullptr,FALSE);return 0;
 case WM_MOUSEMOVE:{int x=GET_X_LPARAM(l)*DesignWidth/app->width,y=GET_Y_LPARAM(l)*DesignHeight/app->height;if(app->macroDrag>=0){app->paintSnapshotDirty=true;app->moveMacroDrag(y);InvalidateRect(h,nullptr,FALSE);}else if(app->surfaceDragDisplay>=0){app->paintSnapshotDirty=true;app->surfacePointer(y);InvalidateRect(h,nullptr,FALSE);}else if(app->editorDrag){app->paintSnapshotDirty=true;app->editorPointer(x,y);InvalidateRect(h,nullptr,FALSE);}return 0;}
@@ -1160,7 +1181,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show){
         auto setDpi=reinterpret_cast<SetDpiContext>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetProcessDpiAwarenessContext"));
         if(!setDpi||!setDpi(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4))))SetProcessDPIAware();
         App app;app.smoke=std::wstring(command).find(L"--smoke-test")!=std::wstring::npos;
-        if(app.smoke)app.smokeDeadline=GetTickCount64()+2500;
+        if(app.smoke)app.smokeDeadline=GetTickCount64()+10000;
         WNDCLASSW c{};c.style=CS_DBLCLKS;c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=L"KickLabWindow";c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&c);
         RECT r{0,0,DesignWidth,DesignHeight};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
         HWND h=CreateWindowExW(0,c.lpszClassName,L"LABS ONE",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,&app);

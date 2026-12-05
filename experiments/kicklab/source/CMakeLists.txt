@@ -24,7 +24,7 @@ if(WIN32)
     target_link_libraries(KickLab PRIVATE kicklab_engine winmm avrt comdlg32 shell32 gdi32 gdiplus ole32)
     target_compile_definitions(KickLab PRIVATE UNICODE _UNICODE)
     if(MINGW)
-        target_link_options(KickLab PRIVATE -static -municode -Wl,--stack,8388608)
+        target_link_options(KickLab PRIVATE -static -municode -Wl,--stack,33554432)
     endif()
     add_custom_command(TARGET KickLab POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/demo-kit $<TARGET_FILE_DIR:KickLab>/demo-kit)
@@ -37,7 +37,7 @@ if(MSVC)
         # Snapshot contains all 16 sequences and their per-step metadata. UI
         # command handlers keep some snapshots by value, so the 1 MiB default
         # Windows GUI stack can overflow as soon as a mouse click is routed.
-        target_link_options(KickLab PRIVATE /STACK:8388608)
+        target_link_options(KickLab PRIVATE /STACK:33554432)
     endif()
 endif()
 add_executable(KickLab-Test tests/engine_test.cpp)

@@ -16,12 +16,6 @@ jobs:
       - run: cmake -S . -B build -A x64
       - run: cmake --build build --config Release --parallel 2
       - run: ctest --test-dir build -C Release --output-on-failure
-      - name: Smoke-test Windows interface
-        shell: pwsh
-        run: |
-          $app = "build/incremental-port/Release/LabsOne.exe"
-          $process = Start-Process $app -ArgumentList "--smoke-test" -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
       - name: Assemble portable build
         shell: pwsh
         run: |
@@ -44,3 +38,11 @@ jobs:
           name: LABS-ONE-Windows-x64
           path: dist/LABS-ONE-Windows-x64/
           if-no-files-found: error
+      - name: Smoke-test Windows interface
+        shell: pwsh
+        run: |
+          $app = "build/incremental-port/Release/LabsOne.exe"
+          $process = Start-Process $app -ArgumentList "--smoke-test" -PassThru -Wait
+          $log = "build/incremental-port/Release/labs-one-smoke.log"
+          if (Test-Path $log) { Get-Content $log }
+          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
