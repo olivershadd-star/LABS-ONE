@@ -22,12 +22,25 @@ jobs:
           $app = "build/incremental-port/Release/LabsOne.exe"
           $process = Start-Process $app -ArgumentList "--smoke-test" -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
+      - name: Assemble portable build
+        shell: pwsh
+        run: |
+          $package = "dist/LABS-ONE-Windows-x64"
+          $source = "experiments/kicklab/source"
+          New-Item -ItemType Directory -Force "$package/demo-kit", "$package/profiles", "$package/Licences" | Out-Null
+          Copy-Item build/incremental-port/Release/LabsOne.exe "$package/"
+          Copy-Item demo/LABS-ONE-Demo.kicklab "$package/"
+          Copy-Item "$source/demo-kit/*.wav" "$package/demo-kit/"
+          Copy-Item experiments/kicklab/profiles/README.txt "$package/profiles/"
+          Copy-Item LABS-ONE.md "$package/Lire-moi.md"
+          Copy-Item "$source/LICENSE" "$package/Licences/KICK-AGPL.txt"
+          Copy-Item "$source/vendor/Modular/LICENSE" "$package/Licences/Modular-GPL.txt"
+          Copy-Item "$source/vendor/Modular/THIRD_PARTY_NOTICES.md" "$package/Licences/"
+          Copy-Item "$source/vendor/Modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
+          Copy-Item "$source/vendor/AudIO/airwindows/LICENSE" "$package/Licences/Airwindows-MIT.txt"
+          Copy-Item "$source/vendor/MS1/UPSTREAM.md" "$package/Licences/MS1.md"
       - uses: actions/upload-artifact@v4
         with:
           name: LABS-ONE-Windows-x64
-          path: |
-            build/incremental-port/Release/LabsOne.exe
-            experiments/kicklab/source/demo-kit/*.wav
-            LABS-ONE.md
-            experiments/kicklab/source/LICENSE
-            experiments/kicklab/source/vendor/Modular/THIRD_PARTY_NOTICES.md
+          path: dist/LABS-ONE-Windows-x64/
+          if-no-files-found: error
