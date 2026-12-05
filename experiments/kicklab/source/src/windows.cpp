@@ -423,7 +423,7 @@ public:
     void load(const std::wstring& path){if(path.empty())return;std::string error;if(engine.load(selected,utf8(path),error)){markProjectDirty();status=L"WAV chargé sur le pad "+padName(selected)+L". Conversion à 48 kHz si nécessaire.";play(selected);}else MessageBoxW(window,wide(error).c_str(),L"Chargement WAV",MB_OK|MB_ICONINFORMATION);}
     void sampleMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,700,L"Factory Sample Library");AppendMenuW(menu,MF_STRING,701,L"Importer depuis l'ordinateur");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,702,L"Ouvrir le dossier de la bibliothèque");POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice==700)load(choose(false,false,library));else if(choice==701)load(choose(false,false));else if(choice==702)ShellExecuteW(window,L"open",library.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
 
-    void updateProjectTitle(){if(!window)return;const auto name=currentProject.empty()?L"Nouveau projet":currentProject.filename().wstring();SetWindowTextW(window,(L"KICK Lab 1.0.0 — "+name+(projectDirty?L" *":L"")).c_str());}
+    void updateProjectTitle(){if(!window)return;const auto name=currentProject.empty()?L"Nouveau projet":currentProject.filename().wstring();SetWindowTextW(window,(L"Groovebox — "+name+(projectDirty?L" *":L"")).c_str());}
     void markProjectDirty(){if(!projectDirty){projectDirty=true;updateProjectTitle();}}
     bool saveProjectAs(){
         const auto suggested=currentProject.empty()?L"Nouveau-projet.kicklab":currentProject.filename().wstring();auto p=choose(true,true,currentProject.parent_path(),suggested);if(p.empty())return false;
@@ -633,7 +633,18 @@ public:
         default:break;
         }
     }
-    void key(WPARAM key,LPARAM flags){if(flags&(1u<<30))return;if(tab==0){if((sequencerView||(padMode==3&&surface.focusedDisplay==0&&surface.displays[0].module==lab::DisplayModule::Sequencer))&&(key==VK_LEFT||key==VK_RIGHT)){const auto snapshot=engine.snapshot();const int bar=std::clamp(snapshot.viewBar+(key==VK_RIGHT?1:-1),0,snapshot.sequences[snapshot.sequence].bars-1);engine.setViewBar(bar);sequencerBar=bar;}else if(key==VK_UP)dispatch({lab::SurfaceAction::CenterUp});else if(key==VK_DOWN)dispatch({lab::SurfaceAction::CenterDown});else if(key==VK_LEFT)dispatch({lab::SurfaceAction::CenterLeft});else if(key==VK_RIGHT)dispatch({lab::SurfaceAction::CenterRight});else if(key==VK_RETURN)dispatch({lab::SurfaceAction::CenterPush});else if(key==VK_TAB)dispatch({lab::SurfaceAction::FocusNext});else if(key==VK_PRIOR)dispatch({lab::SurfaceAction::PagePrevious});else if(key==VK_NEXT)dispatch({lab::SurfaceAction::PageNext});else if(key==VK_ESCAPE)dispatch({lab::SurfaceAction::Back});else if(key==VK_SPACE)dispatch({lab::SurfaceAction::PlayPause});else for(int p=0;p<16;++p)if(key==WPARAM(keys[p])){dispatch({lab::SurfaceAction::PadPress,p});break;}}else{if(key==VK_SPACE)dispatch({lab::SurfaceAction::PlayPause});else if(key==VK_ESCAPE){tab=0;status=L"Retour à la surface principale KICK.";}else for(int p=0;p<16;++p)if(key==WPARAM(keys[p])){dispatch({lab::SurfaceAction::PadPress,p});break;}}InvalidateRect(window,nullptr,FALSE);}
+    void key(WPARAM key,LPARAM flags){if(flags&(1u<<30))return;if(tab==0){if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
+        const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
+        if(key==VK_PRIOR||key==VK_NEXT){
+            selectToneSlot(surface.displays[surface.focusedDisplay].slot+(key==VK_NEXT?1:-1),shift);
+            InvalidateRect(window,nullptr,FALSE);return;
+        }
+        if(shift&&key==VK_RETURN){toneAction(1,1);InvalidateRect(window,nullptr,FALSE);return;}
+        if(key==VK_F2||key==VK_F3||key==VK_F4){
+            toneAction(0,key==VK_F2?0:key==VK_F3?1:2);
+            InvalidateRect(window,nullptr,FALSE);return;
+        }
+    }if((sequencerView||(padMode==3&&surface.focusedDisplay==0&&surface.displays[0].module==lab::DisplayModule::Sequencer))&&(key==VK_LEFT||key==VK_RIGHT)){const auto snapshot=engine.snapshot();const int bar=std::clamp(snapshot.viewBar+(key==VK_RIGHT?1:-1),0,snapshot.sequences[snapshot.sequence].bars-1);engine.setViewBar(bar);sequencerBar=bar;}else if(key==VK_UP)dispatch({lab::SurfaceAction::CenterUp});else if(key==VK_DOWN)dispatch({lab::SurfaceAction::CenterDown});else if(key==VK_LEFT)dispatch({lab::SurfaceAction::CenterLeft});else if(key==VK_RIGHT)dispatch({lab::SurfaceAction::CenterRight});else if(key==VK_RETURN)dispatch({lab::SurfaceAction::CenterPush});else if(key==VK_TAB)dispatch({lab::SurfaceAction::FocusNext});else if(key==VK_PRIOR)dispatch({lab::SurfaceAction::PagePrevious});else if(key==VK_NEXT)dispatch({lab::SurfaceAction::PageNext});else if(key==VK_ESCAPE)dispatch({lab::SurfaceAction::Back});else if(key==VK_SPACE)dispatch({lab::SurfaceAction::PlayPause});else for(int p=0;p<16;++p)if(key==WPARAM(keys[p])){dispatch({lab::SurfaceAction::PadPress,p});break;}}else{if(key==VK_SPACE)dispatch({lab::SurfaceAction::PlayPause});else if(key==VK_ESCAPE){tab=0;status=L"Retour à la surface principale KICK.";}else for(int p=0;p<16;++p)if(key==WPARAM(keys[p])){dispatch({lab::SurfaceAction::PadPress,p});break;}}InvalidateRect(window,nullptr,FALSE);}
     Box padBox(int p)const{return {778+(p%4)*116,466+(3-p/4)*92,108,84};}
     #include "editor_ui.inc"
     #include "surface_ui.inc"
@@ -658,7 +669,7 @@ public:
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=30;
+    static constexpr int InteractionSmokeSteps=31;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -931,6 +942,25 @@ public:
         libraryMoved(0,restored.first,restored.second,false,true);
         if(browsers[0].entries.size()!=1||engine.snapshot().paths[selected]!=renamed.u8string())smokeFailed=true;
     }
+    void smokeTestTone(){
+        const auto press=[this](Box box){click(box.x+box.w/2,box.y+box.h/2,false);};
+        tab=0;
+        selectPad(15);
+        press(performanceButtonBox(1));
+        press(toneActionBox(0,0));
+        if(!engine.tonePatch(15)){smokeFailed=true;return;}
+        press(surfaceSoftButtonBox(1,2));
+        if(surface.displays[0].slot!=6||surface.displays[1].slot!=6)smokeFailed=true;
+        key(VK_RETURN,0);
+        setSurfaceQLink(0,0,.7);
+        setSurfaceQLink(1,2,.4);
+        press(toneActionBox(1,1));
+        press(toneActionBox(1,2));
+        const auto patch=engine.tonePatch(15);
+        if(!patch){smokeFailed=true;return;}
+        const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,7)];
+        if(slot.type!=2||!slot.bypass||slot.values[0]!=.7||slot.values[6]!=.4)smokeFailed=true;
+    }
     void advanceInteractionSmokeTest(){
         // Exercise the real Win32 mouse route rather than merely opening the
         // window. This catches regressions in hit testing, Pad/KICK switching,
@@ -976,6 +1006,7 @@ public:
         case 27:smokeTestProgression();break;
         case 28:smokeTestLibraryManagement();break;
         case 29:smokeTestExternalBrowser();break;
+        case 30:smokeTestTone();break;
         default:break;
         }
     }
@@ -1094,7 +1125,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show){
         if(app.smoke)app.smokeDeadline=GetTickCount64()+2500;
         WNDCLASSW c{};c.style=CS_DBLCLKS;c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=L"KickLabWindow";c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&c);
         RECT r{0,0,DesignWidth,DesignHeight};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
-        HWND h=CreateWindowExW(0,c.lpszClassName,L"KICK Lab 1.0.0",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,&app);
+        HWND h=CreateWindowExW(0,c.lpszClassName,L"Groovebox",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,&app);
         if(!h)throw std::runtime_error("Impossible de créer la fenêtre Windows.");ShowWindow(h,show);UpdateWindow(h);MSG m;BOOL result;while((result=GetMessageW(&m,nullptr,0,0))>0){TranslateMessage(&m);DispatchMessageW(&m);}return result<0?1:0;
     }catch(const std::exception& e){MessageBoxW(nullptr,wide(e.what()).c_str(),L"KICK Lab",MB_OK|MB_ICONERROR);return 1;}
 }

@@ -290,6 +290,9 @@ class PadPlayback : public SampleVoice {
         }
     };
 public:
+    lab::ModularTone* tone = nullptr;
+    double tonePosition = 0.;
+    bool toneClockRunning = false;
     std::unique_ptr<PadEffects> effects=std::make_unique<PadEffects>(edit);
     void trigger(double transpose=0,double velocity=1.,bool reverse=false,bool extendedPitch=false){
         SampleVoice::trigger(transpose,velocity,reverse,extendedPitch);
@@ -299,13 +302,13 @@ public:
         SampleVoice::release();
         if(edit.release<=0)tail=effects->tailBlocks();
     }
-    void stopMelody(){for(auto& voice:voices)voice.clear();}
+    void stopMelody(){if(tone)tone->stop();for(auto& voice:voices)voice.clear();}
     void stop()override{SampleVoice::stop();stopMelody();tail=0;melodyTail=false;}
     void resetMix(){stop();gain=edit.gain;}
     void setTrackMix(double level,double pan){trackLevel=std::clamp(level,0.,1.);trackPan=std::clamp(pan,-1.,1.);}
     float outputPeak()const{return meterPeak;}
     bool isPlaying()const {
-        return SampleVoice::isPlaying()||std::any_of(voices.begin(),voices.end(),[](const auto& voice){return voice.isPlaying();});
+        return (tone&&tone->active())||SampleVoice::isPlaying()||std::any_of(voices.begin(),voices.end(),[](const auto& voice){return voice.isPlaying();});
     }
     double progress()const {
         if(SampleVoice::isPlaying())return SampleVoice::progress();
@@ -328,6 +331,7 @@ public:
         if(!voice->waiting)voice->start();
     }
     void releaseMelody(uint64_t token){
+        if(tone){tone->release(token);return;}
         for(auto& voice:voices){
             if(voice.token!=token)continue;
             voice.token=0;
@@ -340,6 +344,7 @@ public:
         }
     }
     void advanceMelodyGates(){
+        if(tone)tone->advanceStep();
         for(auto& voice:voices)if(voice.gate>0&&--voice.gate==0&&voice.edit.samplePlay==lab::SamplePlayType::NoteOn)voice.release();
     }
 protected:
@@ -350,6 +355,8 @@ protected:
     void process(AudIO::Buffer<float>& buffer)override {
         float* out[2]={buffer.getOutputBuffer(0),buffer.getOutputBuffer(1)};
         bool sounded=renderDry(out);
+        const bool toneSounded=tone&&tone->render(out[0],out[1],projectTempo,tonePosition,toneClockRunning);
+        sounded=sounded||toneSounded;
         const bool drumSounded=sounded;
         float* scratchChannels[2]={scratch[0].data(),scratch[1].data()};
         bool mixedMelody=false;
@@ -376,7 +383,7 @@ protected:
             if(voice.releasePending){voice.release();voice.releasePending=false;}
             if(!voice.isPlaying()&&!voice.ratchets)voice.clear();
         }
-        if(mixedMelody)melodyTail=true;
+        if(mixedMelody||toneSounded)melodyTail=true;
         else if(drumSounded)melodyTail=false;
         if(sounded)tail=effects->tailBlocks();else if(tail>0)--tail;
         if(tail>0)effects->render(buffer);

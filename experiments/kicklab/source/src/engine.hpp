@@ -1,3 +1,5 @@
+#include "modular_tone.hpp"
+#include <optional>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <array>
@@ -230,6 +232,7 @@ int insertParameterCount(InsertEffect effect);
 const char* insertParameterName(InsertEffect effect,int parameter);
 struct Snapshot {
     std::array<std::string,Pads> names{},paths{};
+    std::array<bool,Pads> modular{};
     // Projection of the selected sequence and visible bar for the Windows grid.
     std::array<std::array<bool,Steps>,Pads> pattern{};
     std::array<int,Steps> melody{};
@@ -316,6 +319,8 @@ public:
     void setViewBar(int bar);
     void setGroup(int group);
     void setPerformanceMode(PerformanceMode mode);
+    std::optional<TonePatch> tonePatch(int pad) const;
+    bool setTonePatch(int pad, const std::optional<TonePatch>& patch);
     void setMelodicSourcePad(int pad);
     void setRootNote(int note);
     void setChordSettings(ChordSettings settings);

@@ -21,6 +21,83 @@ void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
 void wav(const std::string& file,int rate,int channels,int frames,double frequency=440,double amplitude=8000){std::ofstream f(std::filesystem::u8path(file),std::ios::binary);auto u16=[&](unsigned n){char b[2]={char(n),char(n>>8)};f.write(b,2);};auto u32=[&](unsigned n){u16(n);u16(n>>16);};f.write("RIFF",4);u32(36+frames*channels*2);f.write("WAVEfmt ",8);u32(16);u16(1);u16(channels);u32(rate);u32(rate*channels*2);u16(channels*2);u16(16);f.write("data",4);u32(frames*channels*2);for(int n=0;n<frames;++n)for(int c=0;c<channels;++c)u16(static_cast<uint16_t>(int16_t(amplitude*std::sin(2*3.141592653589793*frequency*n/rate))));}
 void rampWav(const std::string& file,int frames){std::ofstream f(std::filesystem::u8path(file),std::ios::binary);auto u16=[&](unsigned n){char b[2]={char(n),char(n>>8)};f.write(b,2);};auto u32=[&](unsigned n){u16(n);u16(n>>16);};f.write("RIFF",4);u32(36+frames*2);f.write("WAVEfmt ",8);u32(16);u16(1);u16(1);u32(48000);u32(96000);u16(2);u16(16);f.write("data",4);u32(frames*2);for(int n=0;n<frames;++n)u16(static_cast<uint16_t>(int16_t(100+29000.*n/std::max(1,frames-1))));}
 void extensibleWav(const std::string& file,int rate,int channels,int frames){std::ofstream f(std::filesystem::u8path(file),std::ios::binary);auto u16=[&](unsigned n){char b[2]={char(n),char(n>>8)};f.write(b,2);};auto u32=[&](unsigned n){u16(n);u16(n>>16);};const unsigned bytes=frames*channels*2;f.write("RIFF",4);u32(60+bytes);f.write("WAVEfmt ",8);u32(40);u16(0xfffe);u16(channels);u32(rate);u32(rate*channels*2);u16(channels*2);u16(16);u16(22);u16(16);u32(channels==1?4:3);u32(1);const char tail[12]={0,0,16,0,char(128),0,0,char(170),0,56,char(155),113};f.write(tail,12);f.write("data",4);u32(bytes);for(int n=0;n<frames;++n)for(int c=0;c<channels;++c)u16(static_cast<uint16_t>(int16_t(8000*std::sin(2*3.141592653589793*220*n/rate))));}
+void testModularTone(const std::filesystem::path& dir){
+    const auto sample=(dir/"tone-test-kick.wav").u8string();
+    const auto project=(dir/"tone-test.kicklab").u8string();
+    const auto pattern=(dir/"tone-pattern.wav").u8string();
+    const auto kit=(dir/"tone-test.kickkit").u8string();
+    const auto song=(dir/"tone-song.wav").u8string();
+    wav(sample,Rate,1,4096,82,12000);
+
+    Engine engine;
+    std::string error;
+    check(engine.load(0,sample,error),error.c_str());
+    check(engine.insertStepEvent(0,0),"could not add the kick event");
+    TonePatch patch;
+    patch.slots[0]={2,true,{.85,.1,0.,0.,0.,0.,.8,2./3.}};
+    moveToneSlot(patch,0,7);
+    check(toneSlotIdentity(patch,7)==0,"reordering changed module identity");
+    check(engine.setTonePatch(15,patch),"could not assign Modular");
+    engine.setMelodicSourcePad(15);
+    engine.setPerformanceMode(PerformanceMode::Chromatic);
+    engine.setTrackPan(0,-1);
+    engine.setTrackPan(15,1);
+    engine.setPlaying(true);
+    float block[Block*2]{};
+    engine.render(block);
+    const auto note=engine.pressMelody(15,69,60,106,16,true);
+    for(int i=0;i<50;++i)engine.render(block);
+    check(engine.releaseMelody(note),"recording a Modular note did not produce duration");
+    const auto recorded=engine.snapshot().sequences[0];
+    check(recorded.melody[0]==69&&recorded.melodyEvents[0].velocity==106&&
+          recorded.melodyEvents[0].length>=1,"Modular recording lost pitch, velocity or duration");
+    check(engine.moveStepEvent(0,0,76,0,true),"could not edit the recorded pitch");
+    engine.setStepEvent(15,0,StepEvent{106,100,1,2},true,76);
+    engine.stop();
+
+    engine.setPlaying(true);
+    engine.render(block);
+    double left=0,right=0;
+    for(int i=0;i<Block;++i){left+=std::abs(block[2*i]);right+=std::abs(block[2*i+1]);}
+    check(left>.05&&right>.05,"sample and Modular did not play through separate track channels");
+    check(!engine.snapshot().active[1],"an empty neighboring pad was active");
+    engine.stop();
+    engine.setTrackMute(15,true);
+    engine.setPlaying(true);
+    engine.render(block);
+    for(int i=0;i<Block;++i)check(std::abs(block[2*i+1])<1e-6f,"track mute leaked Modular audio");
+    engine.stop();
+    engine.setTrackMute(15,false);
+    engine.addSongStep(0,2);
+    check(engine.save(project,error),error.c_str());
+    engine.resetProject();
+    check(engine.open(project,error),error.c_str());
+    const auto reopened=engine.tonePatch(15);
+    check(reopened&&reopened->slots[0].type==2&&reopened->slots[0].bypass&&
+          reopened->slots[0].values[0]==.85&&toneSlotIdentity(*reopened,7)==0,
+          "project did not restore the Modular patch and rack order");
+    check(engine.snapshot().sequences[0].melodyEvents[0].length==2,"note length was not restored");
+    check(engine.saveKit(kit,dir.u8string(),error),error.c_str());
+    check(engine.setTonePatch(15,{}),"could not switch back to the sample source");
+    check(engine.openKit(kit,dir.u8string(),error),error.c_str());
+    check(engine.tonePatch(15)&&engine.tonePatch(15)->order==patch.order,"kit lost rack order");
+    check(engine.exportCurrentPatternWav(pattern,error),error.c_str());
+    check(engine.exportSongWav(song,error),error.c_str());
+    check(std::filesystem::file_size(song)-44==2*(std::filesystem::file_size(pattern)-44),
+          "Song length did not match its repeated pattern");
+    for(const auto& file:{pattern,song}){
+        std::ifstream input(std::filesystem::u8path(file),std::ios::binary);
+        input.seekg(44);
+        bool hasLeft=false,hasRight=false;
+        char frame[6]{};
+        while(input.read(frame,6)&&(!hasLeft||!hasRight)){
+            hasLeft=hasLeft||frame[0]||frame[1]||frame[2];
+            hasRight=hasRight||frame[3]||frame[4]||frame[5];
+        }
+        check(hasLeft&&hasRight,"WAV did not contain both sample and Modular tracks");
+    }
+}
+
 void testSampleImport(const std::filesystem::path& dir){
     const auto folder=dir/"XloopsX"/"Pack 140 BPM"/"20261128123456";
     std::filesystem::create_directories(folder);
@@ -782,6 +859,7 @@ int main(int argc,char**argv){try{
     MidiPadBinding padBinding{0,12};check(padBinding.matches(0,12)&&!padBinding.matches(0,13)&&!padBinding.matches(1,12),"learned pad matching failed");
     auto dir=std::filesystem::absolute(argc>1?argv[1]:"test-output");std::filesystem::create_directories(dir);
     testSampleImport(dir);
+    testModularTone(dir);
     testSwingAndVariation(dir);
     testSamplingAndSong(dir);
     testSampleEditor(dir/"editor");
