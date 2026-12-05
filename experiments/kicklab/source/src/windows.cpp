@@ -249,14 +249,15 @@ public:
         if(type!=0x90||velocity==0)return;
         const auto snapshot=engine.snapshot();
         const auto& sequence=snapshot.sequences[snapshot.sequence];
-        int pad=sequence.sourcePad;
-        if(sequence.mode==lab::PerformanceMode::Drum){
+        int pad=snapshot.modular[selected]?selected:sequence.sourcePad;
+        if(sequence.mode==lab::PerformanceMode::Drum&&!snapshot.modular[selected]){
             pad=selected;
             engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
             engine.setMelodicSourcePad(pad);
             markProjectDirty();
         }
         const lab::MelodyNotes notes{note,-1,-1,-1};
+        if(snapshot.modular[pad])lastTonePitch[pad]=note;
         if(snapshot.noteRepeat){
             syncRepeatMode(true);
             startLiveArpeggio(midiMelody[sourceKey],pad,notes,inputVelocity(velocity));
@@ -310,7 +311,7 @@ public:
         case T::Soft9:case T::Soft10:case T::Soft11:case T::Soft12:case T::Soft13:case T::Soft14:case T::Soft15:case T::Soft16:if(pressed){const int soft=target-int(T::Soft9);activateSurfaceSoft(soft/4,soft%4,1);}break;
         case T::GroupA:case T::GroupB:case T::GroupC:case T::GroupD:case T::GroupE:case T::GroupF:case T::GroupG:case T::GroupH:if(pressed)selectGroupBlock(target-int(T::GroupA));break;
         case T::PadMode:if(pressed){padMode=0;engine.setTrackProgram(stepTrack,lab::ProgramType::Drum);engine.setPerformanceMode(lab::PerformanceMode::Drum);markProjectDirty();status=L"MIDI — Pad Mode.";}break;
-        case T::Keyboard:if(pressed){padMode=1;selectTrack(selected);engine.setTrackProgram(stepTrack,lab::ProgramType::Keygroup);engine.setMelodicSourcePad(selected);engine.setPerformanceMode(lab::PerformanceMode::Chromatic);markProjectDirty();status=L"MIDI — Keyboard : joue une hauteur puis passe sur Step pour la séquencer.";}break;
+        case T::Keyboard:if(pressed){padMode=1;selectTrack(selected);if(!engine.tonePatch(selected)){engine.setTrackProgram(stepTrack,lab::ProgramType::Keygroup);engine.setMelodicSourcePad(selected);}engine.setPerformanceMode(lab::PerformanceMode::Chromatic);markProjectDirty();status=L"MIDI — Keyboard : joue une hauteur puis passe sur Step pour la séquencer.";}break;
         case T::Chords:if(pressed)showSurfaceChords(surface.focusedDisplay);break;
         case T::Step:if(pressed)enterStepMode();break;
         case T::Pattern:if(pressed)showSurfaceNextSequence(surface.focusedDisplay);break;
@@ -374,7 +375,7 @@ public:
         if(type==0x90||type==0x80){
             bool commandNoteMatched=false;for(const auto& binding:midiCommands)if(binding.kind==lab::MidiMessageKind::Note&&binding.channel==channel&&binding.number==data1){commandNoteMatched=true;break;}
             const bool pressed=type==0x90&&data2>0;bool matched=commandNoteMatched;auto snapshot=engine.snapshot();const auto& sequence=snapshot.sequences[snapshot.sequence];
-            if(!commandNoteMatched&&tab!=1&&(padMode==1||padMode==2)&&sequence.mode!=lab::PerformanceMode::Drum){
+            if(!commandNoteMatched&&tab!=1&&(padMode==1||padMode==2)&&(sequence.mode!=lab::PerformanceMode::Drum||snapshot.modular[selected])){
                 const bool chordBank=padMode==2&&sequence.chords.bank!=lab::ChordBank::Free;
                 const bool usePadMapping=chordBank||snapshot.programs[snapshot.program].keyZones;
                 const int local=usePadMapping?melodicMidiPad(channel,data1):-1;
@@ -382,7 +383,7 @@ public:
                     const int note=local>=0?engine.performanceNote(local):data1;
                     const auto notes=padMode==2?lab::chordForPad(sequence,local,note):lab::MelodyNotes{note,-1,-1,-1};
                     startPadMelody(midiMelody[sourceKey],snapshot,notes,data2);
-                    if(local>=0){stepTrack=local;flashed[local]=GetTickCount64()+180;}
+                    if(local>=0){stepTrack=snapshot.modular[selected]?selected:local;flashed[local]=GetTickCount64()+180;}
                 }
                 matched=true;
             }else if(!commandNoteMatched)for(int local=0;local<lab::SurfacePads;++local){const int target=padGroup*lab::SurfacePads+local;if(midiPads[target].matches(channel,data1)){dispatch({lab::SurfaceAction::PadPress,local,data2,0,pressed});matched=true;break;}}
@@ -420,7 +421,10 @@ public:
     void settingsMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,900,L"Sortie audio Windows...");AppendMenuW(menu,MF_STRING,901,L"Entrées MIDI / contrôleurs...");AppendMenuW(menu,MF_STRING,906,L"Apparence et fond d’écran...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,902,L"Sauvegarder les profils MIDI maintenant");AppendMenuW(menu,MF_STRING,903,L"Ouvrir le dossier portable des profils MIDI");AppendMenuW(menu,MF_STRING,904,L"Importer un ancien profil MIDI...");AppendMenuW(menu,MF_STRING,905,L"Ouvrir la sauvegarde AppData");POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice==900)audioMenu();else if(choice==901)midiMenu();else if(choice==906)appearanceMenu();else if(choice==902){const bool maschineSaved=saveMidiProfile(),lpdSaved=saveLpdProfile();status=maschineSaved&&lpdSaved?L"Profils Maschine+ et LPD8 sauvegardés dans le dossier portable.":L"Échec de sauvegarde d'un profil MIDI.";}else if(choice==903)ShellExecuteW(window,L"open",portableMidiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);else if(choice==904)importMidiProfile();else if(choice==905)ShellExecuteW(window,L"open",midiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
     std::wstring choose(bool save,bool project,const std::filesystem::path& initial={},const std::wstring& suggested={}){std::vector<wchar_t> name(32768,0);if(!suggested.empty())std::copy_n(suggested.c_str(),std::min(suggested.size(),name.size()-1),name.data());auto initialText=initial.wstring();OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=project?L"Projet KICK Lab (*.kicklab)\0*.kicklab\0\0":L"Audio WAV (*.wav)\0*.wav\0\0";dialog.lpstrDefExt=project?L"kicklab":L"wav";dialog.lpstrInitialDir=initialText.empty()?nullptr:initialText.c_str();dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);if(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))return name.data();return {};}
     std::filesystem::path chooseKit(bool save,const std::wstring& suggested={}){std::vector<wchar_t> name(32768,0);if(!suggested.empty())std::copy_n(suggested.c_str(),std::min(suggested.size(),name.size()-1),name.data());const auto initial=(kitLibrary/L"User").wstring();OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=L"Kit de pads KICK (*.kickkit)\0*.kickkit\0\0";dialog.lpstrDefExt=L"kickkit";dialog.lpstrInitialDir=initial.c_str();dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);return (save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))?std::filesystem::path(name.data()):std::filesystem::path();}
-    void load(const std::wstring& path){if(path.empty())return;std::string error;if(engine.load(selected,utf8(path),error)){markProjectDirty();status=L"WAV chargé sur le pad "+padName(selected)+L". Conversion à 48 kHz si nécessaire.";play(selected);}else MessageBoxW(window,wide(error).c_str(),L"Chargement WAV",MB_OK|MB_ICONINFORMATION);}
+    void load(const std::wstring& path){if(path.empty())return;std::string error;if(engine.load(selected,utf8(path),error)){markProjectDirty();
+        if(surface.displays[0].module==lab::DisplayModule::Tone&&surface.displays[0].pad==selected){padMode=0;showSurfaceTone();}
+        status=L"WAV chargé sur le pad "+padName(selected)+L". Conversion à 48 kHz si nécessaire.";
+        engine.trigger(selected);}else MessageBoxW(window,wide(error).c_str(),L"Chargement WAV",MB_OK|MB_ICONINFORMATION);}
     void sampleMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,700,L"Factory Sample Library");AppendMenuW(menu,MF_STRING,701,L"Importer depuis l'ordinateur");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,702,L"Ouvrir le dossier de la bibliothèque");POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice==700)load(choose(false,false,library));else if(choice==701)load(choose(false,false));else if(choice==702)ShellExecuteW(window,L"open",library.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
 
     void updateProjectTitle(){if(!window)return;const auto name=currentProject.empty()?L"Nouveau projet":currentProject.filename().wstring();SetWindowTextW(window,(L"Groovebox — "+name+(projectDirty?L" *":L"")).c_str());}
@@ -441,7 +445,7 @@ public:
     void resetProjectUi(){
         waveInput.stop(window);waveInput.clear();engine.cancelLoopCapture();looperBars=1;looperReverse=false;
         surface=lab::SurfaceState{};selected=tab=padGroup=stepTrack=eventStep=listEditRow=mixerBank=mixerParameter=padMixerBank=padMixerParameter=sequencerBar=0;colorSelection=3;colorAllPads=false;duplicateSourceSequence=-1;padMode=0;
-        selectLatch=soloLatch=muteLatch=recordArmed=automationWrite=sequencerView=stepFollow=false;songChoice=songSelected=programSelected=0;songRepeats=1;
+        selectLatch=soloLatch=muteLatch=recordArmed=automationWrite=sequencerView=stepFollow=false;lastTonePitch={};editStepPitch=false;songChoice=songSelected=programSelected=0;songRepeats=1;
         editSourcePad=0;editDestinationPad=1;editPadRole=0;eraseSequence=eraseTrack=eraseStartStep=0;eraseEndStep=15;copiedBarSequence=copiedBar=copiedPattern=copiedPad=copiedPadProgram=copiedKitProgram=-1;
         selectedInsert=editorInsertPage=editorDrag=0;surfaceDragDisplay=surfaceDragKnob=-1;surfaceDragStartY=surfaceDragLastStep=0;
         midiLearnTarget=midiLearnPad=midiLearnCommand=lpdLearnPad=lpdLearnKnob=-1;lastEffectPad=lastEffectSlot=lastEffectParameter=-1;
@@ -541,11 +545,13 @@ public:
     void startPadMelody(LiveKeys& held,const lab::Snapshot& snapshot,const lab::MelodyNotes& notes,int velocity){
         const auto& sequence=snapshot.sequences[snapshot.sequence];
         if(notes.front()<0)return;
+        const int pad=snapshot.modular[selected]?selected:sequence.sourcePad;
+        if(snapshot.modular[pad])lastTonePitch[pad]=notes.front();
         velocity=inputVelocity(velocity);
         if(snapshot.noteRepeat){
             syncRepeatMode(true);
-            startLiveArpeggio(held,sequence.sourcePad,notes,velocity);
-        }else startLiveMelody(held,sequence.sourcePad,notes,sequence.rootNote,velocity);
+            startLiveArpeggio(held,pad,notes,velocity);
+        }else startLiveMelody(held,pad,notes,sequence.rootNote,velocity);
     }
     int melodicMidiPad(int channel,int note)const{
         const auto begin=midiPads.begin()+padGroup*lab::SurfacePads,end=begin+lab::SurfacePads;
@@ -559,9 +565,9 @@ public:
         if(module==lab::DisplayModule::NextSequence){engine.queueSequence(p);status=snapshot.playing?L"Next Sequence en attente : "+number(p+1):L"Séquence sélectionnée : "+number(p+1);flashed[p]=GetTickCount64()+180;return;}
         if(module==lab::DisplayModule::Song){songChoice=p;status=L"Song : séquence "+number(p+1)+L" prête à être ajoutée.";flashed[p]=GetTickCount64()+180;return;}
         const auto& sequence=snapshot.sequences[snapshot.sequence];
-        if((padMode==1||padMode==2)&&sequence.mode!=lab::PerformanceMode::Drum){
-            stepTrack=p;
-            const auto notes=padMode==2?lab::chordForPad(sequence,p):lab::MelodyNotes{engine.performanceNote(p),-1,-1,-1};
+        if((padMode==1||padMode==2)&&(sequence.mode!=lab::PerformanceMode::Drum||snapshot.modular[selected])){
+            stepTrack=snapshot.modular[selected]?selected:p;
+            const auto notes=padMode==2?lab::chordForPad(sequence,p):lab::MelodyNotes{snapshot.modular[selected]&&sequence.mode==lab::PerformanceMode::Drum?std::min(127,sequence.rootNote+p):engine.performanceNote(p),-1,-1,-1};
             LiveKeys tap;
             startPadMelody(held?*held:tap,snapshot,notes,velocity);
             if(!held)endLiveMelody(tap);
@@ -605,8 +611,17 @@ public:
             return;
         }
         switch(event.action){
-        case lab::SurfaceAction::PadPress:{if(event.index>=0&&event.index<lab::SurfacePads){const auto module=surface.displays[surface.focusedDisplay].module;if(event.pressed&&module==lab::DisplayModule::EditOperations){selectEditOperationPad(event.index);}else if(event.pressed&&module==lab::DisplayModule::Events){eventStep=event.index;auto& binding=surface.displays[surface.focusedDisplay];binding.slot=eventStep;binding.pad=stepTrack;status=L"Events — step "+number(eventStep+1)+L" sélectionné ; P1 vélocité, P2 probabilité, P3 ratchet, P4 longueur.";}else if(event.pressed&&module==lab::DisplayModule::ColorEditor){applySurfaceColor(event.index);}else if(event.pressed&&module==lab::DisplayModule::ListEdit){selectListEditTrack(event.index);}else if(event.pressed&&module==lab::DisplayModule::PadMute){selectPad(event.index);toggleProgramPadMute(event.index);}else if(event.pressed&&module==lab::DisplayModule::PadMixer){selectPad(event.index);status=L"Pad Mixer — pad "+padName(event.index)+L" sélectionné.";}else if(event.pressed&&module==lab::DisplayModule::TrackMute){selectTrack(event.index);if(surface.shift)toggleTrackSolo(event.index);else toggleTrackMute(event.index);}else if(event.pressed&&soloLatch){selectTrack(event.index);toggleTrackSolo(event.index);status=L"Solo piste "+number(event.index+1)+L" basculé.";}else if(event.pressed&&muteLatch){selectTrack(event.index);toggleTrackMute(event.index);status=L"Mute piste "+number(event.index+1)+L" basculé.";}else if(padMode==3){if(event.pressed&&(selectLatch||surface.shift)){selectTrack(event.index);const auto snapshot=engine.snapshot();if(snapshot.sequences[snapshot.sequence].mode==lab::PerformanceMode::Drum)selectPad(event.index);if(selectLatch)selectLatch=false;status=L"Step — piste "+number(stepTrack+1)+L" sélectionnée.";}else if(event.pressed){eventStep=event.index;dispatch({lab::SurfaceAction::StepToggle,stepTrack,event.index});}}else if(event.pressed)play(event.index,event.value>0?event.value:127,held);else releasePad(event.index);}}break;
-        case lab::SurfaceAction::StepToggle:if(event.index>=0&&event.index<lab::SurfacePads&&event.value>=0&&event.value<lab::SurfaceSteps){auto snapshot=engine.snapshot();if(snapshot.sequences[snapshot.sequence].mode==lab::PerformanceMode::Drum)selectPad(event.index);engine.toggle(event.index,event.value);markProjectDirty();}break;
+        case lab::SurfaceAction::PadPress:{if(event.index>=0&&event.index<lab::SurfacePads){const auto module=surface.displays[surface.focusedDisplay].module;if(event.pressed&&module==lab::DisplayModule::EditOperations){selectEditOperationPad(event.index);}else if(event.pressed&&module==lab::DisplayModule::Events){eventStep=event.index;auto& binding=surface.displays[surface.focusedDisplay];binding.slot=eventStep;binding.pad=stepTrack;status=L"Events — step "+number(eventStep+1)+L" sélectionné ; P1 vélocité, P2 probabilité, P3 ratchet, P4 longueur.";}else if(event.pressed&&module==lab::DisplayModule::ColorEditor){applySurfaceColor(event.index);}else if(event.pressed&&module==lab::DisplayModule::ListEdit){selectListEditTrack(event.index);}else if(event.pressed&&module==lab::DisplayModule::PadMute){selectPad(event.index);toggleProgramPadMute(event.index);}else if(event.pressed&&module==lab::DisplayModule::PadMixer){selectPad(event.index);status=L"Pad Mixer — pad "+padName(event.index)+L" sélectionné.";}else if(event.pressed&&module==lab::DisplayModule::TrackMute){selectTrack(event.index);if(surface.shift)toggleTrackSolo(event.index);else toggleTrackMute(event.index);}else if(event.pressed&&soloLatch){selectTrack(event.index);toggleTrackSolo(event.index);status=L"Solo piste "+number(event.index+1)+L" basculé.";}else if(event.pressed&&muteLatch){selectTrack(event.index);toggleTrackMute(event.index);status=L"Mute piste "+number(event.index+1)+L" basculé.";}else if(padMode==3){if(event.pressed&&(selectLatch||surface.shift)){selectTrack(event.index);const auto snapshot=engine.snapshot();if(usePadRows(snapshot))selectPad(event.index);if(selectLatch)selectLatch=false;status=L"Step — piste "+number(stepTrack+1)+L" sélectionnée.";}else if(event.pressed){eventStep=event.index;dispatch({lab::SurfaceAction::StepToggle,stepTrack,event.index});}}else if(event.pressed)play(event.index,event.value>0?event.value:127,held);else releasePad(event.index);}}break;
+        case lab::SurfaceAction::StepToggle:
+            if(event.index>=0&&event.index<lab::SurfacePads&&event.value>=0&&event.value<lab::SurfaceSteps){
+                const auto snapshot=engine.snapshot();
+                if(usePadRows(snapshot)){
+                    selectPad(event.index);
+                    engine.togglePadStep(event.index,snapshot.viewBar*lab::Steps+event.value,padEntryPitch(snapshot,event.index));
+                }else engine.toggle(event.index,event.value);
+                markProjectDirty();
+            }
+            break;
         case lab::SurfaceAction::PlayPause:{auto s=engine.snapshot();engine.setPlaying(!s.playing);break;}
         case lab::SurfaceAction::Stop:{
             engine.stop();recordArmed=false;
@@ -947,7 +962,8 @@ public:
         tab=0;
         selectPad(15);
         press(performanceButtonBox(1));
-        press(toneActionBox(0,0));
+        if(surface.displays[0].module!=lab::DisplayModule::TonePicker)smokeFailed=true;
+        press(toneChoiceBox(0));
         if(!engine.tonePatch(15)){smokeFailed=true;return;}
         press(surfaceSoftButtonBox(1,2));
         if(surface.displays[0].slot!=6||surface.displays[1].slot!=6)smokeFailed=true;
@@ -960,6 +976,15 @@ public:
         if(!patch){smokeFailed=true;return;}
         const auto& slot=patch->slots[lab::toneSlotIdentity(*patch,7)];
         if(slot.type!=2||!slot.bypass||slot.values[0]!=.7||slot.values[6]!=.4)smokeFailed=true;
+        selectPad(14);
+        press(performanceButtonBox(1));
+        key(VK_DOWN,0);
+        key(VK_RETURN,0);
+        const auto ms1=engine.tonePatch(14);
+        if(!ms1||ms1->instrument!=lab::ToneInstrument::Ms1)smokeFailed=true;
+        press(performanceButtonBox(1));
+        press(toneChoiceBox(2));
+        if(engine.tonePatch(14)||!engine.tonePatch(15))smokeFailed=true;
     }
     void advanceInteractionSmokeTest(){
         // Exercise the real Win32 mouse route rather than merely opening the

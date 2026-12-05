@@ -38,7 +38,7 @@ void testModularTone(const std::filesystem::path& dir){
     moveToneSlot(patch,0,7);
     check(toneSlotIdentity(patch,7)==0,"reordering changed module identity");
     check(engine.setTonePatch(15,patch),"could not assign Modular");
-    engine.setMelodicSourcePad(15);
+    engine.setMelodicSourcePad(12);
     engine.setPerformanceMode(PerformanceMode::Chromatic);
     engine.setTrackPan(0,-1);
     engine.setTrackPan(15,1);
@@ -49,10 +49,10 @@ void testModularTone(const std::filesystem::path& dir){
     for(int i=0;i<50;++i)engine.render(block);
     check(engine.releaseMelody(note),"recording a Modular note did not produce duration");
     const auto recorded=engine.snapshot().sequences[0];
-    check(recorded.melody[0]==69&&recorded.melodyEvents[0].velocity==106&&
-          recorded.melodyEvents[0].length>=1,"Modular recording lost pitch, velocity or duration");
-    check(engine.moveStepEvent(0,0,76,0,true),"could not edit the recorded pitch");
-    engine.setStepEvent(15,0,StepEvent{106,100,1,2},true,76);
+    check(recorded.melody[0]<0&&recorded.drum[15][0]&&recorded.drumEvents[15][0].pitch==69&&
+          recorded.drumEvents[15][0].velocity==106&&recorded.drumEvents[15][0].length>=2,"Modular recording lost pitch, velocity or duration");
+    check(engine.setPadStepPitch(15,0,76),"could not edit the recorded pitch");
+    engine.setStepEvent(15,0,StepEvent{106,100,1,2});
     engine.stop();
 
     engine.setPlaying(true);
@@ -68,6 +68,21 @@ void testModularTone(const std::filesystem::path& dir){
     for(int i=0;i<Block;++i)check(std::abs(block[2*i+1])<1e-6f,"track mute leaked Modular audio");
     engine.stop();
     engine.setTrackMute(15,false);
+    TonePatch ms1;
+    ms1.instrument=ToneInstrument::Ms1;
+    ms1.ms1[4]=.85;
+    check(engine.setTonePatch(14,ms1),"could not assign MS1 alongside Modular");
+    check(engine.togglePadStep(14,0,53),"could not enter an independent MS1 pitch");
+    engine.setTrackPan(14,1);
+    engine.setTrackMute(15,true);
+    engine.setPlaying(true);
+    engine.render(block);
+    right=0;
+    for(int i=0;i<Block;++i)right+=std::abs(block[2*i+1]);
+    check(right>.01,"MS1 was silent while the Modular track was muted");
+    engine.stop();
+    engine.setTrackMute(15,false);
+
     engine.addSongStep(0,2);
     check(engine.save(project,error),error.c_str());
     engine.resetProject();
@@ -76,11 +91,20 @@ void testModularTone(const std::filesystem::path& dir){
     check(reopened&&reopened->slots[0].type==2&&reopened->slots[0].bypass&&
           reopened->slots[0].values[0]==.85&&toneSlotIdentity(*reopened,7)==0,
           "project did not restore the Modular patch and rack order");
-    check(engine.snapshot().sequences[0].melodyEvents[0].length==2,"note length was not restored");
+    const auto restored=engine.snapshot().sequences[0];
+    check(restored.drumEvents[15][0].length==2&&restored.drumEvents[15][0].pitch==76&&
+          restored.drumEvents[14][0].pitch==53&&restored.sourcePad==12,"pad pitch, length or legacy route was not restored");
+    check(engine.tonePatch(14)&&engine.tonePatch(14)->instrument==ToneInstrument::Ms1&&
+          engine.tonePatch(14)->ms1[4]==.85,"MS1 patch was not restored");
     check(engine.saveKit(kit,dir.u8string(),error),error.c_str());
-    check(engine.setTonePatch(15,{}),"could not switch back to the sample source");
+    check(!engine.load(15,(dir/"absent.wav").u8string(),error)&&engine.tonePatch(15),
+          "failed WAV load displaced the instrument");
+    check(engine.load(15,sample,error)&&!engine.tonePatch(15),"WAV did not replace Tone");
+    check(engine.setTonePatch(15,patch)&&engine.setTonePatch(15,{}),"could not switch back to the sample source");
+    check(!engine.snapshot().paths[15].empty()&&engine.snapshot().sequences[0].drumEvents[15][0].pitch==76,
+          "removing Tone lost the previous sample or the step");
     check(engine.openKit(kit,dir.u8string(),error),error.c_str());
-    check(engine.tonePatch(15)&&engine.tonePatch(15)->order==patch.order,"kit lost rack order");
+    check(engine.tonePatch(15)&&engine.tonePatch(15)->order==patch.order&&engine.tonePatch(14)&&engine.tonePatch(14)->instrument==ToneInstrument::Ms1,"kit lost rack order");
     check(engine.exportCurrentPatternWav(pattern,error),error.c_str());
     check(engine.exportSongWav(song,error),error.c_str());
     check(std::filesystem::file_size(song)-44==2*(std::filesystem::file_size(pattern)-44),

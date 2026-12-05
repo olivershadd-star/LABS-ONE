@@ -2,6 +2,7 @@
 #include "engine.hpp"
 #include <cstdlib>
 #include "Engine.h"
+#include "ms1_tone.hpp"
 
 namespace lab {
 int toneSlotIdentity(const TonePatch& patch, int slot) {
@@ -33,35 +34,46 @@ struct ModularTone::Impl {
         int oneShotFrames = 0;
     };
     static constexpr int VoiceCount = 4;
-    anks::PolyphonicEngine<VoiceCount> engine;
+    std::unique_ptr<anks::PolyphonicEngine<VoiceCount>> engine;
+    std::unique_ptr<Ms1Tone<VoiceCount>> ms1;
+    explicit Impl(ToneInstrument instrument){
+        if(instrument==ToneInstrument::Ms1)ms1=std::make_unique<Ms1Tone<VoiceCount>>();
+        else engine=std::make_unique<anks::PolyphonicEngine<VoiceCount>>();
+    }
     std::array<Gate, VoiceCount> gates{};
     uint64_t age = 0;
 
     void release(size_t index) {
         auto& gate = gates[index];
-        if (gate.note >= 0)
-            engine.noteOff(gate.note, 1, int(index) + 1);
+        if (gate.note >= 0) noteOff(index);
         gate = {};
     }
 
+    void noteOff(size_t index){
+        if(ms1)ms1->noteOff(index);
+        else engine->noteOff(gates[index].note,1,int(index)+1);
+    }
     void start(size_t index) {
         auto& gate = gates[index];
-        engine.noteOn(gate.note, 1, gate.velocity / 127., int(index) + 1);
+        if(ms1)ms1->noteOn(index,gate.note,gate.velocity);
+        else engine->noteOn(gate.note,1,gate.velocity/127.,int(index)+1);
     }
 };
 
-ModularTone::ModularTone(const TonePatch& patch) : impl(std::make_unique<Impl>()) {
-    impl->engine.parameters.bodiesOn = false;
-    impl->engine.parameters.release = .12;
-    impl->engine.parameters.outputDb = -6;
+ModularTone::ModularTone(const TonePatch& patch) : impl(std::make_unique<Impl>(patch.instrument)) {
+    if(impl->ms1){setPatch(patch);return;}
+    impl->engine->parameters.bodiesOn = false;
+    impl->engine->parameters.release = .12;
+    impl->engine->parameters.outputDb = -6;
     setPatch(patch);
-    impl->engine.prepare(Rate);
+    impl->engine->prepare(Rate);
 }
 
 ModularTone::~ModularTone() = default;
 
 void ModularTone::setPatch(const TonePatch& patch) {
-    auto& p = impl->engine.parameters;
+    if(impl->ms1){impl->ms1->setPatch(patch.ms1);return;}
+    auto& p = impl->engine->parameters;
     p.waveform = patch.waveform;
     p.rack.enabled = true;
     p.rack.order = patch.order;
@@ -133,31 +145,38 @@ void ModularTone::advanceStep() {
 }
 
 void ModularTone::stop() {
-    impl->engine.panic();
+    if(impl->ms1)impl->ms1->stop();
+    else impl->engine->panic();
     impl->gates = {};
 }
 
-bool ModularTone::active() const { return impl->engine.activeVoices() > 0; }
+bool ModularTone::active() const { return impl->ms1?impl->ms1->active():impl->engine->activeVoices()>0; }
 
 bool ModularTone::render(float* left, float* right, double tempo, double ppq, bool playing) {
     if (!active()) return false;
     auto& engine = impl->engine;
-    engine.parameters.rack.bpm = tempo;
-    engine.parameters.rack.ppq = ppq;
-    engine.parameters.rack.clockRunning = playing;
-    engine.beginBlock();
+    if(engine){
+        engine->parameters.rack.bpm = tempo;
+        engine->parameters.rack.ppq = ppq;
+        engine->parameters.rack.clockRunning = playing;
+        engine->beginBlock();
+    }
     for (int frame = 0; frame < Block; ++frame) {
         for (size_t i = 0; i < impl->gates.size(); ++i) {
             auto& gate = impl->gates[i];
             if (gate.oneShotFrames > 0 && --gate.oneShotFrames == 0) impl->release(i);
             if (gate.ratchets > 0 && --gate.remaining <= 0.) {
-                engine.noteOff(gate.note, 1, int(i) + 1);
+                impl->noteOff(i);
                 impl->start(i);
                 --gate.ratchets;
                 gate.remaining += gate.interval;
             }
         }
-        const auto stereo = engine.nextStereo();
+        anks::Stereo stereo;
+        if(impl->ms1){
+            const auto mono=impl->ms1->next();
+            stereo={mono,mono};
+        }else stereo=engine->nextStereo();
         left[frame] += float(stereo.left);
         right[frame] += float(stereo.right);
     }

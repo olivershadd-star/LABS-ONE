@@ -11,11 +11,15 @@ struct ToneSlot {
     std::array<double, 8> values{};
 };
 
+enum class ToneInstrument { Modular, Ms1 };
+
 struct TonePatch {
     // Internal sine, triangle, saw or square source.
     int waveform = 1;
     int order = 0;
     std::array<ToneSlot, 8> slots{};
+    ToneInstrument instrument = ToneInstrument::Modular;
+    std::array<double, 8> ms1{.36,.63,.40,.5,.75,.12,.02,.22};
 };
 
 int toneSlotIdentity(const TonePatch&, int slot);

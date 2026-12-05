@@ -109,6 +109,7 @@ struct StepEvent {
     int probability=100;
     int ratchet=1;
     int length=1;
+    int pitch=-1;
 };
 inline constexpr int MelodyPolyphony=8;
 inline constexpr int PadChordVoices=4;
@@ -288,6 +289,8 @@ public:
     void setInsertsBypass(int pad,bool bypass);
     void setInsertParameter(int pad,int slot,int parameter,double value);
     void toggle(int pad,int step);
+    bool togglePadStep(int pad,int absoluteStep,int pitch=-1);
+    bool setPadStepPitch(int pad,int absoluteStep,int pitch);
     void setStepEvent(int track,int absoluteStep,const StepEvent& event,bool melodic=false,int note=-1);
     bool insertStepEvent(int trackOrNote,int absoluteStep,bool melodic=false);
     bool moveStepEvent(int sourceTrack,int sourceStep,int destinationTrackOrNote,int destinationStep,bool melodic=false,int sourceNote=-1);
