@@ -20,7 +20,7 @@ endif()
 
 if(WIN32)
     add_executable(KickLab WIN32 src/windows.cpp)
-    set_target_properties(KickLab PROPERTIES OUTPUT_NAME Groovebox)
+    set_target_properties(KickLab PROPERTIES OUTPUT_NAME LabsOne)
     target_link_libraries(KickLab PRIVATE kicklab_engine winmm avrt comdlg32 shell32 gdi32 gdiplus ole32)
     target_compile_definitions(KickLab PRIVATE UNICODE _UNICODE)
     if(MINGW)

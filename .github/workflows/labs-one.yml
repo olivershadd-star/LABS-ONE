@@ -1,9 +1,9 @@
-name: Groovebox Windows x64
+name: LABS ONE Windows x64
 
 on:
   workflow_dispatch:
   push:
-    branches: [groovebox]
+    branches: [main]
 
 permissions:
   contents: read
@@ -19,15 +19,15 @@ jobs:
       - name: Smoke-test Windows interface
         shell: pwsh
         run: |
-          $app = "build/incremental-port/Release/Groovebox.exe"
+          $app = "build/incremental-port/Release/LabsOne.exe"
           $process = Start-Process $app -ArgumentList "--smoke-test" -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw "Groovebox exited with $($process.ExitCode)" }
+          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
-          name: Groovebox-Windows-x64
+          name: LABS-ONE-Windows-x64
           path: |
-            build/incremental-port/Release/Groovebox.exe
+            build/incremental-port/Release/LabsOne.exe
             experiments/kicklab/source/demo-kit/*.wav
-            GROOVEBOX.md
+            LABS-ONE.md
             experiments/kicklab/source/LICENSE
             experiments/kicklab/source/vendor/Modular/THIRD_PARTY_NOTICES.md

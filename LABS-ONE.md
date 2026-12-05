@@ -1,4 +1,4 @@
-# Groovebox · TONE par pad
+# LABS ONE · TONE par pad
 
 ## Choisir un instrument
 
@@ -22,15 +22,15 @@ Chaque pas porte une hauteur sur sa ligne. Les accords se jouent en direct et l�
 
 ## Démo Windows
 
-Extrais le ZIP dans un dossier dédié et lance `Groovebox.exe`. Ouvre `Groovebox-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns. Les exports pattern et Song utilisent les mêmes inserts, niveaux et limiteur que la lecture, en WAV stéréo PCM 24 bits à 48 kHz.
+Extrais le ZIP dans un dossier dédié et lance `LabsOne.exe`. Ouvre `LABS-ONE-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns. Les exports pattern et Song utilisent les mêmes inserts, niveaux et limiteur que la lecture, en WAV stéréo PCM 24 bits à 48 kHz.
 
 Les profils MIDI KICK s’utilisent depuis `profiles/`. Les touches Soft 1 à 8 et les Q-Links P1 à P8 appris pilotent l’éditeur. La bibliothèque personnelle se place séparément dans `samples/`, à côté de l’exécutable.
 
 ## Périmètre
 
 - Modular reprend le moteur 1.7.0. Quatre ondes internes, quatre voix par pad et huit slots. Filtre, saturation et délai sont disponibles.
-- L’éditeur MS1 de Groovebox expose 128 réglages répartis sur ses huit pages. Cette intégration utilise les formes BASIC, quatre voix par pad et une matrice à quatre routes. Les banques AKWF, les presets d’usine et certains réglages du VST3 restent propres à MS1 autonome.
-- Les patches MS1 à huit pages utilisent KICKLAB 23 et KICKKIT 8. Groovebox récupère les valeurs des huit anciens réglages MS1 à l’ouverture des projets KICKLAB 22 et des kits KICKKIT 7. Les formats KICK antérieurs restent lisibles. Les projets Tone peuvent référencer les WAV placés près du projet par chemin relatif.
+- L’éditeur MS1 de LABS ONE expose 128 réglages répartis sur ses huit pages. Cette intégration utilise les formes BASIC, quatre voix par pad et une matrice à quatre routes. Les banques AKWF, les presets d’usine et certains réglages du VST3 restent propres à MS1 autonome.
+- Les patches MS1 à huit pages utilisent KICKLAB 23 et KICKKIT 8. LABS ONE récupère les valeurs des huit anciens réglages MS1 à l’ouverture des projets KICKLAB 22 et des kits KICKKIT 7. Les formats KICK antérieurs restent lisibles. Les projets Tone peuvent référencer les WAV placés près du projet par chemin relatif.
 
 ## Compilation
 
@@ -40,7 +40,7 @@ Depuis la racine, avec Visual Studio 2022 et le SDK Windows.
 cmake -S . -B build -A x64
 cmake --build build --config Release --parallel 2
 ctest --test-dir build -C Release --output-on-failure
-Start-Process build/incremental-port/Release/Groovebox.exe -ArgumentList '--smoke-test' -Wait -PassThru
+Start-Process build/incremental-port/Release/LabsOne.exe -ArgumentList '--smoke-test' -Wait -PassThru
 ```
 
 Le test d’interface génère une petite bibliothèque dans le dossier du binaire. Les sources et la provenance des deux moteurs figurent dans `experiments/kicklab/source/vendor/`.
