@@ -58,6 +58,15 @@ Sur la colonne de droite, les boutons **A–H** du LPD8 sont au-dessus des huit 
 - **Écran B**. Clique sur un des seize pas pour le choisir. Un clic droit ou **ACTIF / PAUSE** alterne note et silence. P5 règle le swing, P6 la longueur du motif, P7 la transposition du pas et P8 sa vélocité. **Maj + P8** règle la probabilité.
 - **INSCRIRE** crée les notes éditables à partir de la mesure choisie, aux divisions **1/4, 1/8 et 1/16** de la grille du séquenceur. Les divisions plus fines et les triolets se jouent en live. Pour une inscription avec du swing, règle le swing du pattern dans **STEP**. Les réglages de l’arpégiateur sont sauvegardés par pattern (KICKLAB 26).
 
+## Crossfader
+
+Ouvre **CROSSFADER** sous les commandes de jeu ou utilise la commande MIDI **Scene**. Le panneau s’ouvre sur l’écran B.
+
+- **Blocs A–H**. Choisis le bloc de gauche et prépare le bloc de droite. Si la lecture tourne, le bloc de droite démarre au début de la mesure suivante. Chaque bloc boucle à sa propre longueur et les deux suivent le même tempo. Le curseur dose leur signal avant le master et son limiteur. Même à fond d’un côté, l’autre bloc continue à tourner. Le pattern et le kit du bloc de droite sont pris à sa préparation. Après avoir édité ses notes ou ses sons, prépare de nouveau ce bloc pour appliquer les changements.
+- **Scènes du pattern**. Ajuste le niveau des pistes, leur panoramique et les réglages des inserts, puis clique sur **Mémoriser la scène A**. Change les réglages et mémorise B. Le curseur fait évoluer ces valeurs sur le pattern qui joue. Un insert suit la scène quand il est du même type que celui mémorisé.
+- Déplace le curseur à la souris ou avec **P5**. Pour assigner un vrai fader MIDI, fais un clic droit sur le curseur ou appuie sur **MIDI LEARN**, puis bouge un contrôle MIDI qui envoie un CC absolu. L’affectation est mémorisée sur le PC.
+- Le projet conserve le mode, le bloc de droite, la position du curseur et les scènes (KICKLAB 27). La lecture Song et les exports de patterns restent des lectures individuelles des blocs. Le fondu de blocs s’utilise pendant le jeu en direct.
+
 ## Export audio
 
 1. Ouvre **Fichier → Export audio** et choisis **Master stéréo** ou **Pistes séparées (stems)**.

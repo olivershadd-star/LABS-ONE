@@ -872,6 +872,70 @@ void testChordProgressions(const std::filesystem::path& dir){
     engine.releaseArpeggioNotes(common,newHold);
 }
 
+void testCrossfader(const std::filesystem::path& dir){
+    Engine engine;
+    std::string error;
+    const auto sample=(dir/"crossfade.wav").u8string();
+    wav(sample,Rate,1,Rate*2,113,12000);
+    check(engine.load(0,sample,error),error.c_str());
+    engine.setTrackPan(0,-1);
+    for(int step=0;step<16;step+=4)check(engine.insertStepEvent(0,step),"could not write left pattern");
+    engine.setGroup(3);
+    check(engine.load(0,sample,error),error.c_str());
+    engine.setTrackPan(0,1);
+    engine.setSequenceBars(2);
+    for(int step=0;step<32;step+=4)check(engine.insertStepEvent(0,step),"could not write right pattern");
+    engine.setGroup(0);
+    engine.setCrossfadeMode(CrossfadeMode::Blocks);
+    engine.setPlaying(true);
+    float block[Block*2]{};
+    for(int i=0;i<80;++i)engine.render(block);
+    check(engine.prepareCrossfadeBlock(3,error),error.c_str());
+    engine.setCrossfadePosition(.5);
+    for(int i=0;i<50;++i)engine.render(block);
+    check(!engine.snapshot().crossfade.rightPlaying,"right deck started before the next bar");
+    for(int i=0;i<400;++i)engine.render(block);
+    const auto state=engine.snapshot().crossfade;
+    check(state.rightPlaying&&state.rightBlock==3&&state.rightStep>=0,"right deck did not start on the next bar");
+    auto levels=[&]{
+        std::array<double,2> result{};
+        for(int i=0;i<100;++i){
+            engine.render(block);
+            if(i<15)continue;
+            for(int frame=0;frame<Block;++frame)for(int c=0;c<2;++c)result[c]+=std::abs(block[frame*2+c]);
+        }
+        return result;
+    };
+    const auto blend=levels();
+    check(blend[0]>10&&blend[1]>10,"crossfader centre did not contain both blocks");
+    engine.setCrossfadePosition(1.);
+    const auto right=levels();
+    check(right[1]>10&&right[0]<right[1]*.001,"right endpoint leaked the left block");
+
+    engine.setCrossfadePosition(0.);
+    const auto left=levels();
+    check(left[0]>10&&left[1]<left[0]*.001,"left endpoint leaked the right block");
+    check(engine.snapshot().crossfade.rightBar==1,"right deck did not retain its independent second bar");
+    engine.stop();
+    engine.setCrossfadeMode(CrossfadeMode::Scenes);
+    engine.setTrackPan(0,-1.);
+    engine.captureMixScene(0);
+    engine.setTrackPan(0,1.);
+    engine.captureMixScene(1);
+    engine.setCrossfadePosition(.5);
+    engine.setPlaying(true);
+    const auto centre=levels();
+    check(centre[0]>10&&centre[1]>10,"scene crossfade did not interpolate pan");
+    engine.stop();
+    const auto project=(dir/"crossfade.kicklab").u8string();
+    check(engine.save(project,error)&&engine.open(project,error),error.c_str());
+    const auto reopened=engine.snapshot();
+    check(reopened.crossfade.mode==CrossfadeMode::Scenes&&reopened.crossfade.position==.5&&
+          reopened.crossfade.rightBlock==3&&reopened.sequences[0].scenes[1].stored&&
+          reopened.sequences[0].scenes[1].tracks[0].pan==1.,
+          "project did not preserve the crossfader and scenes");
+}
+
 void testArpeggiator(const std::filesystem::path& dir){
     ArpSettings arp;
     arp.order=ArpOrder::UpDown;
@@ -1124,6 +1188,7 @@ int main(int argc,char**argv){try{
     testChordProgressions(dir);
     testLibraryManagement(dir);
     testArpeggiator(dir);
+    testCrossfader(dir);
     auto path=[&](const char* n){return (dir/n).u8string();};
     wav(path("mono.wav"),48000,1,300);wav(path("resample.wav"),44100,2,4410);wav(path("long.wav"),48000,2,48000);wav(path("unity.wav"),48000,2,48000,997,32760);wav(path("layer-low.wav"),48000,1,4800,220,1000);wav(path("layer-high.wav"),48000,1,4800,220,10000);rampWav(path("ramp.wav"),4800);wav(path("Bass_Loop_130BPM.wav"),48000,2,int(std::llround(48000.*240./130.)));std::filesystem::create_directories(dir/"packs"/"industrial"/"loops");auto nested=(dir/"packs"/"industrial"/"loops"/"extensible.wav").u8string();extensibleWav(nested,48000,2,4800);
     Engine e;float block[Block*2];std::string error;

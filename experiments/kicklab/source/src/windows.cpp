@@ -177,7 +177,7 @@ public:
         wchar_t local[32768];DWORD localSize=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);const auto settingsRoot=localSize&&localSize<32768?std::filesystem::path(std::wstring(local,localSize))/L"KICKLab":base;
         librarySettings=smoke?base/L"labs-one-smoke-library.txt":
             localSize&&localSize<32768?std::filesystem::path(std::wstring(local,localSize))/L"LABS ONE"/L"library.txt":base/L"library.txt";
-        if(!smoke)loadLibraryPreference();
+        if(!smoke){loadLibraryPreference();loadCrossfadeMidi();}
         midiProfile=settingsRoot/L"profiles"/L"MaschinePlus.kickmidi";midiDeviceSettings=settingsRoot/L"midi-device.txt";
         std::error_code ec;std::filesystem::create_directories(base/L"samples",ec);std::filesystem::create_directories(kitLibrary/L"User",ec);std::filesystem::create_directories(appearanceDirectory,ec);for(auto& browser:browsers)browser.directory=library;std::filesystem::create_directories(midiProfile.parent_path(),ec);std::filesystem::create_directories(portableMidiProfile.parent_path(),ec);for(int i=0;i<8;++i){midiPorts[i].owner=this;midiPorts[i].index=i;lpdPads[i]={0,36+i};lpdKnobs[i].channel=0;lpdKnobs[i].cc=1+i;lpdKnobs[i].mode=lab::MidiCcMode::Absolute;}loadMidiDevicePreference();loadMidiProfile();loadLpdProfile();loadAppearance();SetCurrentDirectoryW(base.c_str());
     }
@@ -339,7 +339,7 @@ public:
         case T::NoteRepeat:if(pressed){if(surface.shift)openArpeggiator();else openNoteRepeat();}break;
         case T::Erase:if(pressed)showSurfaceEditOperations();break;
         case T::FixedVelocity:if(pressed)openFixedVelocity();break;
-        case T::Scene:if(pressed)showSurfaceSong(surface.focusedDisplay);break;
+        case T::Scene:if(pressed){if(surface.shift)showSurfaceSong(surface.focusedDisplay);else showCrossfade();}break;
         case T::Variation:if(pressed)showVariation();break;
         case T::Swing:if(pressed)openPerformancePage(lab::DisplayModule::Swing);break;
         case T::Restart:if(pressed)restartPattern();break;
@@ -356,6 +356,7 @@ public:
         midiLastPacked=packed&0xffffff;++midiMessageCount;
         const int midiStatus=packed&255,type=midiStatus&0xf0,channel=midiStatus&15,data1=(packed>>8)&127,data2=(packed>>16)&127;
         const MidiRole role=portIndex>=0&&portIndex<int(midiPorts.size())?midiPorts[portIndex].role:MidiRole::Surface;
+        if(crossfadeMidi(type,channel,data1,data2))return;
         const unsigned sourceKey=(unsigned(portIndex+1)<<11)|(unsigned(channel)<<7)|unsigned(data1);
         if(type==0x80||(type==0x90&&data2==0)){
             const auto held=midiMelody.find(sourceKey);
@@ -886,7 +887,7 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=36;
+    static constexpr int InteractionSmokeSteps=37;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -1397,6 +1398,25 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
                settings.steps[2].enabled||settings.steps[2].transpose!=12)smokeFailed=true;
             break;
         }
+        case 36:{
+            tab=0;
+            engine.stop();
+            const auto open=crossfadePanelButton();
+            click(open.x+open.w/2,open.y+open.h/2,false);
+            if(surface.displays[1].module!=lab::DisplayModule::Crossfade)smokeFailed=true;
+            const auto mode=crossfadeModeBox(1);
+            click(mode.x+2,mode.y+2,false);
+            const auto bank=crossfadeBankBox(1,3);
+            click(bank.x+2,bank.y+2,false);
+            const auto slider=crossfadeSlider();
+            click(slider.x+slider.w/2,slider.y+20,false);
+            SendMessageW(window,WM_LBUTTONUP,0,0);
+            auto settings=engine.snapshot().crossfade;
+            if(settings.mode!=lab::CrossfadeMode::Blocks||settings.rightBlock!=3||settings.position!=.5)smokeFailed=true;
+            setSurfaceQLink(1,0,.75);
+            if(engine.snapshot().crossfade.position!=.75)smokeFailed=true;
+            break;
+        }
         default:break;
         }
     }
@@ -1487,8 +1507,9 @@ case WM_DPICHANGED:{
 case WM_TIMER:app->pollLibraryImport();if(app->smoke){if(app->smokeStep<App::InteractionSmokeSteps)app->runSmokeStep();if(GetTickCount64()>app->smokeDeadline){if(app->smokeStep<App::InteractionSmokeSteps)app->smokeFailed=true;DestroyWindow(h);return 0;}}if(app->stepFollow&&app->padMode==3){const auto snapshot=app->engine.snapshot();if(snapshot.playing&&snapshot.viewBar!=snapshot.playBar){app->engine.setViewBar(snapshot.playBar);app->sequencerBar=snapshot.playBar;app->paintSnapshotDirty=true;}}InvalidateRect(h,nullptr,FALSE);return 0;
 case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:app->paintSnapshotDirty=true;try{app->click(GET_X_LPARAM(l)*DesignWidth/std::max(1,app->width),GET_Y_LPARAM(l)*DesignHeight/std::max(1,app->height),msg==WM_RBUTTONDOWN);}catch(const std::exception& error){app->status=L"Erreur de commande : "+wide(error.what());app->smokeFailed=app->smoke;}catch(...){app->status=L"Erreur de commande Windows inconnue.";app->smokeFailed=app->smoke;}InvalidateRect(h,nullptr,FALSE);return 0;
 case WM_LBUTTONDBLCLK:app->paintSnapshotDirty=true;try{app->doubleClick(GET_X_LPARAM(l)*DesignWidth/std::max(1,app->width),GET_Y_LPARAM(l)*DesignHeight/std::max(1,app->height));}catch(const std::exception& error){app->status=L"Erreur de double-clic : "+wide(error.what());app->smokeFailed=app->smoke;}catch(...){app->status=L"Erreur de double-clic Windows inconnue.";app->smokeFailed=app->smoke;}InvalidateRect(h,nullptr,FALSE);return 0;
-case WM_MOUSEMOVE:{int x=GET_X_LPARAM(l)*DesignWidth/app->width,y=GET_Y_LPARAM(l)*DesignHeight/app->height;if(app->macroDrag>=0){app->paintSnapshotDirty=true;app->moveMacroDrag(y);InvalidateRect(h,nullptr,FALSE);}else if(app->surfaceDragDisplay>=0){app->paintSnapshotDirty=true;app->surfacePointer(y);InvalidateRect(h,nullptr,FALSE);}else if(app->editorDrag){app->paintSnapshotDirty=true;app->editorPointer(x,y);InvalidateRect(h,nullptr,FALSE);}return 0;}
+case WM_MOUSEMOVE:{int x=GET_X_LPARAM(l)*DesignWidth/app->width,y=GET_Y_LPARAM(l)*DesignHeight/app->height;if(app->crossfadeDrag){app->paintSnapshotDirty=true;app->setCrossfadePosition(x);InvalidateRect(h,nullptr,FALSE);}else if(app->macroDrag>=0){app->paintSnapshotDirty=true;app->moveMacroDrag(y);InvalidateRect(h,nullptr,FALSE);}else if(app->surfaceDragDisplay>=0){app->paintSnapshotDirty=true;app->surfacePointer(y);InvalidateRect(h,nullptr,FALSE);}else if(app->editorDrag){app->paintSnapshotDirty=true;app->editorPointer(x,y);InvalidateRect(h,nullptr,FALSE);}return 0;}
 case WM_LBUTTONUP:{
+    if(app->crossfadeDrag){app->crossfadeDrag=false;ReleaseCapture();return 0;}
     if(app->pianoDragging){
         app->finishPianoDrag(GET_X_LPARAM(l)*DesignWidth/app->width,GET_Y_LPARAM(l)*DesignHeight/app->height);
         ReleaseCapture();
@@ -1503,7 +1524,7 @@ case WM_LBUTTONUP:{
     }
     return 0;
 }
-case WM_CAPTURECHANGED:app->pianoDragging=false;if(app->endLiveMelody(app->mouseMelody))app->paintSnapshotDirty=true;app->editorDrag=0;app->surfaceDragDisplay=-1;app->surfaceDragKnob=-1;app->macroDrag=-1;return 0;
+case WM_CAPTURECHANGED:app->crossfadeDrag=false;app->pianoDragging=false;if(app->endLiveMelody(app->mouseMelody))app->paintSnapshotDirty=true;app->editorDrag=0;app->surfaceDragDisplay=-1;app->surfaceDragKnob=-1;app->macroDrag=-1;return 0;
 case WM_KILLFOCUS:for(auto& held:app->computerMelody)if(app->endLiveMelody(held))app->paintSnapshotDirty=true;return 0;
 case WM_MOUSEWHEEL:{app->paintSnapshotDirty=true;POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&point);int x=point.x*DesignWidth/app->width,y=point.y*DesignHeight/app->height;if(!app->surfaceWheel(x,y,GET_WHEEL_DELTA_WPARAM(w))&&!app->editorWheel(x,y,GET_WHEEL_DELTA_WPARAM(w)))app->dispatch({lab::SurfaceAction::TempoDelta,0,GET_WHEEL_DELTA_WPARAM(w)>0?1:-1});InvalidateRect(h,nullptr,FALSE);return 0;}
 case WM_KEYDOWN:app->paintSnapshotDirty=true;if(w==VK_SHIFT)app->dispatch({lab::SurfaceAction::Shift,0,0,0,true});else app->key(w,l);return 0;

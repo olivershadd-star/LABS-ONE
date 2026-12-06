@@ -21,12 +21,13 @@ namespace AudIO
         void reset();
         void load( const std::string& file );
         // Desktop adapter: decoding happens outside the render lock.
-        std::unique_ptr<AudioFile<float>> replaceFile(std::unique_ptr<AudioFile<float>> file) {
+        std::shared_ptr<AudioFile<float>> replaceFile(std::shared_ptr<AudioFile<float>> file) {
             AudioPlayback::stop(); readIndex = 0;
             borrowedFile = nullptr;
             maxSamples = file ? file->getNumSamplesPerChannel() : 0;
             m_file.swap(file); return file;
         }
+        std::shared_ptr<AudioFile<float>> sharedFile()const{return m_file;}
         const AudioFile<float>* file() const { return borrowedFile ? borrowedFile : m_file.get(); }
 
         // Desktop slice controls are latched on note-on by the pad adapter.
@@ -62,7 +63,7 @@ namespace AudIO
         void process( Buffer<float>& buffer ) override;
         void renderSamples(float* const* outputs,uint32_t channels);
 
-        std::unique_ptr<AudioFile<float>> m_file;
+        std::shared_ptr<AudioFile<float>> m_file;
         const AudioFile<float>* borrowedFile = nullptr;
         std::atomic<bool>                 m_bypass{ false }, m_mute{ false }, m_playing{ false }, m_loop{ false };
         double readIndex{ 0 }, sliceStart{0},sliceEnd{1},pitchRatio{1},fadeFrames{96};

@@ -784,6 +784,7 @@ void selectStepTrack(int track){
 
 #include "piano_roll.inc"
 #include "arpeggiator_ui.inc"
+#include "crossfade_ui.inc"
 
 void copyCurrentBar(){const auto snapshot=engine.snapshot();copiedBarSequence=snapshot.sequence;copiedBar=snapshot.viewBar;status=L"Mesure "+number(copiedBar+1)+L" du pattern "+number(copiedBarSequence+1)+L" copiée (16 pistes + Events).";}
 void pasteCurrentBar(){const auto snapshot=engine.snapshot();if(copiedBarSequence<0||!engine.copyBar(copiedBarSequence,copiedBar,snapshot.sequence,snapshot.viewBar)){status=L"Aucune mesure valide à coller.";return;}markProjectDirty();status=L"Mesure collée vers "+number(snapshot.viewBar+1)+L" · notes et Events conservés.";}
@@ -1403,6 +1404,7 @@ void setSurfaceQLink(int display,int knob,double ratio){
     if(binding.module==lab::DisplayModule::Sequencer&&display==1&&!stepDetails){
         setStepBasicRatio(knob,ratio);return;
     }
+    if(binding.module==lab::DisplayModule::Crossfade&&knob==0){engine.setCrossfadePosition(ratio);markProjectDirty();return;}
     if(binding.module==lab::DisplayModule::Arpeggiator){const int index=display*4+knob;setArpKnob(index,int(std::lround(ratio*arpKnobLimit(index))));return;}
     if(binding.module==lab::DisplayModule::PianoRoll){
         setPianoRatio(engine.snapshot(),knob,ratio);return;
@@ -1477,6 +1479,9 @@ void turnSurfaceQLink(int display,int knob,int delta){
         const std::array<double,4> increments={1./15.,1./126.,.01,1./25.};
         setStepBasicRatio(knob,stepBasicRatio(snapshot,knob)+delta*increments[knob]);
         return;
+    }
+    if(binding.module==lab::DisplayModule::Crossfade&&knob==0){
+        engine.setCrossfadePosition(engine.snapshot().crossfade.position+delta*.015);markProjectDirty();return;
     }
     if(binding.module==lab::DisplayModule::Arpeggiator){
         const auto snapshot=engine.snapshot();
@@ -1814,7 +1819,7 @@ bool surfaceClick(int x,int y,bool right){
         for(int knob=0;knob<4;++knob)if(surfaceKnobBox(display,knob).contains(x,y)){
             surface.focusDisplay(display);
             const auto module=surface.displays[display].module;
-            if(!right&&(module==lab::DisplayModule::TonePicker||module==lab::DisplayModule::Tone||module==lab::DisplayModule::Chords||module==lab::DisplayModule::Keygroups||module==lab::DisplayModule::Inserts||module==lab::DisplayModule::Sample||module==lab::DisplayModule::PadPerform||module==lab::DisplayModule::NextSequence||module==lab::DisplayModule::Song||module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer||module==lab::DisplayModule::Tempo||module==lab::DisplayModule::EditOperations||module==lab::DisplayModule::Events||module==lab::DisplayModule::Sequencer||module==lab::DisplayModule::PianoRoll||module==lab::DisplayModule::Arpeggiator||isSurfacePerformancePage(module))){
+            if(!right&&(module==lab::DisplayModule::TonePicker||module==lab::DisplayModule::Tone||module==lab::DisplayModule::Chords||module==lab::DisplayModule::Keygroups||module==lab::DisplayModule::Inserts||module==lab::DisplayModule::Sample||module==lab::DisplayModule::PadPerform||module==lab::DisplayModule::NextSequence||module==lab::DisplayModule::Song||module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer||module==lab::DisplayModule::Tempo||module==lab::DisplayModule::EditOperations||module==lab::DisplayModule::Events||module==lab::DisplayModule::Sequencer||module==lab::DisplayModule::PianoRoll||module==lab::DisplayModule::Arpeggiator||module==lab::DisplayModule::Crossfade||isSurfacePerformancePage(module))){
                 surfaceDragDisplay=display;surfaceDragKnob=knob;surfaceDragStartY=y;surfaceDragLastStep=0;SetCapture(window);
             }
             return true;
@@ -1866,6 +1871,7 @@ bool surfaceClick(int x,int y,bool right){
                 if(toneActionBox(display,action).contains(x,y)){toneAction(display,action);return true;}
             return true;
         }
+        if(binding.module==lab::DisplayModule::Crossfade)return clickCrossfade(x,y,right);
         if(binding.module==lab::DisplayModule::Arpeggiator){
             if(display==0){for(int i=0;i<int(arpPresets.size());++i)if(arpPresetBox(i).contains(x,y)){useArpPreset(i);break;}}
             else for(int i=0;i<16;++i)if(arpStepBox(i).contains(x,y)){arpStep=i;if(right)toggleArpStep(i);break;}
@@ -2212,6 +2218,7 @@ bool maschineClick(int x,int y,bool right){
         }
         return true;
     }
+    if(crossfadePanelButton().contains(x,y)){showCrossfade();return true;}
     for(int column=0;column<4;++column)if(performanceButtonBox(column).contains(x,y)){
         if(column==0)showSurfaceProgram(surface.focusedDisplay);else if(column==2)showSurfaceInserts(surface.focusedDisplay);else if(column==3){padMode=1;showSurfacePadPerform(surface.focusedDisplay);}
         else showSurfaceTone();
@@ -2289,6 +2296,7 @@ void paintSurfaceKnob(HDC dc,int display,int knob,const lab::Snapshot& snapshot)
         }
     }
     else if(binding.module==lab::DisplayModule::Sequencer&&display==1&&!stepDetails){ratio=stepBasicRatio(snapshot,knob);assigned=true;}
+    else if(binding.module==lab::DisplayModule::Crossfade&&knob==0){ratio=snapshot.crossfade.position;assigned=true;}
     else if(binding.module==lab::DisplayModule::Arpeggiator){const int index=display*4+knob;ratio=double(arpKnobValue(snapshot.sequences[snapshot.sequence].arp,index))/arpKnobLimit(index);assigned=true;}
     else if(binding.module==lab::DisplayModule::PianoRoll){ratio=pianoRatio(snapshot,knob);assigned=true;}
     else if(binding.module==lab::DisplayModule::Mixer){const auto& track=snapshot.sequences[snapshot.sequence].tracks[mixerTrackFor(display,knob)];ratio=mixerParameter==0?track.level:(track.pan+1.)*.5;assigned=true;}
@@ -2488,6 +2496,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
         }
         return;
     }
+    if(binding.module==lab::DisplayModule::Crossfade){paintCrossfade(dc,snapshot);return;}
     if(binding.module==lab::DisplayModule::Arpeggiator){paintArpeggiator(dc,display,snapshot);return;}
     if(binding.module==lab::DisplayModule::PianoRoll){paintPianoRoll(dc,snapshot);return;}
     if(binding.module==lab::DisplayModule::Sequencer){
@@ -2788,6 +2797,7 @@ std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot
     if(module==lab::DisplayModule::Sampler)return std::array<std::wstring,4>{L"ENTRÉE",L"REC / STOP",L"SAUVER WAV",L"CHARGER PAD"}[soft];
     if(module==lab::DisplayModule::Looper)return std::array<std::wstring,4>{L"REC / ANNULER",L"OVERDUB",L"REVERSE",L"SAUVER WAV"}[soft];
     if(module==lab::DisplayModule::Macros)return std::array<std::wstring,4>{L"M1–4 / M5–8",L"LIER FX",L"MIDI LEARN",L"DÉLIER FX"}[soft];
+    if(module==lab::DisplayModule::Crossfade)return std::array<std::wstring,4>{L"OFF",L"BLOCS",L"SCÈNES",L"MIDI LEARN"}[soft];
     if(module==lab::DisplayModule::Arpeggiator){
         const std::array<std::wstring,8> labels={snapshot.arpeggiator?L"ARP ON":L"ARP OFF",arpHold?L"HOLD ON":L"HOLD",L"PRESET −",L"PRESET +",L"PAS −",L"PAS +",L"INSCRIRE",L"ACTIF / PAUSE"};
         return labels[display*4+soft];
@@ -2856,6 +2866,10 @@ void activateSurfaceSoft(int display,int soft,int bank=-1){
         }
         return;
     }
+    if(module==lab::DisplayModule::Crossfade){
+        if(soft<3)selectCrossfadeMode(soft);else{crossfadeLearn=true;status=L"Tourne le potentiomètre MIDI destiné au crossfader.";}
+        return;
+    }
     if(module==lab::DisplayModule::Arpeggiator){arpSoftButton(display*4+soft);return;}
     if(module==lab::DisplayModule::NoteRepeat){engine.setRepeatDivision(4<<soft);return;}
     if(module==lab::DisplayModule::FixedVelocity){fixedVelocity=std::array<int,4>{0,64,96,127}[soft];return;}
@@ -2922,6 +2936,9 @@ void paintMaschineControls(HDC dc,const lab::Snapshot& snapshot){
         {L"PITCH",L"Pad Editor / Tuning"},{L"TONE",L""},{L"PERFORM",L"FX"},{L"NOTES",L""}
     }};
     for(int i=0;i<4;++i)hardwareButton(dc,performanceButtonBox(i),performance[i].first,performance[i].second);
+
+    hardwareButton(dc,crossfadePanelButton(),L"CROSSFADER",L"Blocs / Scènes",
+        snapshot.crossfade.mode!=lab::CrossfadeMode::Off);
 
     static const std::array<std::pair<const wchar_t*,const wchar_t*>,9> commands={{
         {L"FIXED VEL",L"Vélocité"},{L"SCENE",L"Song"},{L"PATTERN",L"Clip"},

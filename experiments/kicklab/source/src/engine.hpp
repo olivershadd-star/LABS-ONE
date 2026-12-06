@@ -158,6 +158,22 @@ struct EffectAutomationLane {
     EffectAutomationLane(){values.fill(AutomationUnset);}
 };
 enum class PerformanceMode { Drum=0, Chromatic=1, Major=2, Minor=3 };
+struct SceneTrack {
+    double level=1.,pan=0.;
+    std::array<InsertState,InsertSlots> inserts{};
+};
+struct MixScene {
+    bool stored=false;
+    std::array<SceneTrack,Pads> tracks{};
+};
+enum class CrossfadeMode { Off, Blocks, Scenes };
+struct CrossfadeState {
+    CrossfadeMode mode=CrossfadeMode::Off;
+    int rightBlock=-1;
+    double position=0.;
+    bool rightPlaying=false;
+    int rightBar=0,rightStep=-1;
+};
 struct SequenceData {
     std::string name;
     // A pattern contains events only. Its sounds and pad settings live in the
@@ -170,6 +186,7 @@ struct SequenceData {
     int rootNote=48;
     ChordSettings chords;
     ArpSettings arp;
+    std::array<MixScene,2> scenes{};
     std::array<std::array<bool,MaxSequenceSteps>,Pads> drum{};
     std::array<int,MaxSequenceSteps> melody{};
     std::array<std::array<StepEvent,MaxSequenceSteps>,Pads> drumEvents{};
@@ -236,6 +253,7 @@ const char* insertEffectName(InsertEffect effect);
 int insertParameterCount(InsertEffect effect);
 const char* insertParameterName(InsertEffect effect,int parameter);
 struct Snapshot {
+    CrossfadeState crossfade;
     std::array<std::string,Pads> names{},paths{};
     std::array<bool,Pads> modular{};
     // Projection of the selected sequence and visible bar for the Windows grid.
@@ -363,6 +381,10 @@ public:
     void playSong();
     void setPlaying(bool); void stop();
     void setTempo(double); void setVolume(double);
+    bool prepareCrossfadeBlock(int group,std::string& error);
+    void setCrossfadeMode(CrossfadeMode mode);
+    void setCrossfadePosition(double position);
+    void captureMixScene(int side);
     void setArpeggio(const ArpSettings& settings);
     void latchArpeggio(bool hold);
     bool writeArpeggio(int pad,const MelodyNotes& notes,int first);
@@ -401,7 +423,7 @@ public:
     bool open(const std::string&,std::string& error,const std::string& sampleRoot={});
 private:
     using StemBlock=std::array<std::array<float,Block*2>,Pads>;
-    void renderBlock(float* output,StemBlock* stems,bool offline);
+    void renderBlock(float* output,StemBlock* stems,bool offline,bool preMaster=false);
     bool exportWav(const std::string&,std::string& error,bool song,int sequence=-1,bool stems=false);
     bool loadLayerImpl(int pad,int layer,const std::string& path,std::string& error,bool resetEdit);
     struct Impl; std::unique_ptr<Impl> impl;
