@@ -42,6 +42,7 @@ struct ModularTone::Impl {
         bool rendered = false;
         bool releasePending = false;
         int oneShotFrames = 0;
+        int holdFrames=0,fadeFrames=0;
     };
     static constexpr int VoiceCount = 4;
     std::unique_ptr<anks::PolyphonicEngine<VoiceCount>> engine;
@@ -56,18 +57,23 @@ struct ModularTone::Impl {
 
     void release(size_t index) {
         auto& gate = gates[index];
-        if (gate.note >= 0) noteOff(index);
+        if (gate.note >= 0) {
+            if(gate.fadeFrames){
+                if(engine)engine->control(int(index)+1,120,0);
+                else ms1->silence(index);
+            }else noteOff(index);
+        }
         gate = {};
     }
 
     void noteOff(size_t index){
         if(ms1)ms1->noteOff(index);
-        else engine->noteOff(gates[index].note,1,int(index)+1);
+        else engine->noteOff(gates[index].note,int(index)+1,int(index)+1);
     }
     void start(size_t index) {
         auto& gate = gates[index];
         if(ms1)ms1->noteOn(index,gate.note,gate.velocity);
-        else engine->noteOn(gate.note,1,gate.velocity/127.,int(index)+1);
+        else engine->noteOn(gate.note,int(index)+1,gate.velocity/127.,int(index)+1);
     }
 };
 
@@ -146,7 +152,7 @@ void ModularTone::setPatch(const TonePatch& patch) {
     }
 }
 
-void ModularTone::play(int note, int velocity, uint64_t token, int steps, int ratchets, double interval) {
+void ModularTone::play(int note, int velocity, uint64_t token, int steps, int ratchets, double interval,int holdFrames,int fadeFrames) {
     const auto& gates = impl->gates;
     auto gate = std::find_if(gates.begin(), gates.end(), [=](const auto& candidate) {
         return !token && !candidate.token && candidate.note == note;
@@ -158,6 +164,9 @@ void ModularTone::play(int note, int velocity, uint64_t token, int steps, int ra
     const auto index = size_t(gate - gates.begin());
     impl->release(index);
     impl->gates[index] = {token, note, velocity, steps, ratchets, interval, interval, ++impl->age};
+    impl->gates[index].holdFrames=holdFrames;
+    impl->gates[index].fadeFrames=fadeFrames;
+    if(impl->engine)impl->engine->setExpression(int(index)+1,1.);
     if (!token && !steps) impl->gates[index].oneShotFrames=Rate/8;
     impl->start(index);
 }
@@ -173,7 +182,7 @@ void ModularTone::release(uint64_t token) {
 void ModularTone::advanceStep() {
     for (size_t i = 0; i < impl->gates.size(); ++i) {
         auto& gate = impl->gates[i];
-        if (gate.steps > 0 && --gate.steps == 0)
+        if (!gate.fadeFrames && gate.steps > 0 && --gate.steps == 0)
             impl->release(i);
     }
 }
@@ -197,8 +206,19 @@ bool ModularTone::render(float* left, float* right, double tempo, double ppq, bo
     }
     std::array<float,Block> synthLeft{},synthRight{};
     for (int frame = 0; frame < Block; ++frame) {
+        std::array<float,Impl::VoiceCount> gains;
+        gains.fill(1.f);
         for (size_t i = 0; i < impl->gates.size(); ++i) {
             auto& gate = impl->gates[i];
+            if(gate.fadeFrames){
+                gains[i]=std::min(1.f,float(gate.holdFrames)/gate.fadeFrames);
+                if(engine)engine->setExpression(int(i)+1,gains[i]);
+                if(gate.holdFrames==0){
+                    impl->release(i);
+                    continue;
+                }
+                --gate.holdFrames;
+            }
             if (gate.oneShotFrames > 0 && --gate.oneShotFrames == 0) impl->release(i);
             if (gate.ratchets > 0 && --gate.remaining <= 0.) {
                 impl->noteOff(i);
@@ -209,7 +229,7 @@ bool ModularTone::render(float* left, float* right, double tempo, double ppq, bo
         }
         anks::Stereo stereo;
         if(impl->ms1){
-            const auto output=impl->ms1->next();
+            const auto output=impl->ms1->next(gains);
             synthLeft[frame]=output[0];
             synthRight[frame]=output[1];
         }else stereo=engine->nextStereo();

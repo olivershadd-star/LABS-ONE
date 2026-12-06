@@ -189,6 +189,8 @@ public:
         updateFilters(voice,{},{});
     }
 
+    void silence(size_t index){voices[index].active=false;}
+
     void noteOff(size_t index){voices[index].held=false;}
 
     bool active()const{
@@ -209,7 +211,7 @@ public:
         delayHead=0;
     }
 
-    std::array<float,2> next(){
+    std::array<float,2> next(const std::array<float,VoiceCount>& gains){
         std::array<float,2> result{};
         const auto& osc=parameters[Ms1Osc];
         const auto& mix=parameters[Ms1Sources];
@@ -218,7 +220,8 @@ public:
         const auto& routes=parameters[Ms1Routes];
         const auto& out=parameters[Ms1Output];
         bool sounding=false;
-        for(auto& voice:voices){
+        for(size_t index=0;index<voices.size();++index){
+            auto& voice=voices[index];
             if(!voice.active)continue;
             std::array<float,4> env{};
             for(int i=0;i<4;++i)env[i]=voice.envelope[i].next(voice.held,envelopes[i]);
@@ -269,7 +272,7 @@ public:
             if(filters[7]>0.)sample+=(voice.filter[0].process(0,sample)-sample)*float(filters[7]);
             if(filters[15]>0.)sample+=(voice.filter[1].process(0,sample)-sample)*float(filters[15]);
             const auto velocity=1.f-float(out[3])*(1.f-voice.velocity);
-            const auto gain=float(std::exp2((out[4]-.5)*4.))*env[0]*velocity*.2f*
+            const auto gain=float(std::exp2((out[4]-.5)*4.))*env[0]*velocity*.2f*gains[index]*
                             std::clamp(1.f+modulation[4],0.f,2.f);
             const auto pan=std::clamp(float(2.*out[1]-1.)+modulation[5],-1.f,1.f);
             const auto side=(unison-sample*float(out[9]))*float(out[10]);

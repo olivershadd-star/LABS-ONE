@@ -16,11 +16,19 @@ Dans MS1, les huit touches du haut ouvrent les pages **OSC, Sources, Filtres, EN
 
 ## Séquencer un pad TONE
 
-1. Sélectionne le pad et joue une note en **KEYBOARD**. Pour poser la note jouée, passe en **STEP** et appuie sur les pas voulus. **REC** permet aussi de saisir le jeu en temps réel.
-2. En **SÉQ**, clique sur un pas de la ligne du pad. Un clic sur une cellule vide crée un pas. Un clic droit retire un pas actif.
-3. Sur l’écran B, appuie sur **HAUTEUR** et tourne **P5** pour changer la note du pas. Appuie à nouveau sur la même touche pour retrouver la vélocité sur P5. P6, P7 et P8 pilotent la probabilité, le ratchet et la durée.
+1. Sélectionne un pad et joue une note en **KEYBOARD**. Pour poser la dernière hauteur jouée sur la grille d’un pad TONE, passe en **STEP**. **REC** permet de saisir le jeu en temps réel.
+2. En **STEP**, l’écran A choisit la piste et la mesure. Sur l’écran B, clique sur un des seize pas pour le créer ou sélectionner un pas existant. Le clic droit retire un pas. Les pads matériels restent utilisables pour basculer les pas.
+3. En **STEP**, P5 choisit le pas, P6 règle sa vélocité, P7 règle le volume de la piste et P8 ajuste le swing de toute la séquence. **Groove** fait défiler 50, 55, 60 et 67 %. **Événements** ouvre les réglages détaillés. **HAUTEUR** permet de régler la note avec P5. P6, P7 et P8 pilotent alors la probabilité, le ratchet et la durée.
 
-Chaque pas porte une hauteur sur sa ligne. Les accords se jouent en direct et l’enregistrement d’un accord place sa première note sur le pas. Les pistes de pads et la voie mélodique des anciens projets restent disponibles au moteur.
+En **PAD MODE**, un clic droit sur un pad ouvre le menu des sons. **Effacer le son du pad** coupe immédiatement le sample ou le synthé de ce pad, en conservant ses pas et ses réglages. Le reste du morceau continue.
+
+## Piano roll en mode Keyboard
+
+- L’écran A garde la piste, la longueur du pattern et le choix de mesure. L’écran B montre le piano roll de la mesure. Le jeu enregistré avec **REC** apparaît sur la même grille.
+- À la souris, clique sur une case pour ajouter une note, clique sur un bloc pour le sélectionner, glisse-le pour le déplacer et fais un clic droit pour le retirer. La molette au-dessus de la grille monte ou descend dans les notes.
+- Avec l’encodeur 4D ou les flèches du clavier, déplace le curseur. Appuie sur l’encodeur ou sur **Entrée** pour sélectionner. Une deuxième pression déplace la note jusqu’au curseur. Avec **Maj**, un déplacement gauche/droite ou une rotation avance ou recule d’une mesure. Les touches de l’écran B permettent également de changer de mesure ou de registre.
+- **P5 Longueur** et **P7 Fondu** s’expriment en doubles croches. **P6** règle la vélocité et **P8** le registre affiché. Pour une note de trois mesures qui décroît sur toute sa durée, règle **Longueur** et **Fondu** sur 48. Les réverbérations et delays en aval peuvent continuer après le fondu.
+- Les pads **TONE** gardent une note par pas sur leur propre piste. La voie mélodique des samples et Keygroups accepte les notes superposées. Les réglages de durée étendue et de fondu utilisent le format projet KICKLAB 25.
 
 ## Démo Windows
 

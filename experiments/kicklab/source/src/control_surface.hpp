@@ -185,7 +185,8 @@ enum class DisplayModule {
     Looper,
     Sampler,
     Tone,
-    TonePicker
+    TonePicker,
+    PianoRoll
 };
 
 // A display is only a view onto the shared engine state. Two bindings can show

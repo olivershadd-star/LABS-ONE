@@ -157,6 +157,7 @@ public:
  void noteOff(int note,int channel,int origin=0){for(size_t i=0;i<voices.size();++i){auto&v=voices[i];if(v.active&&v.note==note&&v.channel==channel&&v.origin==origin){keyUp[i]=true;if(origin!=0||!sustain[size_t(channel-1)])v.release();}}}
  void pitchBend(int channel,double s){bend[size_t(channel-1)]=s;for(auto&v:voices)if(v.active&&v.channel==channel)v.pitch(s);}
  void setSustain(int channel,bool on){sustain[size_t(channel-1)]=on;if(!on)for(size_t i=0;i<voices.size();++i)if(voices[i].channel==channel&&keyUp[i])voices[i].release();}
+ void setExpression(int ch,double gain){expression[size_t(ch-1)]=gain;}
  void control(int ch,int cc,int val){if(ch<1||ch>16)return;size_t c=size_t(ch-1);if(cc==64)setSustain(ch,val>=64);else if(cc==7)volume[c]=val/127.0;else if(cc==11)expression[c]=val/127.0;else if(cc==120){for(size_t i=0;i<voices.size();++i)if(voices[i].channel==ch){voices[i].active=false;fadeRemaining[i]=0;lastContribution[i]={};}}else if(cc==123){for(size_t i=0;i<voices.size();++i)if(voices[i].channel==ch){keyUp[i]=true;if(!sustain[c])voices[i].release();}}else if(cc==121){setSustain(ch,false);pitchBend(ch,0);expression[c]=volume[c]=1;}}
  Stereo nextStereo(){
   ++blockOffset;++spectralClock;if(routeStage==1){routeFade=std::max(0.0,routeFade-1/(rate*0.004));if(routeFade==0){currentRoute=pendingRoute;currentRack=pendingRack;currentNoSource=pendingNoSource;auto p=snapshot();for(auto&v:voices)if(v.active)v.apply(p);routeStage=2;}}else if(routeStage==2){routeFade=std::min(1.0,routeFade+1/(rate*0.004));if(routeFade==1)routeStage=0;}

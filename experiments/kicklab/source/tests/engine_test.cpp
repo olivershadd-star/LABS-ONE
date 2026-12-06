@@ -179,6 +179,50 @@ void testModularTone(const std::filesystem::path& dir){
     }
 }
 
+void testPianoRollNotes(const std::filesystem::path& dir){
+    Engine engine;
+    std::string error;
+    const auto source=(dir/"piano-long.wav").u8string();
+    wav(source,Rate,1,Rate*7);
+    check(engine.load(0,source,error),error.c_str());
+    engine.setSequenceBars(4);
+    engine.setPerformanceMode(PerformanceMode::Chromatic);
+    engine.setMelodicSourcePad(0);
+    engine.setRootNote(62);
+    check(engine.insertStepEvent(60,0,true),"could not insert piano note");
+    check(engine.insertStepEvent(64,0,true),"could not insert second piano note");
+    StepEvent edited{96,100,1,48,-1,48};
+    engine.setStepEvent(0,0,edited,true,60);
+    check(engine.moveStepEvent(0,0,62,16,true,60),"could not move piano note by a bar");
+    check(engine.deleteStepEvent(0,0,true,64),"could not remove second piano note");
+    check(engine.save((dir/"piano-v25.kicklab").u8string(),error),error.c_str());
+    engine.resetProject();
+    check(engine.open((dir/"piano-v25.kicklab").u8string(),error),error.c_str());
+    const auto snapshot=engine.snapshot();
+    const auto* event=snapshot.sequences[0].melodyEvent(16,62);
+    check(event&&event->length==48&&event->fade==48&&event->velocity==96,
+          "project did not preserve the piano roll duration, fade or velocity");
+    engine.setPlaying(true);
+    float rendered[Block*2]{};
+    double start=0.,end=0.;
+    for(int block=0;block<1300;++block){
+        engine.render(rendered);
+        if((block>=400&&block<450)||(block>=1200&&block<1250)){
+            auto& magnitude=block<450?start:end;
+            for(float sample:rendered)magnitude+=std::abs(sample);
+        }
+    }
+    check(start>10&&end>1&&end<start*.4,"piano note did not fade over its duration");
+    engine.stop();
+    check(engine.insertStepEvent(0,0),"could not add pad event before erase");
+    engine.setPlaying(true);
+    engine.render(rendered);
+    check(engine.deleteProgramPad(0,true),"could not erase a playing pad");
+    const auto after=engine.snapshot();
+    check(after.playing&&!after.active[0]&&after.paths[0].empty()&&after.sequences[0].drum[0][0],
+          "clearing a sound stopped transport or affected events");
+}
+
 void testTonePresetCatalog(const std::filesystem::path& dir){
     Engine engine;
     std::string error;
@@ -1011,6 +1055,7 @@ int main(int argc,char**argv){try{
     auto dir=std::filesystem::absolute(argc>1?argv[1]:"test-output");std::filesystem::create_directories(dir);
     testSampleImport(dir);
     testModularTone(dir);
+    testPianoRollNotes(dir);
     testTonePresetCatalog(dir);
     testSwingAndVariation(dir);
     testSamplingAndSong(dir);

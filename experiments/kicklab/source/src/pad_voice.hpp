@@ -275,9 +275,9 @@ class PadPlayback : public SampleVoice {
     struct MelodyVoice : SampleVoice {
         const AudioFile<float>* source=nullptr;
         uint64_t token=0, age=0;
-        int pitch=0, gate=0, ratchets=0;
+        int pitch=0, gate=0, ratchets=0, holdFrames=0, fadeFrames=0;
         double velocity=1., interval=0., untilRatchet=0.;
-        bool reverse=false, extendedPitch=false, waiting=false, rendered=false, releasePending=false;
+        bool reverse=false, extendedPitch=false, waiting=false, rendered=false, releasePending=false, timed=false;
         void prepare(){AudioPlayback::prepareToPlay(lab::Rate,lab::Block);}
         void start(){
             waiting=false;
@@ -286,7 +286,7 @@ class PadPlayback : public SampleVoice {
         }
         void clear(){
             stop();borrowFile(nullptr);source=nullptr;token=0;
-            gate=ratchets=0;waiting=rendered=releasePending=false;
+            gate=ratchets=holdFrames=fadeFrames=0;waiting=rendered=releasePending=false;
         }
     };
 public:
@@ -317,7 +317,7 @@ public:
         return SampleVoice::progress();
     }
     void triggerMelody(const AudioFile<float>* source,int pitch,double velocity,bool reverse,
-                       uint64_t token,const lab::StepEvent& event,double interval,bool extendedPitch){
+                       uint64_t token,const lab::StepEvent& event,double interval,bool extendedPitch,int holdFrames,int fadeFrames){
         auto voice=std::find_if(voices.begin(),voices.end(),[&](const auto& candidate){
             return candidate.source&&!token&&!candidate.token&&candidate.pitch==pitch;
         });
@@ -326,7 +326,8 @@ public:
         voice->clear();voice->source=source;voice->token=token;voice->age=++voiceAge;
         voice->edit=edit;voice->projectTempo=projectTempo;voice->pitch=pitch;
         voice->velocity=velocity;voice->reverse=reverse;voice->extendedPitch=extendedPitch;
-        voice->gate=token?0:event.length;voice->ratchets=token?0:event.ratchet-1;
+        voice->holdFrames=holdFrames;voice->fadeFrames=fadeFrames;voice->timed=event.timed;
+        voice->gate=token||fadeFrames?0:event.length;voice->ratchets=token?0:event.ratchet-1;
         voice->interval=voice->untilRatchet=interval;
         voice->waiting=token&&edit.samplePlay==lab::SamplePlayType::NoteOff;
         if(!voice->waiting)voice->start();
@@ -346,7 +347,7 @@ public:
     }
     void advanceMelodyGates(){
         if(tone)tone->advanceStep();
-        for(auto& voice:voices)if(voice.gate>0&&--voice.gate==0&&voice.edit.samplePlay==lab::SamplePlayType::NoteOn)voice.release();
+        for(auto& voice:voices)if(voice.gate>0&&--voice.gate==0&&(voice.timed||voice.edit.samplePlay==lab::SamplePlayType::NoteOn))voice.release();
     }
 protected:
     void prepareToPlay(uint32_t rate,uint32_t block)override{
@@ -374,15 +375,16 @@ protected:
                     buffer.applyGain(float(velocityGain));
                     mixedMelody=true;
                 }
-                for(int c=0;c<2;++c){
-                    const float* dry=scratchChannels[c];
-                    for(int n=0;n<lab::Block;++n)out[c][n]+=float(dry[n]*voice.velocityGain);
+                for(int n=0;n<lab::Block;++n){
+                    const double gain=voice.fadeFrames?std::min(1.,double(voice.holdFrames)/voice.fadeFrames):1.;
+                    for(int c=0;c<2;++c)out[c][n]+=float(scratchChannels[c][n]*voice.velocityGain*gain);
+                    if(voice.holdFrames>0)--voice.holdFrames;
                 }
                 sounded=true;
             }
             voice.rendered=true;
             if(voice.releasePending){voice.release();voice.releasePending=false;}
-            if(!voice.isPlaying()&&!voice.ratchets)voice.clear();
+            if((voice.fadeFrames&&!voice.holdFrames)||(!voice.isPlaying()&&!voice.ratchets))voice.clear();
         }
         if(mixedMelody||toneSounded)melodyTail=true;
         else if(drumSounded)melodyTail=false;

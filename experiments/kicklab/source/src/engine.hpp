@@ -110,6 +110,8 @@ struct StepEvent {
     int ratchet=1;
     int length=1;
     int pitch=-1;
+    int fade=0;
+    bool timed=false;
 };
 inline constexpr int MelodyPolyphony=8;
 inline constexpr int PadChordVoices=4;
@@ -293,6 +295,7 @@ public:
     bool setPadStepPitch(int pad,int absoluteStep,int pitch);
     void setStepEvent(int track,int absoluteStep,const StepEvent& event,bool melodic=false,int note=-1);
     bool insertStepEvent(int trackOrNote,int absoluteStep,bool melodic=false);
+    bool moveToneStep(int pad,int sourceStep,int destinationStep,int pitch);
     bool moveStepEvent(int sourceTrack,int sourceStep,int destinationTrackOrNote,int destinationStep,bool melodic=false,int sourceNote=-1);
     bool deleteStepEvent(int track,int absoluteStep,bool melodic=false,int note=-1);
     void clearPattern(); void demoPattern();
@@ -313,7 +316,7 @@ public:
     bool assignProgramToSequence(int sequence,int program);
     bool setKeyZone(int pad,KeyZone zone);
     bool copyProgramPad(int sourcePad,int destinationPad,std::string& error);
-    bool deleteProgramPad(int pad);
+    bool deleteProgramPad(int pad,bool keepSettings=false);
     int eraseNotes(int sequence,int track,int firstStep,int lastStep);
     void setProgramPadColor(int pad,int color,bool allPads=false);
     void resetProgramPadColors();

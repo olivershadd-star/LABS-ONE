@@ -58,7 +58,7 @@ public:
     explicit ModularTone(const TonePatch&);
     ~ModularTone();
     void setPatch(const TonePatch&);
-    void play(int note, int velocity, uint64_t token, int steps, int ratchets, double interval);
+    void play(int note, int velocity, uint64_t token, int steps, int ratchets, double interval,int holdFrames=0,int fadeFrames=0);
     void release(uint64_t token);
     void advanceStep();
     void stop();
