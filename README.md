@@ -15,6 +15,10 @@ Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dos
 
 [Mode d’emploi complet](LABS-ONE.md), avec les commandes des deux écrans, les huit pages de MS1, le rack Modular, le retour à un sample et l’export WAV.
 
+## Ta bibliothèque de samples
+
+Dans **BROWSER → SOURCE → Choisir ma bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)
+
 ## Sources et versions
 
 LABS ONE reprend Groovebox, dérivée de KICK. Les versions autonomes de [Modular](https://github.com/olivershadd-star/MODULAR) et [MS1](https://github.com/olivershadd-star/MS1) vivent dans leurs propres dépôts. Les sources intégrées et les notices sont dans [vendor](experiments/kicklab/source/vendor).

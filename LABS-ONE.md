@@ -24,7 +24,16 @@ Chaque pas porte une hauteur sur sa ligne. Les accords se jouent en direct et l�
 
 Extrais le ZIP dans un dossier dédié et lance `LabsOne.exe`. Ouvre `LABS-ONE-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns. Les exports pattern et Song utilisent les mêmes inserts, niveaux et limiteur que la lecture, en WAV stéréo PCM 24 bits à 48 kHz.
 
-Les profils MIDI KICK s’utilisent depuis `profiles/`. Les touches Soft 1 à 8 et les Q-Links P1 à P8 appris pilotent l’éditeur. La bibliothèque personnelle se place séparément dans `samples/`, à côté de l’exécutable.
+Les profils MIDI KICK s’utilisent depuis `profiles/`. Les touches Soft 1 à 8 et les Q-Links P1 à P8 appris pilotent l’éditeur.
+
+## Bibliothèque de samples
+
+1. Ouvre **BROWSER → SOURCE → Choisir ma bibliothèque…** et sélectionne un dossier sur ton PC ou sur un disque externe.
+2. Navigue dans ses sous-dossiers pour retrouver tes loops, one-shots et samples WAV. Reprends la même commande pour passer à une autre bibliothèque.
+3. Après avoir ajouté, renommé ou retiré des fichiers dans l’Explorateur Windows, utilise **SOURCE → Rescanner la bibliothèque** ou **F5** sur l’écran du navigateur. Les deux navigateurs ouverts relisent leur dossier.
+4. **Revenir au dossier samples de LABS ONE** rétablit le dossier `samples/` près de l’application. **Parcourir un dossier temporairement…** permet de consulter un autre dossier le temps d’une session.
+
+LABS ONE retient la dernière bibliothèque choisie sur le PC. Si un disque est absent au démarrage, l’application utilise le dossier `samples/`. Rebranche le disque et rescane pour retrouver le dossier mémorisé. Le changement de bibliothèque et le rescan laissent les samples déjà chargés sur les pads et les références des projets en place.
 
 ## Périmètre
 

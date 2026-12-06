@@ -7,6 +7,80 @@ struct LibraryImportResult {
 std::atomic<bool> cancelLibraryImport{false};
 std::future<LibraryImportResult> libraryImport;
 
+std::filesystem::path librarySettings;
+bool libraryUnavailable=false;
+
+std::filesystem::path readLibraryPreference()const{
+    std::ifstream file(librarySettings);
+    std::string path;
+    if(!(file>>std::quoted(path))||path.empty())return {};
+    try{
+        const auto candidate=std::filesystem::u8path(path);
+        return candidate.is_absolute()?candidate:std::filesystem::path{};
+    }catch(const std::filesystem::filesystem_error&){return {};}
+}
+
+void loadLibraryPreference(){
+    const auto preferred=readLibraryPreference();
+    if(preferred.empty())return;
+    std::error_code error;
+    std::filesystem::directory_iterator scan(preferred,error);
+    if(error)libraryUnavailable=true;
+    else library=preferred;
+}
+
+bool saveLibraryPreference(const std::filesystem::path& folder){
+    std::error_code error;
+    std::filesystem::create_directories(librarySettings.parent_path(),error);
+    if(error)return false;
+    auto temporary=librarySettings;
+    temporary+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+    std::ofstream file(temporary,std::ios::trunc);
+    file<<std::quoted(folder.u8string())<<'\n';
+    file.close();
+    if(file&&MoveFileExW(temporary.c_str(),librarySettings.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        return true;
+    std::filesystem::remove(temporary,error);
+    return false;
+}
+
+bool changeSampleLibrary(const std::filesystem::path& folder){
+    if(libraryImport.valid()){status=L"Attends la fin de l’import pour changer de bibliothèque.";return false;}
+    if(folder.empty()||!folder.is_absolute())return false;
+    std::error_code error;
+    std::filesystem::directory_iterator scan(folder,error);
+    if(error){status=L"Impossible d’accéder à ce dossier de bibliothèque.";return false;}
+    const bool saved=saveLibraryPreference(folder==base/L"samples"?std::filesystem::path{}:folder);
+    library=folder;
+    libraryUnavailable=false;
+    engine.stopPreview();
+    for(auto& browser:browsers){
+        browser.external=false;
+        browser.directory=browser.libraryDirectory=library;
+        browser.entries.clear();
+        browser.selected=browser.scroll=0;
+    }
+    refreshLibraryViews(surface.focusedDisplay);
+    status=L"Bibliothèque · "+library.wstring();
+    if(!saved)status+=L" · Choix utilisable maintenant, sauvegarde impossible.";
+    return true;
+}
+
+void rescanSampleLibrary(int display){
+    if(libraryUnavailable&&!libraryImport.valid()){
+        const auto preferred=readLibraryPreference();
+        std::error_code error;
+        if(!preferred.empty()&&std::filesystem::is_directory(preferred,error))
+            if(changeSampleLibrary(preferred))return;
+    }
+    engine.stopPreview();
+    refreshLibraryViews(display);
+    const auto& browser=browsers[display];
+    std::error_code error;
+    std::filesystem::directory_iterator scan(browser.directory,error);
+    status=error?L"Dossier de samples inaccessible.":L"Bibliothèque rescannée · "+number(int(browser.entries.size()))+L" élément(s) dans ce dossier.";
+}
+
 std::vector<std::filesystem::path> chooseLibraryWaves(){
     std::vector<wchar_t> text(65536,0);
     OPENFILENAMEW dialog{};
@@ -168,8 +242,12 @@ void chooseBrowserSource(int display,Box anchor){
     auto& browser=browsers[display];
     HMENU menu=CreatePopupMenu();
     if(!menu)return;
-    AppendMenuW(menu,MF_STRING|(browser.external?0:MF_CHECKED),1,L"Bibliothèque KICK (samples)");
-    AppendMenuW(menu,MF_STRING,2,L"Choisir un dossier sur ce PC…");
+    AppendMenuW(menu,MF_STRING|(browser.external?0:MF_CHECKED),1,L"Bibliothèque active");
+    AppendMenuW(menu,MF_STRING|(libraryImport.valid()?MF_GRAYED:0),4,L"Choisir ma bibliothèque…");
+    AppendMenuW(menu,MF_STRING,5,L"Rescanner la bibliothèque (F5)");
+    AppendMenuW(menu,MF_STRING|(libraryImport.valid()?MF_GRAYED:0),6,L"Revenir au dossier samples de LABS ONE");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,2,L"Parcourir un dossier temporairement…");
     if(!browser.external)AppendMenuW(menu,MF_STRING,3,L"Gérer la bibliothèque…");
     POINT point{anchor.x*width/DesignWidth,(anchor.y+anchor.h)*height/DesignHeight};
     ClientToScreen(window,&point);
@@ -182,6 +260,18 @@ void chooseBrowserSource(int display,Box anchor){
         if(!folder.empty())setBrowserSource(display,true,folder);
     }
     if(choice==3&&!browser.external)manageLibrary(display,anchor);
+    if(choice==4){
+        const auto folder=chooseLibraryFolder(L"Choisis ta bibliothèque de samples et de loops",library);
+        if(!folder.empty())changeSampleLibrary(folder);
+    }
+    if(choice==5)rescanSampleLibrary(display);
+    if(choice==6){
+        const auto folder=base/L"samples";
+        std::error_code error;
+        std::filesystem::create_directories(folder,error);
+        if(error)status=L"Impossible de créer le dossier samples.";
+        else changeSampleLibrary(folder);
+    }
 }
 
 void manageLibrary(int display,Box anchor){
@@ -205,13 +295,13 @@ void manageLibrary(int display,Box anchor){
     AppendMenuW(menu,MF_STRING|entryFlags|(entry.directory?MF_GRAYED:0),Trash,L"Mettre le WAV à la corbeille…");
     AppendMenuW(menu,MF_STRING|busy,Restore,L"Restaurer le dernier WAV retiré");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(menu,MF_STRING,Refresh,L"Actualiser");
+    AppendMenuW(menu,MF_STRING,Refresh,L"Rescanner la bibliothèque");
     POINT p{anchor.x*width/DesignWidth,(anchor.y+anchor.h)*height/DesignHeight};
     ClientToScreen(window,&p);
     const int command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,window,nullptr);
     DestroyMenu(menu);
     if(!command)return;
-    if(command==Refresh){refreshLibraryViews(display);status=L"Bibliothèque actualisée.";return;}
+    if(command==Refresh){rescanSampleLibrary(display);return;}
     try{
         lab::SampleLibrary files(library);
         if(command==ImportHere||command==ImportSorted||command==ImportFolder)

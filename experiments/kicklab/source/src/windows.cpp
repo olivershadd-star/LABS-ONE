@@ -171,15 +171,18 @@ public:
     int copiedBarSequence=-1,copiedBar=-1,copiedPattern=-1,copiedPad=-1,copiedPadProgram=-1,copiedKitProgram=-1;
     COLORREF themeBackground=bg,themeButtons=RGB(28,34,45),themePads=RGB(132,161,250);ULONG_PTR gdiplusToken=0;Gdiplus::Image* wallpaperImage=nullptr;
     std::unique_ptr<lab::Snapshot> paintSnapshot=std::make_unique<lab::Snapshot>();bool paintSnapshotDirty=true;
-    App(){
+    explicit App(bool smokeRequested=false):smoke(smokeRequested){
         Gdiplus::GdiplusStartupInput startup;Gdiplus::GdiplusStartup(&gdiplusToken,&startup,nullptr);
         wchar_t path[32768];DWORD n=GetModuleFileNameW(nullptr,path,32768);base=std::filesystem::path(std::wstring(path,n)).parent_path();library=base/L"samples";kitLibrary=base/L"kits";portableMidiProfile=base/L"profiles"/L"MaschinePlus.kickmidi";lpdProfile=base/L"profiles"/L"LPD8.kickmidi";appearanceDirectory=base/L"appearance";appearanceSettings=appearanceDirectory/L"KickLab.kicktheme";
         wchar_t local[32768];DWORD localSize=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);const auto settingsRoot=localSize&&localSize<32768?std::filesystem::path(std::wstring(local,localSize))/L"KICKLab":base;
+        librarySettings=smoke?base/L"labs-one-smoke-library.txt":
+            localSize&&localSize<32768?std::filesystem::path(std::wstring(local,localSize))/L"LABS ONE"/L"library.txt":base/L"library.txt";
+        if(!smoke)loadLibraryPreference();
         midiProfile=settingsRoot/L"profiles"/L"MaschinePlus.kickmidi";midiDeviceSettings=settingsRoot/L"midi-device.txt";
-        std::error_code ec;std::filesystem::create_directories(library,ec);std::filesystem::create_directories(kitLibrary/L"User",ec);std::filesystem::create_directories(appearanceDirectory,ec);for(auto& browser:browsers)browser.directory=library;std::filesystem::create_directories(midiProfile.parent_path(),ec);std::filesystem::create_directories(portableMidiProfile.parent_path(),ec);for(int i=0;i<8;++i){midiPorts[i].owner=this;midiPorts[i].index=i;lpdPads[i]={0,36+i};lpdKnobs[i].channel=0;lpdKnobs[i].cc=1+i;lpdKnobs[i].mode=lab::MidiCcMode::Absolute;}loadMidiDevicePreference();loadMidiProfile();loadLpdProfile();loadAppearance();SetCurrentDirectoryW(base.c_str());
+        std::error_code ec;std::filesystem::create_directories(base/L"samples",ec);std::filesystem::create_directories(kitLibrary/L"User",ec);std::filesystem::create_directories(appearanceDirectory,ec);for(auto& browser:browsers)browser.directory=library;std::filesystem::create_directories(midiProfile.parent_path(),ec);std::filesystem::create_directories(portableMidiProfile.parent_path(),ec);for(int i=0;i<8;++i){midiPorts[i].owner=this;midiPorts[i].index=i;lpdPads[i]={0,36+i};lpdKnobs[i].channel=0;lpdKnobs[i].cc=1+i;lpdKnobs[i].mode=lab::MidiCcMode::Absolute;}loadMidiDevicePreference();loadMidiProfile();loadLpdProfile();loadAppearance();SetCurrentDirectoryW(base.c_str());
     }
     ~App(){cancelLibraryImport=true;if(midiProfileLoaded||midiMessageCount)saveMidiProfile();saveLpdProfile();closeMidi();audio.stop();delete wallpaperImage;wallpaperImage=nullptr;if(gdiplusToken)Gdiplus::GdiplusShutdown(gdiplusToken);}
-    void initialise(HWND h){window=h;int loaded=0;std::string error;for(int p=0;p<16;++p){const std::array<std::wstring,16> files={L"01-Kick.wav",L"02-Snare.wav",L"03-Closed-Hat.wav",L"04-Open-Hat.wav",L"05-Clap.wav",L"06-Low-Tom.wav",L"07-Mid-Tom.wav",L"08-High-Tom.wav",L"09-Rim.wav",L"10-Shaker.wav",L"11-Claves.wav",L"12-Cowbell.wav",L"13-Bass-C.wav",L"14-Bass-E.wav",L"15-Bass-G.wav",L"16-Chime.wav"};auto path=base/L"demo-kit"/files[p];if(engine.load(p,path.u8string(),error))++loaded;}if(smoke){std::error_code ec;const auto folder=library/L"DoubleClick";std::filesystem::create_directories(folder,ec);ec.clear();std::filesystem::copy_file(base/L"demo-kit"/L"01-Kick.wav",folder/L"Smoke.wav",std::filesystem::copy_options::overwrite_existing,ec);}if(loaded==16)status=L"Kit chargé. Pattern vide ; le bouton Démo charge le pattern d'exemple.";else status=L"Kit de démonstration incomplet : "+number(loaded)+L"/16 fichiers.";audio.start(audioId);if(!autoConnectMidi())status+=(midiProfileLoaded?L" · Profil MIDI chargé, entrée MIDI déconnectée.":L" · Aucun profil MIDI chargé.");updateProjectTitle();SetTimer(h,1,16,nullptr);DragAcceptFiles(h,TRUE);}
+    void initialise(HWND h){window=h;int loaded=0;std::string error;for(int p=0;p<16;++p){const std::array<std::wstring,16> files={L"01-Kick.wav",L"02-Snare.wav",L"03-Closed-Hat.wav",L"04-Open-Hat.wav",L"05-Clap.wav",L"06-Low-Tom.wav",L"07-Mid-Tom.wav",L"08-High-Tom.wav",L"09-Rim.wav",L"10-Shaker.wav",L"11-Claves.wav",L"12-Cowbell.wav",L"13-Bass-C.wav",L"14-Bass-E.wav",L"15-Bass-G.wav",L"16-Chime.wav"};auto path=base/L"demo-kit"/files[p];if(engine.load(p,path.u8string(),error))++loaded;}if(smoke){std::error_code ec;const auto folder=library/L"DoubleClick";std::filesystem::create_directories(folder,ec);ec.clear();std::filesystem::copy_file(base/L"demo-kit"/L"01-Kick.wav",folder/L"Smoke.wav",std::filesystem::copy_options::overwrite_existing,ec);}if(loaded==16)status=L"Kit chargé. Pattern vide ; le bouton Démo charge le pattern d'exemple.";else status=L"Kit de démonstration incomplet : "+number(loaded)+L"/16 fichiers.";audio.start(audioId);if(!autoConnectMidi())status+=(midiProfileLoaded?L" · Profil MIDI chargé, entrée MIDI déconnectée.":L" · Aucun profil MIDI chargé.");if(libraryUnavailable)status+=L" · Dossier de bibliothèque indisponible. SOURCE permet de le choisir à nouveau.";updateProjectTitle();SetTimer(h,1,16,nullptr);DragAcceptFiles(h,TRUE);}
     void closeMidi(){for(auto& port:midiPorts)if(port.handle){midiInStop(port.handle);midiInReset(port.handle);midiInClose(port.handle);port.handle=nullptr;port.deviceId=-1;port.name.clear();}midiId=-1;}
     void closeMidiRole(MidiRole role){for(auto& port:midiPorts)if(port.handle&&port.role==role){midiInStop(port.handle);midiInReset(port.handle);midiInClose(port.handle);port.handle=nullptr;port.deviceId=-1;port.name.clear();}if(role==MidiRole::Surface)midiId=-1;}
     static void CALLBACK midiCallback(HMIDIIN,UINT message,DWORD_PTR instance,DWORD_PTR packed,DWORD_PTR){if(message==MIM_DATA){auto* port=reinterpret_cast<MidiPort*>(instance);if(port&&port->owner)PostMessageW(port->owner->window,MidiMessage,static_cast<WPARAM>(packed&0xffffff),static_cast<LPARAM>(port->index));}}
@@ -648,7 +651,12 @@ public:
         default:break;
         }
     }
-    void key(WPARAM key,LPARAM flags){if(flags&(1u<<30))return;if(tab==0){if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
+    void key(WPARAM key,LPARAM flags){if(flags&(1u<<30))return;if(tab==0){
+        if(key==VK_F5&&surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Browser){
+            rescanSampleLibrary(surface.focusedDisplay);
+            return;
+        }
+if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
         if(key==VK_PRIOR||key==VK_NEXT){
             selectToneSlot(surface.displays[surface.focusedDisplay].slot+(key==VK_NEXT?1:-1),shift);
@@ -684,7 +692,7 @@ public:
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=31;
+    static constexpr int InteractionSmokeSteps=32;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -957,6 +965,30 @@ public:
         libraryMoved(0,restored.first,restored.second,false,true);
         if(browsers[0].entries.size()!=1||engine.snapshot().paths[selected]!=renamed.u8string())smokeFailed=true;
     }
+    void smokeTestLibraryRoot(){
+        const auto folder=base/(L"Échantillons test "+std::to_wstring(GetTickCount64()));
+        std::filesystem::create_directories(folder/L"Loops");
+        showSurfaceBrowser(0);
+        showSurfaceBrowser(1);
+        if(!changeSampleLibrary(folder)||readLibraryPreference()!=folder||
+           browsers[0].directory!=folder||browsers[1].directory!=folder)smokeFailed=true;
+        const auto before=engine.snapshot().paths;
+        const auto sample=folder/L"Nouveau.wav";
+        std::filesystem::copy_file(base/L"demo-kit"/L"01-Kick.wav",sample);
+        rescanSampleLibrary(0);
+        for(const auto& browser:browsers){
+            if(browser.entries.size()!=2||browser.entries[0].path!=folder/L"Loops"||
+               browser.entries[1].path!=sample)smokeFailed=true;
+        }
+        std::filesystem::remove(sample);
+        rescanSampleLibrary(1);
+        if(browsers[0].entries.size()!=1||browsers[1].entries.size()!=1||
+           engine.snapshot().paths!=before)smokeFailed=true;
+        if(!changeSampleLibrary(base/L"samples")||!readLibraryPreference().empty())smokeFailed=true;
+        std::filesystem::remove(folder/L"Loops");
+        std::filesystem::remove(folder);
+        std::filesystem::remove(librarySettings);
+    }
     void smokeTestTone(){
         const auto press=[this](Box box){click(box.x+box.w/2,box.y+box.h/2,false);};
         tab=0;
@@ -1079,6 +1111,7 @@ public:
         case 28:smokeTestLibraryManagement();break;
         case 29:smokeTestExternalBrowser();break;
         case 30:smokeTestTone();break;
+        case 31:smokeTestLibraryRoot();break;
         default:break;
         }
     }
@@ -1193,7 +1226,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show){
         using SetDpiContext=BOOL(WINAPI*)(HANDLE);
         auto setDpi=reinterpret_cast<SetDpiContext>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"SetProcessDpiAwarenessContext"));
         if(!setDpi||!setDpi(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4))))SetProcessDPIAware();
-        App app;app.smoke=std::wstring(command).find(L"--smoke-test")!=std::wstring::npos;
+        App app(std::wstring(command).find(L"--smoke-test")!=std::wstring::npos);
         if(app.smoke)app.smokeDeadline=GetTickCount64()+10000;
         WNDCLASSW c{};c.style=CS_DBLCLKS;c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=L"KickLabWindow";c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&c);
         RECT r{0,0,DesignWidth,DesignHeight};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);

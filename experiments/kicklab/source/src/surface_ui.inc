@@ -1073,8 +1073,9 @@ void auditionSurfaceBrowser(int display){
 std::wstring surfaceBrowserPath(const BrowserState& browser)const{
     if(browser.external)return browser.directory.wstring();
     std::error_code error;auto relative=std::filesystem::relative(browser.directory,library,error);
-    if(error||relative.empty()||relative==L".")return L"samples";
-    return L"samples / "+relative.wstring();
+    const auto name=library.filename().empty()?library.wstring():library.filename().wstring();
+    if(error||relative.empty()||relative==L".")return name;
+    return name+L" / "+relative.wstring();
 }
 
 void refreshSurfaceBrowser(int display,bool audition=false,const std::filesystem::path& highlight={}){
@@ -2283,7 +2284,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
     if(binding.module==lab::DisplayModule::Browser){
         const auto& browser=browsers[display];
         text(dc,{box.x+14,box.y+9,290,24},L"ÉCRAN "+std::wstring(display?L"B":L"A")+L"  ·  BROWSER  ·  PAD "+padName(binding.pad),12,focused?accent:muted,FW_SEMIBOLD);
-        button(dc,surfaceBrowserSourceBox(display),browser.external?L"SOURCE · PC":L"SOURCE · SAMPLES");
+        button(dc,surfaceBrowserSourceBox(display),browser.external?L"SOURCE · PC":L"SOURCE · BIBLIO");
         fill(dc,{box.x+14,box.y+39,box.w-28,1},RGB(34,48,57));
         button(dc,surfaceBrowserPreviousBox(display),L"<");button(dc,surfaceBrowserCategoryBox(display),surfaceBrowserPath(browser),true);button(dc,surfaceBrowserNextBox(display),L">");
         for(int row=0;row<5;++row){auto b=surfaceBrowserFileBox(display,row);const int index=browser.scroll+row;const bool selectedFile=index==browser.selected&&index<int(browser.entries.size());
