@@ -1168,7 +1168,26 @@ int main(int argc,char**argv){try{
     check(midiEncoderDelta(MidiCcMode::Absolute,-1,0)==0&&midiEncoderDelta(MidiCcMode::Absolute,0,1)==1&&midiEncoderDelta(MidiCcMode::Absolute,9,8)==-1,"absolute encoder direction failed");
     check(midiEncoderDelta(MidiCcMode::Absolute,127,127)==1&&midiEncoderDelta(MidiCcMode::Absolute,0,0)==-1,"absolute encoder stopped at an endpoint");
     check(midiEncoderDelta(MidiCcMode::Relative1,-1,1)==1&&midiEncoderDelta(MidiCcMode::Relative1,1,127)==-1,"1/127 encoder direction failed");
-    check(midiEncoderDelta(MidiCcMode::Relative1,-1,65)==1&&midiEncoderDelta(MidiCcMode::Relative1,65,63)==-1,"65/63 encoder direction failed");
+    check(midiEncoderDelta(MidiCcMode::Relative65,-1,65)==1&&midiEncoderDelta(MidiCcMode::Relative65,65,63)==-1,"65/63 encoder direction failed");
+    check(midiEncoderDelta(MidiCcMode::AbsoluteWrap,127,0)==1&&midiEncoderDelta(MidiCcMode::AbsoluteWrap,0,127)==-1,
+          "cyclic encoder reversed direction crossing 127/0");
+    check(midiEncoderDelta(MidiCcMode::AbsoluteWrap,125,2)==5&&midiEncoderDelta(MidiCcMode::AbsoluteWrap,2,125)==-5,
+          "cyclic encoder lost accelerated ticks crossing 127/0");
+    check(midiEncoderDelta(MidiCcMode::AbsoluteWrap,127,127)==1&&midiEncoderDelta(MidiCcMode::AbsoluteWrap,0,0)==-1,
+          "cyclic encoder ignored repeated endpoint messages");
+    check(midiEncoderDelta(MidiCcMode::AbsoluteWrap,-1,127)==0,"first cyclic value should establish a baseline");
+    int forward=0,backward=0,previousEncoderValue=99;
+    for(int tick=0;tick<600;++tick){
+        const int next=(previousEncoderValue+1)%128;
+        forward+=midiEncoderDelta(MidiCcMode::AbsoluteWrap,previousEncoderValue,next);
+        previousEncoderValue=next;
+    }
+    for(int tick=0;tick<600;++tick){
+        const int next=(previousEncoderValue+127)%128;
+        backward+=midiEncoderDelta(MidiCcMode::AbsoluteWrap,previousEncoderValue,next);
+        previousEncoderValue=next;
+    }
+    check(forward==600&&backward==-600&&previousEncoderValue==99,"cyclic encoder stalled or reversed during repeated turns");
     check(midiToggleButtonPress(-1,0)&&midiToggleButtonPress(0,127)&&midiToggleButtonPress(127,0)&&!midiToggleButtonPress(0,0),"Maschine toggle button decoding failed");
     check(midiCommandUsesGate(MidiCommandTarget::Shift)&&midiCommandUsesGate(MidiCommandTarget::Select)&&!midiCommandUsesGate(MidiCommandTarget::Browser),"MIDI command gate classification failed");
     bool commandPressed=false;check(midiCommandTransition(MidiButtonMode::Toggle,-1,0,commandPressed)&&!commandPressed,"first zero-valued toggle press was lost");check(midiCommandTransition(MidiButtonMode::Toggle,0,127,commandPressed)&&commandPressed,"127-valued toggle press was lost");check(!midiCommandTransition(MidiButtonMode::Toggle,127,127,commandPressed),"unchanged toggle value retriggered");check(midiCommandTransition(MidiButtonMode::Gate,0,127,commandPressed)&&commandPressed&&midiCommandTransition(MidiButtonMode::Gate,127,0,commandPressed)&&!commandPressed,"gate press/release decoding failed");

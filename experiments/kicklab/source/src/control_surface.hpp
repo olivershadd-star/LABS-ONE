@@ -14,7 +14,7 @@ constexpr int SurfaceMidiQLinks = 16;
 constexpr int SurfaceGroups = 8;
 constexpr int SurfaceMidiPads = SurfaceGroups * SurfacePads;
 
-enum class MidiCcMode { Absolute, Relative1, Relative65 };
+enum class MidiCcMode { Absolute, Relative1, Relative65, AbsoluteWrap };
 
 struct MidiCcBinding {
     int channel = -1;
@@ -97,7 +97,7 @@ inline bool midiCommandTransition(MidiButtonMode mode,int previous,int value,boo
 
 inline int midiCcDelta(MidiCcMode mode, int value) {
     value = std::clamp(value, 0, 127);
-    if (mode == MidiCcMode::Absolute) return 0;
+    if (mode == MidiCcMode::Absolute || mode == MidiCcMode::AbsoluteWrap) return 0;
     int delta = mode == MidiCcMode::Relative1
         ? (value == 0 || value == 64 ? 0 : (value < 64 ? value : value - 128))
         : value - 64;
@@ -114,13 +114,18 @@ inline int midiAbsoluteDelta(int previous, int value) {
     return std::clamp(value - previous, -16, 16);
 }
 
-// Maschine templates commonly emit either 1/127 or 65/63 for one encoder
-// tick. Decode both conventions before falling back to the selected mode.
+// A cyclic encoder has no endpoints. Interpret 127 → 0 as +1 and
+// 0 → 127 as -1. Some bounded templates send repeated endpoint messages.
 inline int midiEncoderDelta(MidiCcMode mode, int previous, int value) {
     value = std::clamp(value, 0, 127);
     if (mode == MidiCcMode::Absolute) return midiAbsoluteDelta(previous, value);
-    if (value == 1 || value == 65) return 1;
-    if (value == 127 || value == 63) return -1;
+    if (mode == MidiCcMode::AbsoluteWrap) {
+        if (previous < 0 || previous == value) return midiAbsoluteDelta(previous, value);
+        int delta = value - previous;
+        if (delta > 64) delta -= 128;
+        else if (delta < -64) delta += 128;
+        return std::clamp(delta, -16, 16);
+    }
     return midiCcDelta(mode, value);
 }
 

@@ -1298,9 +1298,12 @@ void refreshSurfaceBrowser(int display,bool audition=false,const std::filesystem
         browser.selected=std::clamp(browser.selected,0,int(browser.entries.size())-1);browser.scroll=std::clamp(browser.scroll,0,std::max(0,int(browser.entries.size())-5));if(browser.selected<browser.scroll)browser.scroll=browser.selected;if(browser.selected>=browser.scroll+5)browser.scroll=browser.selected-4;if(audition&&browser.auditionMode==1)auditionSurfaceBrowser(display);}
 }
 
-void moveSurfaceBrowserSelection(int display,int delta){
+void moveSurfaceBrowserSelection(int display,int delta,bool wrap=false){
     auto& browser=browsers[std::clamp(display,0,lab::SurfaceDisplays-1)];if(browser.entries.empty()||!delta)return;
-    const int previous=browser.selected;browser.selected=std::clamp(browser.selected+(delta>0?1:-1),0,int(browser.entries.size())-1);
+    const int previous=browser.selected;
+    const int count=int(browser.entries.size());
+    if(wrap)browser.selected=(browser.selected+delta%count+count)%count;
+    else browser.selected=std::clamp(browser.selected+(delta>0?1:-1),0,count-1);
     if(browser.selected<browser.scroll)browser.scroll=browser.selected;if(browser.selected>=browser.scroll+5)browser.scroll=browser.selected-4;
     if(browser.selected!=previous&&browser.auditionMode==1)auditionSurfaceBrowser(display);
 }
@@ -1580,7 +1583,25 @@ void turnSurfaceQLink(int display,int knob,int delta){
 std::wstring midiModeName(lab::MidiCcMode mode)const{
     if(mode==lab::MidiCcMode::Relative1)return L"REL 1/127";
     if(mode==lab::MidiCcMode::Relative65)return L"REL 63/65";
+    if(mode==lab::MidiCcMode::AbsoluteWrap)return L"ABS cyclique";
     return L"ABS";
+}
+
+void chooseEncoderMode(lab::MidiCcMode& mode,int& last,const std::wstring& label){
+    HMENU menu=CreatePopupMenu();
+    const std::array<lab::MidiCcMode,4> modes={lab::MidiCcMode::Relative1,lab::MidiCcMode::Relative65,
+        lab::MidiCcMode::AbsoluteWrap,lab::MidiCcMode::Absolute};
+    for(size_t index=0;index<modes.size();++index)
+        AppendMenuW(menu,MF_STRING|(modes[index]==mode?MF_CHECKED:0),index+1,midiModeName(modes[index]).c_str());
+    POINT point{};
+    GetCursorPos(&point);
+    const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
+    DestroyMenu(menu);
+    if(choice<=0||choice>int(modes.size()))return;
+    mode=modes[choice-1];
+    last=-1;
+    const bool saved=saveMidiProfile();
+    status=label+L" · "+midiModeName(mode)+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");
 }
 
 std::wstring midiInputName()const{
@@ -1694,7 +1715,7 @@ void turnSurfaceMenu(int delta){
     }
     if(module==lab::DisplayModule::Keygroups){selectKeyZone(selected+delta);return;}
     if(module==lab::DisplayModule::Programs){const int first=surface.focusedDisplay*8;programSelected=std::clamp(programSelected+(delta>0?1:-1),first,first+7);return;}
-    if(module==lab::DisplayModule::Browser){moveSurfaceBrowserSelection(surface.focusedDisplay,delta);return;}
+    if(module==lab::DisplayModule::Browser){moveSurfaceBrowserSelection(surface.focusedDisplay,delta,true);return;}
     if(module==lab::DisplayModule::TrackMute){const int first=surface.focusedDisplay*8;selectTrack(std::clamp(stepTrack+(delta>0?1:-1),first,first+7));return;}
     if(module==lab::DisplayModule::Mixer){mixerBank=std::clamp(mixerBank+(delta>0?1:-1),0,1);showSurfaceMixer();return;}
     if(module==lab::DisplayModule::PadMixer){padMixerBank=std::clamp(padMixerBank+(delta>0?1:-1),0,1);showSurfacePadMixer();return;}
@@ -1999,14 +2020,14 @@ bool surfaceClick(int x,int y,bool right){
             if(surfaceMidiNextBox(display).contains(x,y)){binding.page=std::min(midiControlPages()-1,binding.page+1);return true;}
             for(int row=0;row<4;++row)if(surfaceMidiBindingBox(display,row).contains(x,y)){
                 if(binding.page<4){const int target=binding.page*4+row;auto& learned=midiQlinks[target];
-                    if(right){learned.mode=learned.mode==lab::MidiCcMode::Absolute?lab::MidiCcMode::Relative1:learned.mode==lab::MidiCcMode::Relative1?lab::MidiCcMode::Relative65:lab::MidiCcMode::Absolute;const bool saved=saveMidiProfile();status=L"P"+number(target+1)+L" : mode "+midiModeName(learned.mode)+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");}
+                    if(right)chooseEncoderMode(learned.mode,learned.lastValue,L"P"+number(target+1));
                     else {midiLearnCommand=midiLearnPad=-1;midiLearnTarget=target;status=L"MIDI Learn armé pour P"+number(target+1)+L" — tourne maintenant le contrôle physique.";}
                 }else if(binding.page<8){const int target=padGroup*lab::SurfacePads+(binding.page-4)*4+row;auto& learned=midiPads[target];
                     const std::wstring padLabel=std::wstring(1,wchar_t(L'A'+target/lab::SurfacePads))+number(target%lab::SurfacePads+1);
                     if(right){learned={};const bool saved=saveMidiProfile();status=L"Pad "+padLabel+(saved?L" : affectation effacée.":L" : effacement non sauvegardé.");}
                     else {midiLearnTarget=midiLearnCommand=-1;midiLearnPad=target;status=L"MIDI Learn armé pour PAD "+padLabel+L" — frappe maintenant le pad physique.";}
                 }else {const int target=(binding.page-8)*4+row;if(target>=lab::MidiCommandCount)return true;auto& learned=midiCommands[target];
-                    if(right&&target==int(lab::MidiCommandTarget::Turn)){learned.mode=learned.mode==lab::MidiCcMode::Absolute?lab::MidiCcMode::Relative1:learned.mode==lab::MidiCcMode::Relative1?lab::MidiCcMode::Relative65:lab::MidiCcMode::Absolute;const bool saved=saveMidiProfile();status=L"Rotation 4D : mode "+midiModeName(learned.mode)+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");}
+                    if(right&&target==int(lab::MidiCommandTarget::Turn))chooseEncoderMode(learned.mode,learned.lastValue,L"Rotation 4D");
                     else if(right){learned={};const bool saved=saveMidiProfile();status=midiCommandLabels[target]+(saved?L" : affectation effacée.":L" : effacement non sauvegardé.");}
                     else {midiLearnTarget=midiLearnPad=-1;midiLearnCommand=target;status=L"MIDI Learn armé pour "+midiCommandLabels[target]+L" — actionne le contrôle physique.";}
                 }

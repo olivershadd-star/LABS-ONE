@@ -48,6 +48,17 @@ La fenêtre s’ouvre centrée et redimensionnable, avec les commandes Windows d
 - **Édition** copie et colle un pad, une mesure, un pattern ou un kit. Pour coller, sélectionne d’abord la destination. Le collage d’un pattern conserve le kit du pattern de destination. Le collage d’un kit crée un programme et l’affecte au pattern actif. Le menu permet aussi de renommer le pattern ou le programme actif.
 - **MIDI** donne accès aux contrôleurs, aux affectations et aux profils MIDI. **Préférences** regroupe la sortie audio, l’apparence et la bibliothèque de samples.
 
+## Encodeurs MIDI
+
+Dans **MIDI → Affectations MIDI**, fais un clic droit sur **Rotation 4D** ou sur un Q-Link **P1–P16** pour choisir son mode. Pour un encodeur infini, règle l’encodeur en mode relatif dans le logiciel de configuration du contrôleur et choisis le format correspondant dans LABS ONE.
+
+- **REL 1/127** reçoit notamment 1 dans un sens et 127 dans l’autre.
+- **REL 63/65** reçoit notamment 65 dans un sens et 63 dans l’autre.
+- **ABS cyclique** prend en charge les encodeurs qui envoient une valeur absolue et repassent de 127 à 0 ou de 0 à 127. Il réagit aussi aux messages répétés aux extrémités.
+- **ABS** est le mode pour les contrôles à course bornée.
+
+Dans le navigateur, le 4D peut faire défiler la liste en boucle dans les deux sens. Les profils existants sont relus et LABS ONE conserve le mode enregistré. Les anciens profils avec une rotation 4D absolue passent en **ABS cyclique**. Si ton contrôleur cesse d’envoyer des messages à 0 ou à 127, configure sa rotation en **relatif** pour continuer au-delà.
+
 ## LPD8 et arpégiateur
 
 Sur la colonne de droite, les boutons **A–H** du LPD8 sont au-dessus des huit potentiomètres de macros. Clique sur une banque pour la sélectionner. Le clic droit conserve l’apprentissage MIDI. À gauche, **MENU**, **KICK**, **SÉQ**, les commandes de jeu et les éditeurs sont regroupés sous **AUTO / MACROS**.

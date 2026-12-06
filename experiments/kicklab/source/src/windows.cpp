@@ -184,7 +184,11 @@ public:
     ~App(){cancelLibraryImport=true;if(midiProfileLoaded||midiMessageCount)saveMidiProfile();saveLpdProfile();closeMidi();audio.stop();delete wallpaperImage;wallpaperImage=nullptr;if(gdiplusToken)Gdiplus::GdiplusShutdown(gdiplusToken);}
     void initialise(HWND h){window=h;int loaded=0;std::string error;for(int p=0;p<16;++p){const std::array<std::wstring,16> files={L"01-Kick.wav",L"02-Snare.wav",L"03-Closed-Hat.wav",L"04-Open-Hat.wav",L"05-Clap.wav",L"06-Low-Tom.wav",L"07-Mid-Tom.wav",L"08-High-Tom.wav",L"09-Rim.wav",L"10-Shaker.wav",L"11-Claves.wav",L"12-Cowbell.wav",L"13-Bass-C.wav",L"14-Bass-E.wav",L"15-Bass-G.wav",L"16-Chime.wav"};auto path=base/L"demo-kit"/files[p];if(engine.load(p,path.u8string(),error))++loaded;}if(smoke){std::error_code ec;const auto folder=library/L"DoubleClick";std::filesystem::create_directories(folder,ec);ec.clear();std::filesystem::copy_file(base/L"demo-kit"/L"01-Kick.wav",folder/L"Smoke.wav",std::filesystem::copy_options::overwrite_existing,ec);}if(loaded==16)status=L"Kit chargé. Pattern vide ; le bouton Démo charge le pattern d'exemple.";else status=L"Kit de démonstration incomplet : "+number(loaded)+L"/16 fichiers.";audio.start(audioId);if(!autoConnectMidi())status+=(midiProfileLoaded?L" · Profil MIDI chargé, entrée MIDI déconnectée.":L" · Aucun profil MIDI chargé.");if(libraryUnavailable)status+=L" · Dossier de bibliothèque indisponible. SOURCE permet de le choisir à nouveau.";updateProjectTitle();SetTimer(h,1,16,nullptr);DragAcceptFiles(h,TRUE);}
     void closeMidi(){for(auto& port:midiPorts)if(port.handle){midiInStop(port.handle);midiInReset(port.handle);midiInClose(port.handle);port.handle=nullptr;port.deviceId=-1;port.name.clear();}midiId=-1;}
-    void closeMidiRole(MidiRole role){for(auto& port:midiPorts)if(port.handle&&port.role==role){midiInStop(port.handle);midiInReset(port.handle);midiInClose(port.handle);port.handle=nullptr;port.deviceId=-1;port.name.clear();}if(role==MidiRole::Surface)midiId=-1;}
+    void closeMidiRole(MidiRole role){for(auto& port:midiPorts)if(port.handle&&port.role==role){midiInStop(port.handle);midiInReset(port.handle);midiInClose(port.handle);port.handle=nullptr;port.deviceId=-1;port.name.clear();}if(role==MidiRole::Surface){
+        midiId=-1;
+        for(auto& binding:midiQlinks)binding.lastValue=-1;
+        for(auto& binding:midiCommands)binding.lastValue=-1;
+    }}
     static void CALLBACK midiCallback(HMIDIIN,UINT message,DWORD_PTR instance,DWORD_PTR packed,DWORD_PTR){if(message==MIM_DATA){auto* port=reinterpret_cast<MidiPort*>(instance);if(port&&port->owner)PostMessageW(port->owner->window,MidiMessage,static_cast<WPARAM>(packed&0xffffff),static_cast<LPARAM>(port->index));}}
     std::wstring midiDeviceName(UINT id)const{MIDIINCAPSW cap{};return midiInGetDevCapsW(id,&cap,sizeof(cap))==MMSYSERR_NOERROR?std::wstring(cap.szPname):std::wstring();}
     void loadMidiDevicePreference(){std::ifstream file(midiDeviceSettings.u8string());std::string name;if(file&&std::getline(file,name))preferredMidiDevice=wide(name);}
@@ -199,13 +203,14 @@ public:
     }
     bool loadMidiProfileFile(const std::filesystem::path& source){
         std::ifstream file(source.u8string());if(!file)return false;
-        std::string signature;int version=0;file>>signature>>version;if(signature!="KICKMIDI"||(version<1||version>6))return false;
+        std::string signature;int version=0;file>>signature>>version;if(signature!="KICKMIDI"||(version<1||version>7))return false;
         std::array<lab::MidiCcBinding,lab::SurfaceMidiQLinks> loadedQlinks{};std::array<lab::MidiPadBinding,lab::SurfaceMidiPads> loadedPads{};std::array<lab::MidiCommandBinding,lab::MidiCommandCount> loadedCommands{};
-        const int storedQlinks=version>=4?lab::SurfaceMidiQLinks:8;for(int expected=0;expected<storedQlinks;++expected){char record='Q';int index=-1,channel=-1,cc=-1,mode=0;if(version>=2)file>>record;if(!(file>>index>>channel>>cc>>mode)||record!='Q'||index!=expected||channel< -1||channel>15||cc< -1||cc>127||mode<0||mode>2)return false;loadedQlinks[index].channel=channel;loadedQlinks[index].cc=cc;loadedQlinks[index].mode=static_cast<lab::MidiCcMode>(mode);}
+        const int storedQlinks=version>=4?lab::SurfaceMidiQLinks:8;for(int expected=0;expected<storedQlinks;++expected){char record='Q';int index=-1,channel=-1,cc=-1,mode=0;if(version>=2)file>>record;if(!(file>>index>>channel>>cc>>mode)||record!='Q'||index!=expected||channel< -1||channel>15||cc< -1||cc>127||mode<0||mode>(version>=7?3:2))return false;loadedQlinks[index].channel=channel;loadedQlinks[index].cc=cc;loadedQlinks[index].mode=static_cast<lab::MidiCcMode>(mode);}
         const int storedPads=version>=4?lab::SurfaceMidiPads:version==3?lab::SurfacePads:0;for(int expected=0;expected<storedPads;++expected){char record=0;int index=-1,channel=-1,note=-1;if(!(file>>record>>index>>channel>>note)||record!='P'||index!=expected||channel< -1||channel>15||note< -1||note>127)return false;loadedPads[index]={channel,note};}
-        if(version>=2){const int storedCommands=version<3?int(lab::MidiCommandTarget::Turn)+1:version<4?int(lab::MidiCommandTarget::Back)+1:version<5?int(lab::MidiCommandTarget::Soft9):lab::MidiCommandCount;for(int expected=0;expected<storedCommands;++expected){char record=0;int index=-1,kind=0,channel=-1,numberValue=-1,mode=0,buttonMode=int(lab::midiDefaultButtonMode(static_cast<lab::MidiCommandTarget>(expected)));if(!(file>>record>>index>>kind>>channel>>numberValue>>mode)||record!='C'||index!=expected||kind<0||kind>2||channel< -1||channel>15||numberValue< -1||numberValue>127||mode<0||mode>2)return false;if(version>=6&&(!(file>>buttonMode)||buttonMode<0||buttonMode>2))return false;auto& binding=loadedCommands[index];binding.kind=static_cast<lab::MidiMessageKind>(kind);binding.channel=channel;binding.number=numberValue;binding.mode=static_cast<lab::MidiCcMode>(mode);binding.buttonMode=static_cast<lab::MidiButtonMode>(buttonMode);}}
+        if(version>=2){const int storedCommands=version<3?int(lab::MidiCommandTarget::Turn)+1:version<4?int(lab::MidiCommandTarget::Back)+1:version<5?int(lab::MidiCommandTarget::Soft9):lab::MidiCommandCount;for(int expected=0;expected<storedCommands;++expected){char record=0;int index=-1,kind=0,channel=-1,numberValue=-1,mode=0,buttonMode=int(lab::midiDefaultButtonMode(static_cast<lab::MidiCommandTarget>(expected)));if(!(file>>record>>index>>kind>>channel>>numberValue>>mode)||record!='C'||index!=expected||kind<0||kind>2||channel< -1||channel>15||numberValue< -1||numberValue>127||mode<0||mode>(version>=7?3:2))return false;if(version>=6&&(!(file>>buttonMode)||buttonMode<0||buttonMode>2))return false;auto& binding=loadedCommands[index];binding.kind=static_cast<lab::MidiMessageKind>(kind);binding.channel=channel;binding.number=numberValue;binding.mode=static_cast<lab::MidiCcMode>(mode);binding.buttonMode=static_cast<lab::MidiButtonMode>(buttonMode);}}
         auto& turn=loadedCommands[int(lab::MidiCommandTarget::Turn)];
-        if(turn.kind!=lab::MidiMessageKind::None){std::wstring lower=preferredMidiDevice;std::transform(lower.begin(),lower.end(),lower.begin(),[](wchar_t c){return wchar_t(std::towlower(c));});if(lower.find(L"maschine")!=std::wstring::npos)turn.mode=lab::MidiCcMode::Absolute;else if(version<4)turn.mode=lab::MidiCcMode::Relative1;
+        if(turn.kind!=lab::MidiMessageKind::None){
+            if(version<7&&turn.mode==lab::MidiCcMode::Absolute)turn.mode=lab::MidiCcMode::AbsoluteWrap;
             // A legacy Learn could assign the encoder CC to Left/Right as well.
             // One physical tick then both moved the cursor and left the current
             // browser folder. Rotation owns its CC exclusively.
@@ -216,7 +221,7 @@ public:
     bool writeMidiProfile(const std::filesystem::path& destination){
         std::error_code ec;std::filesystem::create_directories(destination.parent_path(),ec);if(ec)return false;
         auto temporary=destination;temporary+=L".tmp";std::ofstream file(temporary.u8string(),std::ios::trunc);if(!file)return false;
-        file<<"KICKMIDI 6\n";for(int index=0;index<int(midiQlinks.size());++index){const auto& binding=midiQlinks[index];file<<"Q "<<index<<' '<<binding.channel<<' '<<binding.cc<<' '<<int(binding.mode)<<'\n';}for(int index=0;index<int(midiPads.size());++index){const auto& binding=midiPads[index];file<<"P "<<index<<' '<<binding.channel<<' '<<binding.note<<'\n';}for(int index=0;index<lab::MidiCommandCount;++index){const auto& binding=midiCommands[index];file<<"C "<<index<<' '<<int(binding.kind)<<' '<<binding.channel<<' '<<binding.number<<' '<<int(binding.mode)<<' '<<int(binding.buttonMode)<<'\n';}file.close();if(!file)return false;
+        file<<"KICKMIDI 7\n";for(int index=0;index<int(midiQlinks.size());++index){const auto& binding=midiQlinks[index];file<<"Q "<<index<<' '<<binding.channel<<' '<<binding.cc<<' '<<int(binding.mode)<<'\n';}for(int index=0;index<int(midiPads.size());++index){const auto& binding=midiPads[index];file<<"P "<<index<<' '<<binding.channel<<' '<<binding.note<<'\n';}for(int index=0;index<lab::MidiCommandCount;++index){const auto& binding=midiCommands[index];file<<"C "<<index<<' '<<int(binding.kind)<<' '<<binding.channel<<' '<<binding.number<<' '<<int(binding.mode)<<' '<<int(binding.buttonMode)<<'\n';}file.close();if(!file)return false;
         return MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=FALSE;
     }
     bool saveMidiProfile(){const bool portable=writeMidiProfile(portableMidiProfile);const bool persistent=midiProfile==portableMidiProfile?portable:writeMidiProfile(midiProfile);if(portable||persistent){midiProfileLoaded=true;midiProfileSource=portable?portableMidiProfile:midiProfile;return true;}return false;}
@@ -368,7 +373,7 @@ public:
         }
         if(role==MidiRole::Keyboard){midiKeyboardData(type,data1,data2,sourceKey);return;}
         if(role==MidiRole::Extension){midiExtensionData(type,channel,data1,data2);return;}
-        if(midiLearnCommand>=0&&midiLearnCommand<lab::MidiCommandCount){const bool note=type==0x90&&data2>0,cc=type==0xb0;if(note||cc){if(midiLearnCommand==int(lab::MidiCommandTarget::Turn)&&!cc){status=L"MIDI Learn rotation : utilise un encodeur envoyant un CC.";return;}auto& binding=midiCommands[midiLearnCommand];binding.kind=cc?lab::MidiMessageKind::ControlChange:lab::MidiMessageKind::Note;binding.channel=channel;binding.number=data1;binding.lastValue=-1;binding.buttonMode=lab::midiDefaultButtonMode(static_cast<lab::MidiCommandTarget>(midiLearnCommand));if(midiLearnCommand==int(lab::MidiCommandTarget::Turn))binding.mode=lab::MidiCcMode::Absolute;const int learned=midiLearnCommand;midiLearnCommand=-1;const bool saved=saveMidiProfile();status=L"MIDI Learn : commande "+number(learned+1)+L" assignée à "+(cc?L"CC ":L"note ")+number(data1)+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");return;}}
+        if(midiLearnCommand>=0&&midiLearnCommand<lab::MidiCommandCount){const bool note=type==0x90&&data2>0,cc=type==0xb0;if(note||cc){if(midiLearnCommand==int(lab::MidiCommandTarget::Turn)&&!cc){status=L"MIDI Learn rotation : utilise un encodeur envoyant un CC.";return;}auto& binding=midiCommands[midiLearnCommand];binding.kind=cc?lab::MidiMessageKind::ControlChange:lab::MidiMessageKind::Note;binding.channel=channel;binding.number=data1;binding.lastValue=-1;binding.buttonMode=lab::midiDefaultButtonMode(static_cast<lab::MidiCommandTarget>(midiLearnCommand));if(midiLearnCommand==int(lab::MidiCommandTarget::Turn)&&binding.mode==lab::MidiCcMode::Absolute)binding.mode=lab::MidiCcMode::AbsoluteWrap;const int learned=midiLearnCommand;midiLearnCommand=-1;const bool saved=saveMidiProfile();status=L"MIDI Learn : commande "+number(learned+1)+L" assignée à "+(cc?L"CC ":L"note ")+number(data1)+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");return;}}
         if(type==0x90&&data2>0&&midiLearnPad>=0&&midiLearnPad<int(midiPads.size())){const int learned=midiLearnPad;for(int pad=0;pad<int(midiPads.size());++pad)if(pad!=learned&&midiPads[pad].matches(channel,data1))midiPads[pad]={};midiPads[learned]={channel,data1};midiLearnPad=-1;const bool saved=saveMidiProfile();const std::wstring padLabel=std::wstring(1,wchar_t(L'A'+learned/lab::SurfacePads))+number(learned%lab::SurfacePads+1);status=L"MIDI Learn : note "+number(data1)+L" canal "+number(channel+1)+L" assignée au pad "+padLabel+(saved?L" · profil sauvegardé.":L" · sauvegarde impossible.");return;}
         if(type==0xb0&&midiLearnTarget>=0&&midiLearnTarget<int(midiQlinks.size())){
             auto& binding=midiQlinks[midiLearnTarget];binding.channel=channel;binding.cc=data1;
@@ -407,14 +412,18 @@ public:
             const int bank=target/8,logical=target%8,display=logical/4,knob=logical%4;
             if(surface.displays[display].module==lab::DisplayModule::Mixer&&mixerBank!=bank)showSurfaceMixer(bank);
             else if(surface.displays[display].module==lab::DisplayModule::PadMixer&&padMixerBank!=bank)showSurfacePadMixer(bank);
-            if(binding.mode==lab::MidiCcMode::Absolute){const int delta=lab::midiAbsoluteDelta(binding.lastValue,data2);binding.lastValue=data2;if(delta)dispatch({lab::SurfaceAction::QLinkTurn,knob,delta>0?1:-1,display});}
-            else {int delta=lab::midiCcDelta(binding.mode,data2);if(delta)dispatch({lab::SurfaceAction::QLinkTurn,knob,delta,display});}
+            const int delta=lab::midiEncoderDelta(binding.mode,binding.lastValue,data2);
+            binding.lastValue=data2;
+            if(delta){
+                const int amount=binding.mode==lab::MidiCcMode::Absolute?(delta>0?1:-1):delta;
+                dispatch({lab::SurfaceAction::QLinkTurn,knob,amount,display});
+            }
         }
     }
     void midiMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING|(midiId<0?MF_CHECKED:0),500,L"Désactiver toutes les entrées");for(UINT i=0;i<midiInGetNumDevs();++i){bool active=false;for(const auto& port:midiPorts)active=active||(port.handle&&port.deviceId==int(i));AppendMenuW(menu,MF_STRING|(active?MF_CHECKED:0),501+i,midiDeviceName(i).c_str());}POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(!choice)return;if(choice>500){const UINT id=UINT(choice-501);auto name=midiDeviceName(id),lower=name;std::transform(lower.begin(),lower.end(),lower.begin(),[](wchar_t c){return wchar_t(std::towlower(c));});const auto role=lower.find(L"lpd8")!=std::wstring::npos?MidiRole::Extension:(lower.find(L"mpk mini")!=std::wstring::npos||lower.find(L"mpkmini")!=std::wstring::npos)?MidiRole::Keyboard:MidiRole::Surface;openMidiDevice(id,role,role==MidiRole::Surface);}else{closeMidi();preferredMidiDevice.clear();saveMidiDevicePreference();status=L"MIDI désactivé.";}}
     void audioMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING|(audioId==WAVE_MAPPER?MF_CHECKED:0),600,L"Sortie Windows par défaut");for(UINT i=0;i<waveOutGetNumDevs();++i){WAVEOUTCAPSW cap{};waveOutGetDevCapsW(i,&cap,sizeof(cap));AppendMenuW(menu,MF_STRING|(i==audioId?MF_CHECKED:0),601+i,cap.szPname);}POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice){audioId=choice==600?WAVE_MAPPER:UINT(choice-601);audio.start(audioId);status=L"Changement de sortie audio...";}}
     std::filesystem::path chooseMidiProfile(){std::vector<wchar_t> name(32768,0);OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=L"Profil MIDI KICK (*.kickmidi)\0*.kickmidi\0Tous les fichiers\0*.*\0\0";dialog.lpstrDefExt=L"kickmidi";dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST;return GetOpenFileNameW(&dialog)?std::filesystem::path(name.data()):std::filesystem::path();}
-    void importMidiProfile(){const auto source=chooseMidiProfile();if(source.empty())return;if(!loadMidiProfileFile(source)){MessageBoxW(window,L"Ce fichier n'est pas un profil KICKMIDI valide (versions 1 à 6).",L"Importer le profil MIDI",MB_OK|MB_ICONINFORMATION);return;}const bool saved=saveMidiProfile();status=L"Profil MIDI importé : "+source.filename().wstring()+(saved?L" · conservé pour les prochains lancements.":L" · chargé, mais copie permanente impossible.");}
+    void importMidiProfile(){const auto source=chooseMidiProfile();if(source.empty())return;if(!loadMidiProfileFile(source)){MessageBoxW(window,L"Ce fichier n'est pas un profil KICKMIDI valide (versions 1 à 7).",L"Importer le profil MIDI",MB_OK|MB_ICONINFORMATION);return;}const bool saved=saveMidiProfile();status=L"Profil MIDI importé : "+source.filename().wstring()+(saved?L" · conservé pour les prochains lancements.":L" · chargé, mais copie permanente impossible.");}
     void loadWallpaper(const std::filesystem::path& path){delete wallpaperImage;wallpaperImage=nullptr;wallpaperPath.clear();if(path.empty())return;auto* image=new Gdiplus::Image(path.c_str());if(image->GetLastStatus()!=Gdiplus::Ok){delete image;return;}wallpaperImage=image;wallpaperPath=path;}
     bool saveAppearance(){std::error_code ec;std::filesystem::create_directories(appearanceDirectory,ec);if(ec)return false;std::ofstream file(appearanceSettings.u8string(),std::ios::trunc);if(!file)return false;file<<"KICKTHEME 1\n";file<<"background "<<int(GetRValue(themeBackground))<<' '<<int(GetGValue(themeBackground))<<' '<<int(GetBValue(themeBackground))<<'\n';file<<"buttons "<<int(GetRValue(themeButtons))<<' '<<int(GetGValue(themeButtons))<<' '<<int(GetBValue(themeButtons))<<'\n';file<<"pads "<<int(GetRValue(themePads))<<' '<<int(GetGValue(themePads))<<' '<<int(GetBValue(themePads))<<'\n';file<<"wallpaper "<<std::quoted(wallpaperPath.empty()?std::string():wallpaperPath.filename().u8string())<<'\n';return bool(file);}
     void loadAppearance(){std::ifstream file(appearanceSettings.u8string());std::string signature;if(!file||!(file>>signature)||signature!="KICKTHEME")return;int version=0;file>>version;std::string key;while(file>>key){if(key=="background"||key=="buttons"||key=="pads"){int r=0,g=0,b=0;if(!(file>>r>>g>>b))break;const auto color=RGB(std::clamp(r,0,255),std::clamp(g,0,255),std::clamp(b,0,255));if(key=="background")themeBackground=color;else if(key=="buttons")themeButtons=color;else themePads=color;}else if(key=="wallpaper"){std::string name;file>>std::quoted(name);if(!name.empty())loadWallpaper(appearanceDirectory/std::filesystem::u8path(name));}else{std::string ignored;std::getline(file,ignored);}}}
@@ -887,7 +896,7 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=37;
+    static constexpr int InteractionSmokeSteps=38;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -1415,6 +1424,40 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
             if(settings.mode!=lab::CrossfadeMode::Blocks||settings.rightBlock!=3||settings.position!=.5)smokeFailed=true;
             setSurfaceQLink(1,0,.75);
             if(engine.snapshot().crossfade.position!=.75)smokeFailed=true;
+            break;
+        }
+        case 37:{
+            const auto original=midiCommands;
+            auto& turn=midiCommands[int(lab::MidiCommandTarget::Turn)];
+            turn.kind=lab::MidiMessageKind::ControlChange;
+            turn.channel=0;turn.number=19;turn.mode=lab::MidiCcMode::AbsoluteWrap;turn.lastValue=-1;
+            showSurfaceBrowser(0);
+            auto& browser=browsers[0];
+            browser.auditionMode=0;
+            browser.entries.assign(21,BrowserEntry{});
+            browser.selected=18;
+            const auto tick=[&](int value){midiData(0xb0u|(19u<<8)|(unsigned(value)<<16));};
+            for(int value:{126,127,0,1,2})tick(value);
+            if(browser.selected!=1)smokeFailed=true;
+            for(int value:{1,0,127,126})tick(value);
+            if(browser.selected!=18)smokeFailed=true;
+            turn.mode=lab::MidiCcMode::Relative65;
+            turn.lastValue=-1;
+            for(int i=0;i<500;++i)tick(65);
+            if(browser.selected!=(18+500)%21)smokeFailed=true;
+            for(int i=0;i<500;++i)tick(63);
+            if(browser.selected!=18)smokeFailed=true;
+            const auto profile=base/L"encoder-smoke.kickmidi";
+            const auto device=preferredMidiDevice;
+            const auto profileSource=midiProfileSource;
+            preferredMidiDevice=L"Maschine Virtual";
+            if(!writeMidiProfile(profile)||!loadMidiProfileFile(profile)||
+               midiCommands[int(lab::MidiCommandTarget::Turn)].mode!=lab::MidiCcMode::Relative65)smokeFailed=true;
+            preferredMidiDevice=device;
+            midiProfileSource=profileSource;
+            std::filesystem::remove(profile);
+            midiCommands=original;
+            refreshSurfaceBrowser(0);
             break;
         }
         default:break;

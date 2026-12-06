@@ -31,6 +31,10 @@ Dans **TONE → Modular → Source audio…**, parcours la bibliothèque de samp
 
 **ARP** ouvre deux écrans pour choisir un contour ou un preset, régler l’ordre, la vitesse, les octaves et le gate, et programmer un motif de 16 pas. **INSCRIRE** transforme le motif en notes éditables aux divisions prises en charge par la grille. [Commandes de l’arpégiateur](LABS-ONE.md#lpd8-et-arpégiateur)
 
+## Encodeur 4D et Q-Links
+
+Le 4D sait parcourir une liste en boucle. Les modes relatifs et absolu cyclique sont configurables dans les affectations MIDI. [Configurer un encodeur infini](LABS-ONE.md#encodeurs-midi)
+
 ## Crossfader
 
 Fais tourner deux blocs à la fois et dose leur mix sur l’écran B, ou fais évoluer les réglages d’un pattern entre deux scènes. Le curseur fonctionne à la souris, sur P5 ou avec un fader MIDI assigné. [Mode d’emploi du crossfader](LABS-ONE.md#crossfader)
