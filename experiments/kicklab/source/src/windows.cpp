@@ -261,8 +261,7 @@ public:
         }
         const lab::MelodyNotes notes{note,-1,-1,-1};
         if(snapshot.modular[pad])lastTonePitch[pad]=note;
-        if(snapshot.noteRepeat){
-            syncRepeatMode(true);
+        if(snapshot.arpeggiator){
             startLiveArpeggio(midiMelody[sourceKey],pad,notes,inputVelocity(velocity));
         }else startLiveMelody(midiMelody[sourceKey],pad,notes,sequence.rootNote,inputVelocity(velocity));
     }
@@ -337,7 +336,7 @@ public:
         case T::Record:if(pressed)toggleRecord();break;
         case T::Pitch:if(pressed)showSurfaceProgram(surface.focusedDisplay);break;
         case T::Tempo:if(pressed)showSurfaceTempo(surface.focusedDisplay);break;
-        case T::NoteRepeat:if(pressed)openNoteRepeat();break;
+        case T::NoteRepeat:if(pressed){if(surface.shift)openArpeggiator();else openNoteRepeat();}break;
         case T::Erase:if(pressed)showSurfaceEditOperations();break;
         case T::FixedVelocity:if(pressed)openFixedVelocity();break;
         case T::Scene:if(pressed)showSurfaceSong(surface.focusedDisplay);break;
@@ -502,6 +501,7 @@ public:
         if(answer==IDCANCEL)return false;if(answer==IDYES)return saveProject(false);return true;
     }
     void resetProjectUi(){
+        arpPreset=arpStep=0;arpHold=false;arpLastPad=-1;arpLastChord=lab::NoMelodyNotes;
         waveInput.stop(window);waveInput.clear();engine.cancelLoopCapture();looperBars=1;looperReverse=false;
         surface=lab::SurfaceState{};selected=tab=padGroup=stepTrack=eventStep=listEditRow=mixerBank=mixerParameter=padMixerBank=padMixerParameter=sequencerBar=0;colorSelection=3;colorAllPads=false;duplicateSourceSequence=-1;padMode=0;
         selectLatch=soloLatch=muteLatch=recordArmed=automationWrite=sequencerView=stepFollow=false;lastTonePitch={};editStepPitch=stepDetails=false;songChoice=songSelected=programSelected=0;songRepeats=1;
@@ -700,15 +700,12 @@ public:
     }
     int inputVelocity(int velocity)const{return fixedVelocity?fixedVelocity:velocity;}
     bool melodicPadMode()const{return padMode==1||padMode==2;}
-    void syncRepeatMode(bool melodic){
-        const auto snapshot=engine.snapshot();
-        if(snapshot.noteRepeat&&snapshot.arpeggiator!=melodic)engine.setNoteRepeat(true,melodic);
-    }
     void openNoteRepeat(){
         const auto snapshot=engine.snapshot();
-        engine.setNoteRepeat(!snapshot.noteRepeat,melodicPadMode());
+        engine.setNoteRepeat(!snapshot.noteRepeat||snapshot.arpeggiator,false);
+        arpHold=false;
         openPerformancePage(lab::DisplayModule::NoteRepeat);
-        status=L"NOTE REPEAT / ARP · choisis 1/4, 1/8, 1/16 ou 1/32, puis maintiens un pad ou une touche.";
+        status=L"NOTE REPEAT · choisis 1/4, 1/8, 1/16 ou 1/32, puis maintiens un pad.";
     }
     void openFixedVelocity(){
         fixedVelocity=fixedVelocity?0:127;
@@ -736,7 +733,8 @@ public:
         endLiveMelody(held);
         held.arpeggio=notes;
         held.arpGeneration=engine.holdArpeggioNotes(pad,notes,velocity);
-        if(recordArmed&&engine.recordHit(pad,notes.front(),recordQuantize,velocity))markProjectDirty();
+        arpLastChord=notes;
+        arpLastPad=pad;
     }
     void startPadMelody(LiveKeys& held,const lab::Snapshot& snapshot,const lab::MelodyNotes& notes,int velocity){
         const auto& sequence=snapshot.sequences[snapshot.sequence];
@@ -744,8 +742,7 @@ public:
         const int pad=snapshot.modular[selected]?selected:sequence.sourcePad;
         if(snapshot.modular[pad])lastTonePitch[pad]=notes.front();
         velocity=inputVelocity(velocity);
-        if(snapshot.noteRepeat){
-            syncRepeatMode(true);
+        if(snapshot.arpeggiator){
             startLiveArpeggio(held,pad,notes,velocity);
         }else startLiveMelody(held,pad,notes,sequence.rootNote,velocity);
     }
@@ -771,8 +768,7 @@ public:
             return;
         }
         velocity=inputVelocity(velocity);
-        if(snapshot.noteRepeat){
-            syncRepeatMode(false);
+        if(snapshot.noteRepeat&&!snapshot.arpeggiator){
             selectPad(p);
             if(held){endLiveMelody(*held);held->repeatPad=p;engine.setRepeatVoice(p,0,true,velocity);}
             else engine.triggerVelocity(p,0,velocity);
@@ -820,7 +816,7 @@ public:
             break;
         case lab::SurfaceAction::PlayPause:{auto s=engine.snapshot();engine.setPlaying(!s.playing);break;}
         case lab::SurfaceAction::Stop:{
-            engine.stop();recordArmed=false;
+            engine.stop();recordArmed=false;arpHold=false;
             const auto capture=engine.loopCaptureInfo().state;
             if(capture==lab::LoopCaptureState::Armed||capture==lab::LoopCaptureState::Recording)
                 engine.cancelLoopCapture();
@@ -890,7 +886,7 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=35;
+    static constexpr int InteractionSmokeSteps=36;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -1274,11 +1270,11 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         case 4:smokeClick(1281,647);break;             // Copy Bar context key
         case 5:smokeClick(1357,729);break;             // Track + context key
         case 6:smokeClick(1357,811);break;             // Menu context key
-        case 7:smokeClick(216,345);break;              // SEQ
+        case 7:smokeClick(56,345);break;              // SEQ
         case 8:smokeClick(873,525);break;              // drum step
         case 9:smokeClick(948,436);break;              // Keyboard
         case 10:smokeClick(911,97);break;              // piano roll note
-        case 11:smokeClick(128,626);break;             // pattern B
+        case 11:smokeClick(1535,171);break;             // pattern B
         case 12:smokeClick(136,345);break;             // KICK again
         case 13:smokeClick(948,696);break;             // another pad
         case 14:smokeClick(76,153);break;              // Browser hardware button
@@ -1379,6 +1375,26 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
             std::filesystem::remove(modularPresetPreference());
             std::filesystem::remove(nested);
             std::filesystem::remove(folder);
+            break;
+        }
+        case 35:{
+            tab=0;
+            const auto group=brandPushBox(0);
+            const auto macro=brandMacroBox(0);
+            if(group.y+group.h>=macro.y)smokeFailed=true;
+            const auto arp=smallControlBox(2,0);
+            click(arp.x+arp.w/2,arp.y+arp.h/2,false);
+            if(surface.displays[0].module!=lab::DisplayModule::Arpeggiator||
+               surface.displays[1].module!=lab::DisplayModule::Arpeggiator)smokeFailed=true;
+            const auto pattern=arpPresetBox(1);
+            click(pattern.x+2,pattern.y+2,false);
+            const auto step=arpStepBox(2);
+            click(step.x+2,step.y+2,true);
+            setSurfaceQLink(1,2,.75);
+            const auto state=engine.snapshot();
+            const auto& settings=state.sequences[state.sequence].arp;
+            if(!state.arpeggiator||settings.order!=lab::ArpOrder::Down||
+               settings.steps[2].enabled||settings.steps[2].transpose!=12)smokeFailed=true;
             break;
         }
         default:break;

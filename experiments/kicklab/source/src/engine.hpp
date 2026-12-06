@@ -1,3 +1,4 @@
+#include "arpeggiator.hpp"
 #include "modular_tone.hpp"
 #include <optional>
 // SPDX-License-Identifier: AGPL-3.0-or-later
@@ -168,6 +169,7 @@ struct SequenceData {
     int sourcePad=12;
     int rootNote=48;
     ChordSettings chords;
+    ArpSettings arp;
     std::array<std::array<bool,MaxSequenceSteps>,Pads> drum{};
     std::array<int,MaxSequenceSteps> melody{};
     std::array<std::array<StepEvent,MaxSequenceSteps>,Pads> drumEvents{};
@@ -361,6 +363,9 @@ public:
     void playSong();
     void setPlaying(bool); void stop();
     void setTempo(double); void setVolume(double);
+    void setArpeggio(const ArpSettings& settings);
+    void latchArpeggio(bool hold);
+    bool writeArpeggio(int pad,const MelodyNotes& notes,int first);
     void setNoteRepeat(bool enabled,bool arpeggiator=false);
     void setRepeatDivision(int division);
     void setRepeatVoice(int pad,int semitones,bool held,int velocity=127);

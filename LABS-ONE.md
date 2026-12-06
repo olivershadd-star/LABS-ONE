@@ -48,6 +48,16 @@ La fenêtre s’ouvre centrée et redimensionnable, avec les commandes Windows d
 - **Édition** copie et colle un pad, une mesure, un pattern ou un kit. Pour coller, sélectionne d’abord la destination. Le collage d’un pattern conserve le kit du pattern de destination. Le collage d’un kit crée un programme et l’affecte au pattern actif. Le menu permet aussi de renommer le pattern ou le programme actif.
 - **MIDI** donne accès aux contrôleurs, aux affectations et aux profils MIDI. **Préférences** regroupe la sortie audio, l’apparence et la bibliothèque de samples.
 
+## LPD8 et arpégiateur
+
+Sur la colonne de droite, les boutons **A–H** du LPD8 sont au-dessus des huit potentiomètres de macros. Clique sur une banque pour la sélectionner. Le clic droit conserve l’apprentissage MIDI. À gauche, **MENU**, **KICK**, **SÉQ**, les commandes de jeu et les éditeurs sont regroupés sous **AUTO / MACROS**.
+
+**REPEAT** répète les frappes de pads. Le bouton **ARP** ouvre sur les deux écrans l’arpégiateur mélodique. Sur Maschine, **Maj + Note Repeat** ouvre également **ARP** si ces commandes sont assignées. Sélectionne un pad sonore puis maintiens plusieurs notes en **KEYBOARD**, ou un accord en **CHORDS**. **HOLD** maintient l’arpège après le relâchement. Le prochain accord prend sa place.
+
+- **Écran A**. Choisis Montant, Descendant, Aller-retour, Retour-aller, Ordre joué, Aléatoire, Octaves syncopées ou Triolet accentué. P1 règle l’ordre, P2 la division (y compris les triolets), P3 les octaves et P4 la durée d’ouverture de chaque note.
+- **Écran B**. Clique sur un des seize pas pour le choisir. Un clic droit ou **ACTIF / PAUSE** alterne note et silence. P5 règle le swing, P6 la longueur du motif, P7 la transposition du pas et P8 sa vélocité. **Maj + P8** règle la probabilité.
+- **INSCRIRE** crée les notes éditables à partir de la mesure choisie, aux divisions **1/4, 1/8 et 1/16** de la grille du séquenceur. Les divisions plus fines et les triolets se jouent en live. Pour une inscription avec du swing, règle le swing du pattern dans **STEP**. Les réglages de l’arpégiateur sont sauvegardés par pattern (KICKLAB 26).
+
 ## Export audio
 
 1. Ouvre **Fichier → Export audio** et choisis **Master stéréo** ou **Pistes séparées (stems)**.

@@ -872,6 +872,35 @@ void testChordProgressions(const std::filesystem::path& dir){
     engine.releaseArpeggioNotes(common,newHold);
 }
 
+void testArpeggiator(const std::filesystem::path& dir){
+    ArpSettings arp;
+    arp.order=ArpOrder::UpDown;
+    arp.octaves=2;
+    arp.length=8;
+    arp.steps[2].enabled=false;
+    arp.steps[3].transpose=-12;
+    arp.steps[3].velocity=75;
+    arp.steps[4].chance=0;
+    const MelodyNotes chord={60,64,67,-1};
+    const int velocity[]={100,100,100};
+    uint32_t random=1;
+    const int expected[]={60,64,-1,60,-1,79,76,72};
+    for(unsigned pulse=0;pulse<8;++pulse)
+        check(arpeggioNote(arp,chord.data(),velocity,3,pulse,random).pitch==expected[pulse],"arp contour, rests or octave failed");
+    Engine engine;
+    engine.setArpeggio(arp);
+    engine.setSequenceBars(2);
+    check(engine.writeArpeggio(0,chord,0),"could not write arp notes");
+    const auto state=engine.snapshot();
+    check(state.sequences[0].melody[0]==60&&state.sequences[0].melody[2]<0&&
+          state.sequences[0].melody[3]==60&&state.sequences[0].melodyEvents[3].velocity==75,
+          "written arp lost rests, transpose or velocity");
+    std::string error;
+    const auto project=(dir/"arpeggiator.kicklab").u8string();
+    check(engine.save(project,error)&&engine.open(project,error),error.c_str());
+    check(engine.snapshot().sequences[0].arp==arp,"project lost arp settings");
+}
+
 void testLibraryManagement(const std::filesystem::path& dir){
     namespace fs=std::filesystem;
     auto testDir=dir/"managed-library";
@@ -1094,6 +1123,7 @@ int main(int argc,char**argv){try{
     testKeygroups(dir);
     testChordProgressions(dir);
     testLibraryManagement(dir);
+    testArpeggiator(dir);
     auto path=[&](const char* n){return (dir/n).u8string();};
     wav(path("mono.wav"),48000,1,300);wav(path("resample.wav"),44100,2,4410);wav(path("long.wav"),48000,2,48000);wav(path("unity.wav"),48000,2,48000,997,32760);wav(path("layer-low.wav"),48000,1,4800,220,1000);wav(path("layer-high.wav"),48000,1,4800,220,10000);rampWav(path("ramp.wav"),4800);wav(path("Bass_Loop_130BPM.wav"),48000,2,int(std::llround(48000.*240./130.)));std::filesystem::create_directories(dir/"packs"/"industrial"/"loops");auto nested=(dir/"packs"/"industrial"/"loops"/"extensible.wav").u8string();extensibleWav(nested,48000,2,4800);
     Engine e;float block[Block*2];std::string error;
