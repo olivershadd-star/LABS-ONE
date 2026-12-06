@@ -15,6 +15,8 @@ Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dos
 
 [Mode d’emploi complet](LABS-ONE.md), avec les commandes des deux écrans, les huit pages de MS1, le rack Modular, le retour à un sample et l’export WAV.
 
+La surface adopte un fond uni noir et gris métallique, avec des repères jaune vif et carmin. La fenêtre Windows reste redimensionnable.
+
 ## Ta bibliothèque de samples
 
 Dans **Préférences → Choisir le dossier de bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)

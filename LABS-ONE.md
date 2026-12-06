@@ -61,7 +61,7 @@ Dans le navigateur, le 4D peut faire défiler la liste en boucle dans les deux s
 
 ## LPD8 et arpégiateur
 
-Sur la colonne de droite, les boutons **A–H** du LPD8 sont au-dessus des huit potentiomètres de macros. Clique sur une banque pour la sélectionner. Le clic droit conserve l’apprentissage MIDI. À gauche, **MENU**, **KICK**, **SÉQ**, les commandes de jeu et les éditeurs sont regroupés sous **AUTO / MACROS**.
+Sur la colonne de droite, les boutons **A–H** du LPD8 sont au-dessus des huit potentiomètres de macros. Clique sur une banque pour la sélectionner. Le clic droit conserve l’apprentissage MIDI. À gauche, **MENU**, **PADS**, **SÉQ**, les commandes de jeu et les éditeurs sont regroupés sous **AUTO / MACROS**.
 
 **REPEAT** répète les frappes de pads. Le bouton **ARP** ouvre sur les deux écrans l’arpégiateur mélodique. Sur Maschine, **Maj + Note Repeat** ouvre également **ARP** si ces commandes sont assignées. Sélectionne un pad sonore puis maintiens plusieurs notes en **KEYBOARD**, ou un accord en **CHORDS**. **HOLD** maintient l’arpège après le relâchement. Le prochain accord prend sa place.
 
@@ -85,6 +85,10 @@ Ouvre **CROSSFADER** sous les commandes de jeu ou utilise la commande MIDI **Sce
 3. Pour le master, donne un nom au WAV. Pour les stems, choisis le dossier parent. LABS ONE y crée un nouveau dossier avec seize WAV, un par pad. Les exports de pattern et de banque ajoutent le nom de la piste, du sample ou du synthé lorsqu’il est disponible. Pour le clip, les fichiers suivent les numéros de pad sur toute la durée de l’arrangement.
 
 Tous les WAV sont en stéréo PCM 24 bits à 48 kHz. Les stems démarrent au même point et ont la même durée, y compris les pads silencieux. Dans ton DAW, place-les tous au même point de départ. Ils gardent les inserts, le panoramique et le niveau des pistes, avant le volume et le limiteur du master. Le master inclut le volume et le limiteur. Le rendu s’arrête à la fin de la dernière mesure. Si un délai ou une réverbération doit sonner au-delà, ajoute un bloc vide à la fin du clip.
+
+## Apparence
+
+La surface LABS ONE utilise un fond uni, des gris métalliques et des noirs profonds. Le jaune indique la sélection ou l’activité. Le carmin signale notamment l’enregistrement et les alertes du master. **Préférences → Apparence** permet d’ajuster les couleurs du fond uni, des boutons et des pads au repos, puis de rétablir la palette de LABS ONE. La nouvelle palette est chargée par défaut à la place des anciens thèmes avec image de fond.
 
 ## Bibliothèque de samples
 

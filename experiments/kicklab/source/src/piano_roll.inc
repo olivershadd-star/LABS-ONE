@@ -226,7 +226,7 @@ void paintPianoRoll(HDC dc,const lab::Snapshot& snapshot){
         for(int step=0;step<lab::Steps;++step){
             const Box cell{grid.x+30*step,key.y,29,15};
             const bool play=snapshot.playing&&snapshot.playBar==snapshot.viewBar&&snapshot.step==step;
-            fill(dc,cell,play?RGB(48,75,82):step/4%2?RGB(29,40,47):RGB(21,31,37));
+            fill(dc,cell,play?metalRaised:step/4%2?rowLight:rowDark);
         }
         for(int step=0;step<first+lab::Steps;++step){
             const auto* event=pianoEvent(snapshot,step,pitch);
@@ -234,7 +234,7 @@ void paintPianoRoll(HDC dc,const lab::Snapshot& snapshot){
             const int start=std::max(step,first),end=std::min(first+lab::Steps,step+event->length);
             const Box note{grid.x+(start-first)*30+1,key.y+1,(end-start)*30-3,13};
             const bool chosen=step==pianoSelectedStep&&pitch==pianoSelectedPitch&&selectedPianoEvent(snapshot);
-            round(dc,note,chosen?accent:RGB(241,184,88),chosen?ink:bg);
+            round(dc,note,chosen?accent:gold,chosen?ink:bg);
             if(event->fade){
                 const int fadeStart=std::max(start,step+event->length-event->fade);
                 if(fadeStart<end)fill(dc,{grid.x+(fadeStart-first)*30+2,key.y+10,(end-fadeStart)*30-5,2},bg);
