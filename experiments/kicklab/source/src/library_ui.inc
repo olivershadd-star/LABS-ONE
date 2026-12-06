@@ -115,11 +115,15 @@ std::filesystem::path chooseLibraryFolder(const wchar_t* label,const std::filesy
     return found?std::filesystem::path(path):std::filesystem::path{};
 }
 
+struct NameDialogInput {
+    std::wstring name;
+    bool fileName;
+};
 static INT_PTR CALLBACK libraryNameDialog(HWND hwnd,UINT message,WPARAM key,LPARAM data){
     if(message==WM_INITDIALOG){
         SetWindowLongPtrW(hwnd,DWLP_USER,data);
-        auto* name=reinterpret_cast<std::wstring*>(data);
-        SetDlgItemTextW(hwnd,100,name->c_str());
+        const auto& input=*reinterpret_cast<NameDialogInput*>(data);
+        SetDlgItemTextW(hwnd,100,input.name.c_str());
         SendDlgItemMessageW(hwnd,100,EM_LIMITTEXT,240,0);
         SendDlgItemMessageW(hwnd,100,EM_SETSEL,0,-1);
         SetFocus(GetDlgItem(hwnd,100));
@@ -130,15 +134,17 @@ static INT_PTR CALLBACK libraryNameDialog(HWND hwnd,UINT message,WPARAM key,LPAR
     if(LOWORD(key)!=IDOK)return FALSE;
     wchar_t value[241]{};
     GetDlgItemTextW(hwnd,100,value,int(std::size(value)));
-    if(!lab::validLibraryName(std::filesystem::path(value))){
-        MessageBoxW(hwnd,L"Saisis un nom de fichier ou de dossier valide.",L"Bibliothèque KICK",MB_OK|MB_ICONINFORMATION);
+    auto& input=*reinterpret_cast<NameDialogInput*>(GetWindowLongPtrW(hwnd,DWLP_USER));
+    if(input.fileName?!lab::validLibraryName(std::filesystem::path(value)):
+       std::wstring(value).find_first_not_of(L" \t")==std::wstring::npos){
+        MessageBoxW(hwnd,input.fileName?L"Saisis un nom de fichier ou de dossier valide.":L"Saisis un nom.",L"LABS ONE",MB_OK|MB_ICONINFORMATION);
         return TRUE;
     }
-    *reinterpret_cast<std::wstring*>(GetWindowLongPtrW(hwnd,DWLP_USER))=value;
+    input.name=value;
     EndDialog(hwnd,IDOK);
     return TRUE;
 }
-std::wstring chooseLibraryName(const wchar_t* title,std::wstring name={}){
+std::wstring chooseLibraryName(const wchar_t* title,std::wstring name={},bool fileName=true){
     std::vector<WORD> data;
     const auto putDword=[&](DWORD value){data.push_back(WORD(value));data.push_back(WORD(value>>16));};
     const auto putText=[&](const wchar_t* value){while(*value)data.push_back(WORD(*value++));data.push_back(0);};
@@ -155,8 +161,9 @@ std::wstring chooseLibraryName(const wchar_t* title,std::wstring name={}){
     control(WS_BORDER|ES_AUTOHSCROLL,8,7,208,15,100,0x81,L"");
     control(BS_DEFPUSHBUTTON,107,32,52,15,IDOK,0x80,L"OK");
     control(BS_PUSHBUTTON,164,32,52,15,IDCANCEL,0x80,L"Annuler");
+    NameDialogInput input{std::move(name),fileName};
     return DialogBoxIndirectParamW(GetModuleHandleW(nullptr),reinterpret_cast<const DLGTEMPLATE*>(data.data()),
-           window,libraryNameDialog,reinterpret_cast<LPARAM>(&name))==IDOK?name:std::wstring{};
+           window,libraryNameDialog,reinterpret_cast<LPARAM>(&input))==IDOK?input.name:std::wstring{};
 }
 
 void refreshLibraryViews(int display,const std::filesystem::path& highlight={}){

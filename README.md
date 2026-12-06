@@ -2,7 +2,7 @@
 
 **[Télécharger la dernière version pour Windows x64](https://github.com/olivershadd-star/LABS-ONE/releases/latest/download/LABS-ONE-Windows-x64.zip)** · [Versions et notes de publication](https://github.com/olivershadd-star/LABS-ONE/releases)
 
-LABS ONE est une groovebox portable à seize pads. Joue tes samples, charge **Modular** ou **MS1** dans **TONE**, construis ton morceau pas par pas et exporte-le en WAV.
+LABS ONE est une groovebox portable à seize pads. Joue tes samples, charge **Modular** ou **MS1** dans **TONE**, construis ton morceau pas par pas et exporte le master ou les pistes séparées en WAV.
 
 ## Démarrer
 
@@ -17,7 +17,11 @@ Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dos
 
 ## Ta bibliothèque de samples
 
-Dans **BROWSER → SOURCE → Choisir ma bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)
+Dans **Préférences → Choisir le dossier de bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)
+
+## Édition et export
+
+Le menu **Édition** regroupe la copie, le collage et le renommage. Dans **Fichier → Export audio**, choisis le master ou les stems, puis le pattern actif, une banque A–H ou le clip complet assemblé dans Song. Les stems sont des fichiers WAV stéréo 24 bits à 48 kHz alignés sur le même départ. [Mode d’emploi de l’export](LABS-ONE.md#export-audio)
 
 ## Sources et versions
 

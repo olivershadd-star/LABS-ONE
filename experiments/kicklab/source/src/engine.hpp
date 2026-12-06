@@ -299,6 +299,7 @@ public:
     void resetProject();
     void selectSequence(int sequence);
     void queueSequence(int sequence);
+    bool renameSequence(int sequence,const std::string& name);
     void copySequence(int source,int destination);
     bool createDrumVariation(int source,int destination,int track,int fillsPerBar,unsigned seed);
     // Copy one complete 16-step bar, including all drum tracks, melodic notes
@@ -386,10 +387,14 @@ public:
     LoopCaptureInfo loopCaptureInfo();
     std::string saveInputCapture(const std::vector<int16_t>& samples,int channels,const std::string& folder,std::string& error);
     std::string saveLoopCapture(const std::string& folder,bool reverse,std::string& error);
+    bool exportSequenceWav(int sequence,const std::string&,std::string& error);
+    bool exportStemsWav(const std::string& newDirectory,std::string& error,bool song,int sequence=-1);
     bool exportSongWav(const std::string&,std::string& error);
     bool open(const std::string&,std::string& error,const std::string& sampleRoot={});
 private:
-    bool exportWav(const std::string&,std::string& error,bool song);
+    using StemBlock=std::array<std::array<float,Block*2>,Pads>;
+    void renderBlock(float* output,StemBlock* stems,bool offline);
+    bool exportWav(const std::string&,std::string& error,bool song,int sequence=-1,bool stems=false);
     bool loadLayerImpl(int pad,int layer,const std::string& path,std::string& error,bool resetEdit);
     struct Impl; std::unique_ptr<Impl> impl;
 };

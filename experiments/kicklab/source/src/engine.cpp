@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "engine.hpp"
+#include <string_view>
 #include "sample_library.hpp"
 #include <random>
 #include <thread> // Missing from the original AudIO amalgamation.
@@ -893,6 +894,12 @@ void Engine::queueSequence(int requested){
     {std::scoped_lock lock(impl->mutex,impl->audioMutex);auto& s=impl->state;playing=s.playing;if(playing){impl->prepareProgram(s.sequences[requested].program);s.queuedProgram=s.sequences[requested].program;s.queuedSequence=requested;s.songPlaying=false;}}
     if(!playing)selectSequence(requested);
 }
+bool Engine::renameSequence(int sequence,const std::string& name){
+    if(sequence<0||sequence>=Sequences||name.empty()||name.size()>128)return false;
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    impl->state.sequences[sequence].name=name;
+    return true;
+}
 void Engine::copySequence(int source,int destination){
     if(source<0||source>=Sequences||destination<0||destination>=Sequences||source==destination)return;
     std::lock_guard<std::mutex> lock(impl->mutex);const auto name=impl->state.sequences[destination].name;const int program=impl->state.sequences[destination].program;
@@ -1315,7 +1322,8 @@ bool Engine::refreshRuntimeSnapshot(Snapshot& result){
     result.songPosition=state.songPosition;result.songRepeat=state.songRepeat;result.mixPeak=state.mixPeak;result.peak=state.peak;result.preLimiterPeak=state.preLimiterPeak;result.limiterReductionDb=state.limiterReductionDb;
     return true;
 }
-void Engine::render(float* out){
+void Engine::render(float* out){renderBlock(out,nullptr,false);}
+void Engine::renderBlock(float* out,StemBlock* stems,bool offline){
     std::fill(out,out+Block*2,0.f);
     // Never drop an audio block or pause the sample clock because the UI is reading.
     std::scoped_lock lock(impl->mutex,impl->audioMutex);
@@ -1366,7 +1374,7 @@ void Engine::render(float* out){
     if(s.playing){
         if(impl->untilStep<=0){
             auto& sequence=s.sequences[s.sequence];const int absolute=impl->nextStep;s.step=absolute%Steps;s.playBar=absolute/Steps;applyTrackMix(absolute);
-            if(impl->capture.state==LoopCaptureState::Armed&&absolute%Steps==0)
+            if(!offline&&impl->capture.state==LoopCaptureState::Armed&&absolute%Steps==0)
                 impl->capture.state=LoopCaptureState::Recording;
             impl->recordingSequence=s.sequence;
             impl->recordingStep=absolute;
@@ -1418,7 +1426,12 @@ void Engine::render(float* out){
         player->toneClockRunning=transportWasPlaying;
         player->tonePosition=impl->recordingClock*.25;
     }
+    if(stems)for(int pad=0;pad<Pads;++pad){
+        (*stems)[pad].fill(0.f);
+        impl->players[pad]->stemOutput=(*stems)[pad].data();
+    }
     impl->graph->process(*impl->buffer);
+    if(stems)for(auto* player:impl->players)player->stemOutput=nullptr;
     float mixPeak=0,preLimiterPeak=0;
     for(int n=0;n<Block;++n){impl->currentVolume+=(float(s.volume)-impl->currentVolume)*.004f;const float master=s.volume==0?0.f:impl->currentVolume;for(int c=0;c<2;++c){float mixed=impl->buffer->getOutputBuffer(c)[n];if(!std::isfinite(mixed))mixed=0;mixPeak=std::max(mixPeak,std::abs(mixed));const float value=mixed*master;out[n*2+c]=value;preLimiterPeak=std::max(preLimiterPeak,std::abs(value));}}
     // Stereo-linked sample peak limiter.  The previous block-wide limiter
@@ -1439,7 +1452,7 @@ void Engine::render(float* out){
         impl->limiterGain=std::clamp(impl->limiterGain,0.f,1.f);minimumLimiterGain=std::min(minimumLimiterGain,impl->limiterGain);
         for(int channel=0;channel<2;++channel){auto& sample=out[frame*2+channel];sample=std::clamp(sample*impl->limiterGain,-MasterCeiling,MasterCeiling);postLimiterPeak=std::max(postLimiterPeak,std::abs(sample));}
     }
-    if(transportWasPlaying&&impl->capture.state==LoopCaptureState::Recording){
+    if(!offline&&transportWasPlaying&&impl->capture.state==LoopCaptureState::Recording){
         auto& capture=impl->capture;
         const int count=std::min(Block,capture.total-capture.frames);
         auto destination=impl->captureAudio.begin()+capture.frames*2;
@@ -1715,9 +1728,37 @@ bool Engine::exportCurrentPatternWav(const std::string& path,std::string& error)
 bool Engine::exportSongWav(const std::string& path,std::string& error){
     return exportWav(path,error,true);
 }
-bool Engine::exportWav(const std::string& path,std::string& error,bool song){
+bool Engine::exportSequenceWav(int sequence,const std::string& path,std::string& error){
+    return exportWav(path,error,false,sequence);
+}
+bool Engine::exportStemsWav(const std::string& directory,std::string& error,bool song,int sequence){
+    return exportWav(directory,error,song,sequence,true);
+}
+namespace {
+void writeWavHeader(std::ostream& file,uint32_t frames){
+    auto writeWord=[&](uint32_t value,int bytes){
+        for(int byte=0;byte<bytes;++byte)file.put(char((value>>(byte*8))&255));
+    };
+    const uint32_t dataBytes=frames*6;
+    file.write("RIFF",4);writeWord(36+dataBytes,4);file.write("WAVEfmt ",8);writeWord(16,4);
+    writeWord(1,2);writeWord(2,2);writeWord(Rate,4);writeWord(Rate*6,4);writeWord(6,2);writeWord(24,2);
+    file.write("data",4);writeWord(dataBytes,4);
+}
+void writeWavBlock(std::ostream& file,const float* samples,int frames){
+    std::array<char,Block*6> pcm;
+    for(int sample=0;sample<frames*2;++sample){
+        const double value=std::isfinite(samples[sample])?std::clamp(double(samples[sample]),-1.,1.):0.;
+        const uint32_t word=static_cast<uint32_t>(std::llround(value*8388607.));
+        for(int byte=0;byte<3;++byte)pcm[sample*3+byte]=char((word>>(byte*8))&255);
+    }
+    file.write(pcm.data(),frames*6);
+}
+}
+bool Engine::exportWav(const std::string& path,std::string& error,bool song,int sequence,bool stems){
     const auto before=snapshot();
-    int bars=before.sequences[before.sequence].bars;
+    if(sequence<0)sequence=before.sequence;
+    if(sequence>=Sequences){error="Séquence invalide.";return false;}
+    int bars=before.sequences[sequence].bars;
     if(song){
         if(!before.songLength){error="Ajoute une séquence dans Song avant d'exporter.";return false;}
         bars=0;
@@ -1732,42 +1773,95 @@ bool Engine::exportWav(const std::string& path,std::string& error,bool song){
         return false;
     }
     const auto frames=uint32_t(frameCount);
-    const uint32_t dataBytes=frames*6;
-    std::ofstream file(std::filesystem::u8path(path),std::ios::binary|std::ios::trunc);
-    if(!file){error="Impossible de creer le fichier WAV.";return false;}
-    auto write16=[&](uint32_t value){const char data[2]={char(value&255),char((value>>8)&255)};file.write(data,2);};
-    auto write32=[&](uint32_t value){const char data[4]={char(value&255),char((value>>8)&255),char((value>>16)&255),char((value>>24)&255)};file.write(data,4);};
-    file.write("RIFF",4);write32(36+dataBytes);file.write("WAVEfmt ",8);write32(16);
-    write16(1);write16(2);write32(Rate);write32(Rate*6);write16(6);write16(24);
-    file.write("data",4);write32(dataBytes);
+    const auto destination=std::filesystem::u8path(path);
+    std::error_code fileError;
+    if(stems&&!std::filesystem::create_directory(destination,fileError)){
+        error="Impossible de créer un nouveau dossier pour les pistes.";
+        return false;
+    }
+    const int fileCount=stems?Pads:1;
+    std::array<std::filesystem::path,Pads> outputs;
+    for(int pad=0;pad<fileCount;++pad){
+        if(!stems){outputs[pad]=destination;break;}
+        auto name="Pad-"+std::string(pad<9?"0":"")+std::to_string(pad+1);
+        if(!song){
+            const auto& pattern=before.sequences[sequence];
+            const auto& settings=impl->banks[pattern.program][pad];
+            const auto& track=pattern.tracks[pad].name;
+            std::string label=track!="Track "+std::to_string(pad+1)?track:
+                settings.tone?(settings.tone->instrument==ToneInstrument::Ms1?"MS1":"Modular"):
+                settings.layers[0].loaded?settings.layers[0].name:"";
+            // ASCII punctuation and controls forbidden in Windows filenames.
+            for(auto& c:label)if(static_cast<unsigned char>(c)<32||std::string_view("<>:\"/\\|?*").find(c)!=std::string_view::npos)c='_';
+            // Keep the entire name valid UTF-8 when limiting very long samples.
+            if(label.size()>96){
+                size_t length=96;
+                while((static_cast<unsigned char>(label[length])&0xc0)==0x80)--length;
+                label.resize(length);
+            }
+            if(!label.empty())name+="-"+label;
+        }
+        outputs[pad]=destination/std::filesystem::u8path(name+".wav");
+    }
+    std::array<std::ofstream,Pads> files;
+    auto finishFiles=[&](bool success){
+        for(int file=0;file<fileCount;++file)if(files[file].is_open()){
+            files[file].close();
+            success=success&&bool(files[file]);
+        }
+        if(!success){
+            if(stems){
+                for(const auto& output:outputs)std::filesystem::remove(output,fileError);
+                std::filesystem::remove(destination,fileError);
+            }else if(files[0].fail())std::filesystem::remove(destination,fileError);
+            error="Impossible de terminer l'export WAV.";
+        }
+        return success;
+    };
+    for(int file=0;file<fileCount;++file){
+        files[file].open(outputs[file],std::ios::binary|std::ios::trunc);
+        if(!files[file]){
+            if(!stems){error="Impossible de créer le fichier WAV.";return false;}
+            return finishFiles(false);
+        }
+        writeWavHeader(files[file],frames);
+        if(!files[file])return finishFiles(false);
+    }
 
     stop();
-    if(song)playSong();else setPlaying(true);
-    std::array<float,Block*2> rendered{};
-    uint32_t written=0;
-    while(written<frames&&file){
-        render(rendered.data());
+    const auto oldRandom=impl->randomState;
+    const auto oldClock=impl->recordingClock;
+    impl->randomState=0x6d2b79f5u;
+    impl->recordingClock=0;
+    impl->currentVolume=float(before.volume);
+    if(song)playSong();
+    else{
+        if(sequence!=before.sequence)selectSequence(sequence);
+        setPlaying(true);
+    }
+    std::array<float,Block*2> master{};
+    StemBlock tracks{};
+    bool success=true;
+    for(uint32_t written=0;written<frames&&success;){
+        renderBlock(master.data(),stems?&tracks:nullptr,true);
         const int count=int(std::min<uint32_t>(Block,frames-written));
-        for(int frame=0;frame<count;++frame)for(int channel=0;channel<2;++channel){
-            const double sample=std::clamp(double(rendered[frame*2+channel]),-1.,1.);
-            const int32_t value=int32_t(std::llround(sample*8388607.));
-            const uint32_t word=static_cast<uint32_t>(value);
-            const char data[3]={char(word&255),char((word>>8)&255),char((word>>16)&255)};
-            file.write(data,3);
+        for(int file=0;file<fileCount;++file){
+            writeWavBlock(files[file],stems?tracks[file].data():master.data(),count);
+            success=success&&bool(files[file]);
         }
         written+=count;
     }
-    // Export uses the real engine offline. Restore the musician's transport
-    // intent afterwards instead of leaving a running session silently stopped.
     stop();
-    if(song)selectSequence(before.sequence);
+    impl->randomState=oldRandom;
+    impl->recordingClock=oldClock;
+    if(song||sequence!=before.sequence)selectSequence(before.sequence);
     setViewBar(before.viewBar);
     setRepeatDivision(before.repeatDivision);
     if(before.noteRepeat)setNoteRepeat(true,before.arpeggiator);
     if(before.songPlaying)playSong();else if(before.playing)setPlaying(true);
-    file.flush();const bool success=bool(file)&&written==frames;file.close();
-    if(!success){std::error_code ignored;std::filesystem::remove(std::filesystem::u8path(path),ignored);error="Erreur pendant l'export WAV.";return false;}
-    return true;
+    if(before.queuedGroup>=0)setGroup(before.queuedGroup);
+    else if(before.queuedSequence>=0)queueSequence(before.queuedSequence);
+    return finishFiles(success);
 }
 bool Engine::open(const std::string& path,std::string& error,const std::string& sampleRoot){
     std::ifstream f(std::filesystem::u8path(path),std::ios::ate);if(!f||f.tellg()>384*1024*1024){error="Projet introuvable ou trop volumineux.";return false;}f.seekg(0);

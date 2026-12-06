@@ -1,4 +1,6 @@
-# LABS ONE · TONE par pad
+# Guide LABS ONE
+
+[Télécharger le ZIP Windows x64](https://github.com/olivershadd-star/LABS-ONE/releases/latest/download/LABS-ONE-Windows-x64.zip)
 
 ## Choisir un instrument
 
@@ -22,15 +24,31 @@ Chaque pas porte une hauteur sur sa ligne. Les accords se jouent en direct et l�
 
 ## Démo Windows
 
-Extrais le ZIP dans un dossier dédié et lance `LabsOne.exe`. Ouvre `LABS-ONE-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns. Les exports pattern et Song utilisent les mêmes inserts, niveaux et limiteur que la lecture, en WAV stéréo PCM 24 bits à 48 kHz.
+Extrais le ZIP dans un dossier dédié et lance `LabsOne.exe`. Ouvre `LABS-ONE-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns.
 
 Les profils MIDI KICK s’utilisent depuis `profiles/`. Les touches Soft 1 à 8 et les Q-Links P1 à P8 appris pilotent l’éditeur.
 
+## Menus Windows
+
+La fenêtre s’ouvre centrée et redimensionnable, avec les commandes Windows de réduction, d’agrandissement et de fermeture. Les menus sont alignés à droite, sous la barre de titre.
+
+- **Fichier** ouvre et enregistre les projets et les kits, et lance les exports audio.
+- **Édition** copie et colle un pad, une mesure, un pattern ou un kit. Pour coller, sélectionne d’abord la destination. Le collage d’un pattern conserve le kit du pattern de destination. Le collage d’un kit crée un programme et l’affecte au pattern actif. Le menu permet aussi de renommer le pattern ou le programme actif.
+- **MIDI** donne accès aux contrôleurs, aux affectations et aux profils MIDI. **Préférences** regroupe la sortie audio, l’apparence et la bibliothèque de samples.
+
+## Export audio
+
+1. Ouvre **Fichier → Export audio** et choisis **Master stéréo** ou **Pistes séparées (stems)**.
+2. Choisis **Pattern actif**, une **Banque A–H** ou **Clip complet (Song)**. Le clip suit l’ordre des blocs et leurs répétitions dans Song.
+3. Pour le master, donne un nom au WAV. Pour les stems, choisis le dossier parent. LABS ONE y crée un nouveau dossier avec seize WAV, un par pad. Les exports de pattern et de banque ajoutent le nom de la piste, du sample ou du synthé lorsqu’il est disponible. Pour le clip, les fichiers suivent les numéros de pad sur toute la durée de l’arrangement.
+
+Tous les WAV sont en stéréo PCM 24 bits à 48 kHz. Les stems démarrent au même point et ont la même durée, y compris les pads silencieux. Dans ton DAW, place-les tous au même point de départ. Ils gardent les inserts, le panoramique et le niveau des pistes, avant le volume et le limiteur du master. Le master inclut le volume et le limiteur. Le rendu s’arrête à la fin de la dernière mesure. Si un délai ou une réverbération doit sonner au-delà, ajoute un bloc vide à la fin du clip.
+
 ## Bibliothèque de samples
 
-1. Ouvre **BROWSER → SOURCE → Choisir ma bibliothèque…** et sélectionne un dossier sur ton PC ou sur un disque externe.
+1. Ouvre **Préférences → Choisir le dossier de bibliothèque…** et sélectionne un dossier sur ton PC ou sur un disque externe.
 2. Navigue dans ses sous-dossiers pour retrouver tes loops, one-shots et samples WAV. Reprends la même commande pour passer à une autre bibliothèque.
-3. Après avoir ajouté, renommé ou retiré des fichiers dans l’Explorateur Windows, utilise **SOURCE → Rescanner la bibliothèque** ou **F5** sur l’écran du navigateur. Les deux navigateurs ouverts relisent leur dossier.
+3. Après avoir ajouté, renommé ou retiré des fichiers dans l’Explorateur Windows, utilise **Préférences → Rescanner la bibliothèque** ou **F5** sur l’écran du navigateur. Les deux navigateurs ouverts relisent leur dossier.
 4. **Revenir au dossier samples de LABS ONE** rétablit le dossier `samples/` près de l’application. **Parcourir un dossier temporairement…** permet de consulter un autre dossier le temps d’une session.
 
 LABS ONE retient la dernière bibliothèque choisie sur le PC. Si un disque est absent au démarrage, l’application utilise le dossier `samples/`. Rebranche le disque et rescane pour retrouver le dossier mémorisé. Le changement de bibliothèque et le rescan laissent les samples déjà chargés sur les pads et les références des projets en place.

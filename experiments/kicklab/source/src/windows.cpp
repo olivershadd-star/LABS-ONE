@@ -421,7 +421,47 @@ public:
     bool chooseAppearanceColor(COLORREF& color){static COLORREF custom[16]={};CHOOSECOLORW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.rgbResult=color;dialog.lpCustColors=custom;dialog.Flags=CC_FULLOPEN|CC_RGBINIT;if(!ChooseColorW(&dialog))return false;color=dialog.rgbResult;saveAppearance();return true;}
     void chooseWallpaper(){std::vector<wchar_t> name(32768,0);OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=L"Images (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0Toutes les images\0*.*\0\0";dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_FILEMUSTEXIST;if(!GetOpenFileNameW(&dialog))return;const std::filesystem::path source=name.data();auto extension=source.extension().wstring();std::transform(extension.begin(),extension.end(),extension.begin(),[](wchar_t c){return wchar_t(std::towlower(c));});if(extension!=L".png"&&extension!=L".jpg"&&extension!=L".jpeg"&&extension!=L".bmp"){MessageBoxW(window,L"Format non reconnu. Utilise une image PNG, JPG, JPEG ou BMP.",L"Fond d’écran KICK",MB_OK|MB_ICONINFORMATION);return;}std::error_code ec;std::filesystem::create_directories(appearanceDirectory,ec);const auto destination=appearanceDirectory/(L"wallpaper"+extension);bool same=false;if(!ec&&std::filesystem::exists(destination,ec)){ec.clear();same=std::filesystem::equivalent(source,destination,ec);}ec.clear();if(!same)std::filesystem::copy_file(source,destination,std::filesystem::copy_options::overwrite_existing,ec);if(ec){MessageBoxW(window,(L"Impossible de copier l’image dans le dossier portable : "+wide(ec.message())).c_str(),L"Fond d’écran KICK",MB_OK|MB_ICONINFORMATION);return;}loadWallpaper(destination);saveAppearance();status=L"Fond d’écran portable chargé : "+destination.filename().wstring();}
     void appearanceMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,920,L"Choisir une image de fond...");AppendMenuW(menu,MF_STRING|(wallpaperImage?0:MF_GRAYED),921,L"Retirer l’image de fond");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,922,L"Couleur du fond...");AppendMenuW(menu,MF_STRING,923,L"Couleur des boutons...");AppendMenuW(menu,MF_STRING,924,L"Couleur des pads au repos...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,925,L"Réinitialiser l’apparence");AppendMenuW(menu,MF_STRING,926,L"Ouvrir le dossier appearance");POINT p;GetCursorPos(&p);const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice==920)chooseWallpaper();else if(choice==921){loadWallpaper({});saveAppearance();status=L"Image de fond retirée.";}else if(choice==922)chooseAppearanceColor(themeBackground);else if(choice==923)chooseAppearanceColor(themeButtons);else if(choice==924)chooseAppearanceColor(themePads);else if(choice==925){themeBackground=bg;themeButtons=RGB(28,34,45);themePads=RGB(132,161,250);loadWallpaper({});saveAppearance();status=L"Apparence KICK réinitialisée.";}else if(choice==926)ShellExecuteW(window,L"open",appearanceDirectory.c_str(),nullptr,nullptr,SW_SHOWNORMAL);if(choice)InvalidateRect(window,nullptr,FALSE);}
-    void settingsMenu(){HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,900,L"Sortie audio Windows...");AppendMenuW(menu,MF_STRING,901,L"Entrées MIDI / contrôleurs...");AppendMenuW(menu,MF_STRING,906,L"Apparence et fond d’écran...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,902,L"Sauvegarder les profils MIDI maintenant");AppendMenuW(menu,MF_STRING,903,L"Ouvrir le dossier portable des profils MIDI");AppendMenuW(menu,MF_STRING,904,L"Importer un ancien profil MIDI...");AppendMenuW(menu,MF_STRING,905,L"Ouvrir la sauvegarde AppData");POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);if(choice==900)audioMenu();else if(choice==901)midiMenu();else if(choice==906)appearanceMenu();else if(choice==902){const bool maschineSaved=saveMidiProfile(),lpdSaved=saveLpdProfile();status=maschineSaved&&lpdSaved?L"Profils Maschine+ et LPD8 sauvegardés dans le dossier portable.":L"Échec de sauvegarde d'un profil MIDI.";}else if(choice==903)ShellExecuteW(window,L"open",portableMidiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);else if(choice==904)importMidiProfile();else if(choice==905)ShellExecuteW(window,L"open",midiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);}
+    HMENU preferencesMenu(){
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,900,L"Sortie audio Windows…");
+        AppendMenuW(menu,MF_STRING,906,L"Apparence et fond d’écran…");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,927,L"Choisir le dossier de bibliothèque…");
+        AppendMenuW(menu,MF_STRING,928,L"Rescanner la bibliothèque");
+        return menu;
+    }
+    HMENU midiSettingsMenu(){
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,901,L"Entrées MIDI et contrôleurs…");
+        AppendMenuW(menu,MF_STRING,929,L"Affectations MIDI");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,902,L"Sauvegarder les profils MIDI");
+        AppendMenuW(menu,MF_STRING,903,L"Ouvrir le dossier des profils MIDI");
+        AppendMenuW(menu,MF_STRING,904,L"Importer un profil MIDI…");
+        AppendMenuW(menu,MF_STRING,905,L"Ouvrir la sauvegarde AppData");
+        return menu;
+    }
+    void showPopup(HMENU menu){
+        POINT point{};
+        GetCursorPos(&point);
+        const int command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);
+        DestroyMenu(menu);
+        menuCommand(command);
+    }
+    void settingsMenu(){
+        auto menu=preferencesMenu();
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(midiSettingsMenu()),L"MIDI");
+        showPopup(menu);
+    }
+    void settingsCommand(int choice){
+        if(choice==900)audioMenu();else if(choice==901)midiMenu();else if(choice==906)appearanceMenu();else if(choice==902){const bool maschineSaved=saveMidiProfile(),lpdSaved=saveLpdProfile();status=maschineSaved&&lpdSaved?L"Profils Maschine+ et LPD8 sauvegardés dans le dossier portable.":L"Échec de sauvegarde d'un profil MIDI.";}else if(choice==903)ShellExecuteW(window,L"open",portableMidiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);else if(choice==904)importMidiProfile();else if(choice==905)ShellExecuteW(window,L"open",midiProfile.parent_path().c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        else if(choice==927){
+            const auto directory=chooseLibraryFolder(L"Choisis ta bibliothèque de samples et de loops",library);
+            if(!directory.empty())changeSampleLibrary(directory);
+        }
+        else if(choice==928)rescanSampleLibrary(surface.focusedDisplay);
+        else if(choice==929)showSurfaceMidiControl(surface.focusedDisplay);
+    }
     std::wstring choose(bool save,bool project,const std::filesystem::path& initial={},const std::wstring& suggested={}){std::vector<wchar_t> name(32768,0);if(!suggested.empty())std::copy_n(suggested.c_str(),std::min(suggested.size(),name.size()-1),name.data());auto initialText=initial.wstring();OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=project?L"Projet KICK Lab (*.kicklab)\0*.kicklab\0\0":L"Audio WAV (*.wav)\0*.wav\0\0";dialog.lpstrDefExt=project?L"kicklab":L"wav";dialog.lpstrInitialDir=initialText.empty()?nullptr:initialText.c_str();dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);if(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))return name.data();return {};}
     std::filesystem::path chooseKit(bool save,const std::wstring& suggested={}){std::vector<wchar_t> name(32768,0);if(!suggested.empty())std::copy_n(suggested.c_str(),std::min(suggested.size(),name.size()-1),name.data());const auto initial=(kitLibrary/L"User").wstring();OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=window;dialog.lpstrFile=name.data();dialog.nMaxFile=DWORD(name.size());dialog.lpstrFilter=L"Kit de pads KICK (*.kickkit)\0*.kickkit\0\0";dialog.lpstrDefExt=L"kickkit";dialog.lpstrInitialDir=initial.c_str();dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);return (save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))?std::filesystem::path(name.data()):std::filesystem::path();}
     void load(const std::wstring& path){if(path.empty())return;std::string error;if(engine.load(selected,utf8(path),error)){markProjectDirty();
@@ -464,17 +504,46 @@ public:
         resetProjectUi();currentProject=p;projectDirty=false;auto snapshot=engine.snapshot();padGroup=snapshot.group;programSelected=snapshot.program;sequencerBar=snapshot.viewBar;const auto& sequence=snapshot.sequences[snapshot.sequence];padMode=sequence.mode==lab::PerformanceMode::Drum?0:sequence.chords.bank==lab::ChordBank::Free?1:2;selectTrack(snapshot.selectedTrack);updateProjectTitle();status=L"Projet chargé proprement : "+currentProject.filename().wstring()+L" · presse STEP ou KICK pour reprendre l'édition.";
     }
     void clearCurrentPattern(){if(MessageBoxW(window,L"Effacer toutes les notes du pattern actuellement sélectionné ?",L"Effacer le pattern",MB_YESNO|MB_ICONWARNING)!=IDYES)return;engine.clearPattern();markProjectDirty();status=L"Pattern courant effacé. Les autres patterns et les samples sont conservés.";}
-    void exportCurrentPattern(bool song=false){
+    void exportAudio(bool song,int bank,bool stems){
         const auto snapshot=engine.snapshot();
-        if(song&&!snapshot.songLength){status=L"Ajoute une séquence dans Song Editor avant d'exporter.";return;}
-        const std::wstring suggested=song?L"LABS-ONE-Song.wav":L"LABS-ONE-Bloc-"+std::wstring(1,wchar_t(L'A'+snapshot.group))+L".wav";
-        const auto destination=choose(true,false,currentProject.parent_path(),suggested);if(destination.empty())return;
-        status=song?L"Export WAV de l’arrangement Song…":L"Export WAV du pattern…";InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);
-        const auto previousCursor=SetCursor(LoadCursor(nullptr,IDC_WAIT));audio.stop();
-        std::string error;const bool exported=song?engine.exportSongWav(utf8(destination),error):engine.exportCurrentPatternWav(utf8(destination),error);
-        audio.start(audioId);SetCursor(previousCursor);
-        if(!exported){MessageBoxW(window,wide(error).c_str(),L"Exporter le pattern en WAV",MB_OK|MB_ICONINFORMATION);status=L"Échec de l'export WAV.";return;}
-        status=L"WAV exporté : "+std::filesystem::path(destination).filename().wstring()+L" · stéréo 48 kHz, 24 bits.";
+        if(song&&!snapshot.songLength){
+            MessageBoxW(window,L"Ajoute au moins un bloc dans Song avant d’exporter le clip.",L"Export audio",MB_OK|MB_ICONINFORMATION);
+            return;
+        }
+        const auto source=song?L"Clip":bank<0?L"Pattern-"+number(snapshot.sequence+1):L"Banque-"+std::wstring(1,wchar_t(L'A'+bank));
+        const auto name=L"LABS-ONE-"+source;
+        std::filesystem::path destination;
+        if(stems){
+            const auto folder=chooseLibraryFolder(L"Choisis où créer le dossier des pistes WAV",currentProject.parent_path());
+            if(folder.empty())return;
+            const auto stemFolder=name+L"-Stems";
+            destination=folder/stemFolder;
+            std::error_code error;
+            for(int suffix=2;std::filesystem::exists(destination,error)&&!error;++suffix)
+                destination=folder/(stemFolder+L"-"+number(suffix));
+        }else{
+            destination=choose(true,false,currentProject.parent_path(),name+L".wav");
+            if(destination.empty())return;
+        }
+        status=stems?L"Export des pistes WAV…":L"Export du master WAV…";
+        InvalidateRect(window,nullptr,FALSE);
+        UpdateWindow(window);
+        const auto previousCursor=SetCursor(LoadCursor(nullptr,IDC_WAIT));
+        audio.stop();
+        std::string error;
+        bool exported=false;
+        try{
+            exported=stems?engine.exportStemsWav(destination.u8string(),error,song,bank):
+                song?engine.exportSongWav(destination.u8string(),error):engine.exportSequenceWav(bank,destination.u8string(),error);
+        }catch(const std::exception& exception){error=exception.what();}
+        audio.start(audioId);
+        SetCursor(previousCursor);
+        if(!exported){
+            MessageBoxW(window,wide(error).c_str(),L"Export audio",MB_OK|MB_ICONINFORMATION);
+            status=L"Échec de l’export WAV.";
+            return;
+        }
+        status=(stems?L"Pistes exportées dans ":L"Master exporté : ")+destination.filename().wstring()+L" · stéréo 48 kHz, 24 bits.";
     }
     void saveCurrentKit(){
         const auto snapshot=engine.snapshot();const std::wstring suggested=wide(snapshot.programs[snapshot.program].name)+L".kickkit";const auto destination=chooseKit(true,suggested);if(destination.empty())return;
@@ -490,9 +559,113 @@ public:
         else status=L"Kit chargé dans le Program actif : "+source.filename().wstring()+L" · patterns conservés.";
     }
     void project(bool save){if(save)saveProject(false);else openProject();}
-    void fileMenu(){
-        HMENU menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,909,L"Nouveau projet...");AppendMenuW(menu,MF_STRING,910,L"Ouvrir un projet KICK...");AppendMenuW(menu,MF_STRING,911,L"Enregistrer");AppendMenuW(menu,MF_STRING,913,L"Enregistrer sous...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,916,L"Charger un kit dans le Program actif...");AppendMenuW(menu,MF_STRING,917,L"Sauvegarder le Program actif comme kit...");AppendMenuW(menu,MF_STRING,918,L"Ouvrir le dossier des kits");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,915,L"Exporter le pattern actif en WAV...");AppendMenuW(menu,MF_STRING,919,L"Exporter l’arrangement Song en WAV...");AppendMenuW(menu,MF_STRING,914,L"Effacer le pattern courant...");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,912,L"Ouvrir la Factory Sample Library");POINT p;GetCursorPos(&p);int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,window,nullptr);DestroyMenu(menu);
-        if(choice==909)newProject();else if(choice==910)openProject();else if(choice==911)saveProject(false);else if(choice==913)saveProject(true);else if(choice==916)loadKit();else if(choice==917)saveCurrentKit();else if(choice==918)ShellExecuteW(window,L"open",kitLibrary.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else if(choice==915)exportCurrentPattern();else if(choice==919)exportCurrentPattern(true);else if(choice==914)clearCurrentPattern();else if(choice==912)ShellExecuteW(window,L"open",library.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    enum MenuCommand {
+        CopyPad=940,PastePad,CopyPattern,PastePattern,CopyBar,PasteBar,CopyKit,PasteKit,
+        RenamePattern,RenameProgram,
+        ExportMaster=1000,ExportStems=1020
+    };
+    void appendExportSources(HMENU menu,int command){
+        AppendMenuW(menu,MF_STRING,command,L"Pattern actif…");
+        AppendMenuW(menu,MF_STRING,command+1,L"Clip complet (Song)…");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        for(int bank=0;bank<lab::Groups;++bank){
+            const auto label=L"Banque "+std::wstring(1,wchar_t(L'A'+bank))+L"…";
+            AppendMenuW(menu,MF_STRING,command+2+bank,label.c_str());
+        }
+    }
+    HMENU projectMenu(){
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,909,L"Nouveau projet…");
+        AppendMenuW(menu,MF_STRING,910,L"Ouvrir un projet…");
+        AppendMenuW(menu,MF_STRING,911,L"Enregistrer");
+        AppendMenuW(menu,MF_STRING,913,L"Enregistrer sous…");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,916,L"Charger un kit…");
+        AppendMenuW(menu,MF_STRING,917,L"Enregistrer le programme actif comme kit…");
+        AppendMenuW(menu,MF_STRING,918,L"Ouvrir le dossier des kits");
+        AppendMenuW(menu,MF_STRING,912,L"Ouvrir la bibliothèque de samples");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        HMENU exportMenu=CreatePopupMenu(),master=CreatePopupMenu(),stems=CreatePopupMenu();
+        appendExportSources(master,ExportMaster);
+        appendExportSources(stems,ExportStems);
+        AppendMenuW(exportMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(master),L"Master stéréo");
+        AppendMenuW(exportMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(stems),L"Pistes séparées (stems)");
+        AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(exportMenu),L"Export audio");
+        return menu;
+    }
+    HMENU editMenu(){
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,CopyPad,L"Copier le pad sélectionné");
+        AppendMenuW(menu,MF_STRING,PastePad,L"Coller sur le pad sélectionné");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,CopyBar,L"Copier la mesure sélectionnée");
+        AppendMenuW(menu,MF_STRING,PasteBar,L"Coller dans la mesure sélectionnée");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,CopyPattern,L"Copier le pattern actif");
+        AppendMenuW(menu,MF_STRING,PastePattern,L"Coller dans le pattern actif");
+        AppendMenuW(menu,MF_STRING,RenamePattern,L"Renommer le pattern actif…");
+        AppendMenuW(menu,MF_STRING,914,L"Effacer le pattern actif…");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING,CopyKit,L"Copier le kit du programme actif");
+        AppendMenuW(menu,MF_STRING,PasteKit,L"Coller le kit dans un nouveau programme");
+        AppendMenuW(menu,MF_STRING,RenameProgram,L"Renommer le programme actif…");
+        return menu;
+    }
+    HMENU createMenuBar(){
+        HMENU bar=CreateMenu();
+        AppendMenuW(bar,MF_POPUP|MF_RIGHTJUSTIFY,reinterpret_cast<UINT_PTR>(projectMenu()),L"&Fichier");
+        AppendMenuW(bar,MF_POPUP,reinterpret_cast<UINT_PTR>(editMenu()),L"&Édition");
+        AppendMenuW(bar,MF_POPUP,reinterpret_cast<UINT_PTR>(midiSettingsMenu()),L"&MIDI");
+        AppendMenuW(bar,MF_POPUP,reinterpret_cast<UINT_PTR>(preferencesMenu()),L"&Préférences");
+        return bar;
+    }
+    void fileMenu(){showPopup(projectMenu());}
+    void menuCommand(int command){
+        if(command>=ExportMaster&&command<ExportMaster+2+lab::Groups){
+            const int source=command-ExportMaster;
+            exportAudio(source==1,source-2,false);
+        }else if(command>=ExportStems&&command<ExportStems+2+lab::Groups){
+            const int source=command-ExportStems;
+            exportAudio(source==1,source-2,true);
+        }else if(command>=900&&command<=906)settingsCommand(command);
+        else if(command>=927&&command<=929)settingsCommand(command);
+        else switch(command){
+        case 909:newProject();break;
+        case 910:openProject();break;
+        case 911:saveProject(false);break;
+        case 912:ShellExecuteW(window,L"open",library.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;
+        case 913:saveProject(true);break;
+        case 914:clearCurrentPattern();break;
+        case 916:loadKit();break;
+        case 917:saveCurrentKit();break;
+        case 918:ShellExecuteW(window,L"open",kitLibrary.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;
+        case CopyBar:copyCurrentBar();break;
+        case PasteBar:pasteCurrentBar();break;
+        case CopyPad:case PastePad:case CopyPattern:case PastePattern:
+        case CopyKit:case PasteKit:case RenamePattern:case RenameProgram:editCommand(command);break;
+        default:return;
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void editCommand(int command){
+        auto snapshot=engine.snapshot();
+        switch(command){
+        case CopyPad:case PastePad:case CopyKit:case PasteKit:
+            editPadOrKit(command,snapshot);
+            break;
+        case CopyPattern:case PastePattern:editPatternClipboard(command==CopyPattern,snapshot);break;
+        case RenamePattern:case RenameProgram:{
+            const bool pattern=command==RenamePattern;
+            const auto& original=pattern?snapshot.sequences[snapshot.sequence].name:snapshot.programs[snapshot.program].name;
+            const auto name=chooseLibraryName(pattern?L"Renommer le pattern":L"Renommer le programme",wide(original),false);
+            if(name.empty())return;
+            const bool renamed=pattern?engine.renameSequence(snapshot.sequence,utf8(name)):engine.renameProgram(snapshot.program,utf8(name));
+            if(renamed){markProjectDirty();status=L"Nouveau nom · "+name;}
+            else MessageBoxW(window,L"Le nom est trop long.",L"Renommer",MB_OK|MB_ICONINFORMATION);
+            break;
+        }
+        default:break;
+        }
     }
     void selectPad(int p){surface.selectPad(p);selected=surface.selectedPad;stepTrack=selected;engine.selectTrack(selected);}
     std::wstring recordQuantizeName()const{return L"1/"+number(recordQuantize);}
@@ -692,7 +865,7 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=32;
+    static constexpr int InteractionSmokeSteps=33;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -1112,6 +1285,20 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         case 29:smokeTestExternalBrowser();break;
         case 30:smokeTestTone();break;
         case 31:smokeTestLibraryRoot();break;
+        case 32:{
+            const auto bar=GetMenu(window);
+            const auto file=GetSubMenu(bar,0);
+            const auto exports=GetSubMenu(file,GetMenuItemCount(file)-1);
+            const auto master=GetSubMenu(exports,0),stems=GetSubMenu(exports,1);
+            if(GetMenuItemCount(bar)!=4||GetMenuItemID(master,0)!=ExportMaster||
+               GetMenuItemID(stems,1)!=ExportStems+1)smokeFailed=true;
+            const auto before=engine.snapshot();
+            SendMessageW(window,WM_COMMAND,CopyPattern,0);
+            if(copiedPattern!=before.sequence)smokeFailed=true;
+            const auto style=GetWindowLongPtrW(window,GWL_STYLE);
+            if((style&WS_OVERLAPPEDWINDOW)!=WS_OVERLAPPEDWINDOW)smokeFailed=true;
+            break;
+        }
         default:break;
         }
     }
@@ -1158,8 +1345,17 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
 };
 LRESULT CALLBACK procedure(HWND h,UINT msg,WPARAM w,LPARAM l){auto* app=reinterpret_cast<App*>(GetWindowLongPtrW(h,GWLP_USERDATA));if(msg==WM_NCCREATE){app=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(app));}if(!app)return DefWindowProcW(h,msg,w,l);switch(msg){
 case WM_CREATE:app->initialise(h);return 0;
+case WM_COMMAND:
+    if(l)break;
+    app->paintSnapshotDirty=true;
+    try{app->menuCommand(LOWORD(w));}
+    catch(const std::exception& error){
+        MessageBoxW(h,wide(error.what()).c_str(),L"LABS ONE",MB_OK|MB_ICONERROR);
+        app->smokeFailed=app->smoke;
+    }
+    return 0;
 case WM_SIZE:app->width=std::max(1,int(LOWORD(l)));app->height=std::max(1,int(HIWORD(l)));InvalidateRect(h,nullptr,FALSE);return 0;
-case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(l);m->ptMinTrackSize={960,680};return 0;}
+case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(l);m->ptMinTrackSize={720,480};return 0;}
 case WM_ERASEBKGND:return 1;
 case WM_PAINT:{
     PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
@@ -1229,8 +1425,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show){
         App app(std::wstring(command).find(L"--smoke-test")!=std::wstring::npos);
         if(app.smoke)app.smokeDeadline=GetTickCount64()+10000;
         WNDCLASSW c{};c.style=CS_DBLCLKS;c.hInstance=instance;c.lpfnWndProc=procedure;c.lpszClassName=L"KickLabWindow";c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&c);
-        RECT r{0,0,DesignWidth,DesignHeight};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
-        HWND h=CreateWindowExW(0,c.lpszClassName,L"LABS ONE",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,instance,&app);
-        if(!h)throw std::runtime_error("Impossible de créer la fenêtre Windows.");ShowWindow(h,show);UpdateWindow(h);MSG m;BOOL result;while((result=GetMessageW(&m,nullptr,0,0))>0){TranslateMessage(&m);DispatchMessageW(&m);}return result<0?1:0;
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if(!GetMonitorInfoW(MonitorFromPoint(cursor,MONITOR_DEFAULTTOPRIMARY),&monitor))
+            SystemParametersInfoW(SPI_GETWORKAREA,0,&monitor.rcWork,0);
+        const auto& work=monitor.rcWork;
+        const int availableWidth=std::max(1,int(work.right-work.left));
+        const int availableHeight=std::max(1,int(work.bottom-work.top));
+        const int initialWidth=std::min({1260,availableWidth,std::max(720,availableHeight*16/9)});
+        const int initialHeight=std::min(initialWidth*9/16+44,availableHeight);
+        HMENU menu=app.createMenuBar();
+        HWND h=CreateWindowExW(0,c.lpszClassName,L"LABS ONE",WS_OVERLAPPEDWINDOW,
+            work.left+(availableWidth-initialWidth)/2,work.top+(availableHeight-initialHeight)/2,
+            initialWidth,initialHeight,nullptr,menu,instance,&app);
+        if(!h){DestroyMenu(menu);throw std::runtime_error("Impossible de créer la fenêtre Windows.");}
+        ShowWindow(h,show);UpdateWindow(h);MSG m;BOOL result;while((result=GetMessageW(&m,nullptr,0,0))>0){TranslateMessage(&m);DispatchMessageW(&m);}return result<0?1:0;
     }catch(const std::exception& e){MessageBoxW(nullptr,wide(e.what()).c_str(),L"LABS ONE",MB_OK|MB_ICONERROR);return 1;}
 }

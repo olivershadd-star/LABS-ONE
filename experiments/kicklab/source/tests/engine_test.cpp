@@ -135,6 +135,37 @@ void testModularTone(const std::filesystem::path& dir){
     check(engine.exportSongWav(song,error),error.c_str());
     check(std::filesystem::file_size(song)-44==2*(std::filesystem::file_size(pattern)-44),
           "Song length did not match its repeated pattern");
+    const auto stems=dir/"tone-stems";
+    std::filesystem::remove_all(stems);
+    check(engine.exportStemsWav(stems.u8string(),error,true),error.c_str());
+    check(!engine.exportStemsWav(stems.u8string(),error,true),"stem export overwrote an existing directory");
+    const auto channelsWithSignal=[](const std::filesystem::path& path){
+        std::ifstream input(path,std::ios::binary);
+        input.seekg(44);
+        int channels=0;
+        char frame[6]{};
+        while(input.read(frame,6)){
+            if(frame[0]||frame[1]||frame[2])channels|=1;
+            if(frame[3]||frame[4]||frame[5])channels|=2;
+        }
+        return channels;
+    };
+    for(const auto& entry:std::filesystem::directory_iterator(stems))
+        check(entry.file_size()==std::filesystem::file_size(song),"stem length differed from the arrangement master");
+    check(channelsWithSignal(stems/"Pad-01.wav")==1,"sample stem leaked a neighboring instrument");
+    check(channelsWithSignal(stems/"Pad-02.wav")==0,"empty track stem contained another track");
+    check(channelsWithSignal(stems/"Pad-15.wav")==2,"MS1 stem lost its signal or pan");
+    check(channelsWithSignal(stems/"Pad-16.wav")==2,"Modular stem lost its signal or pan");
+    engine.selectSequence(1);
+    check(engine.load(4,sample,error),error.c_str());
+    engine.setSequenceBars(2);
+    engine.insertStepEvent(4,0);
+    engine.selectSequence(0);
+    const auto bank=dir/"bank-b.wav";
+    check(engine.exportSequenceWav(1,bank.u8string(),error),error.c_str());
+    check(std::filesystem::file_size(bank)==std::filesystem::file_size(song)&&channelsWithSignal(bank)==3,
+          "explicit bank export did not render the requested sequence and program");
+    check(engine.snapshot().sequence==0,"explicit bank export changed the selected sequence");
     for(const auto& file:{pattern,song}){
         std::ifstream input(std::filesystem::u8path(file),std::ios::binary);
         input.seekg(44);

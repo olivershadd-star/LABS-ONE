@@ -306,6 +306,7 @@ public:
     void stop()override{SampleVoice::stop();stopMelody();tail=0;melodyTail=false;}
     void resetMix(){stop();gain=edit.gain;}
     void setTrackMix(double level,double pan){trackLevel=std::clamp(level,0.,1.);trackPan=std::clamp(pan,-1.,1.);}
+    float* stemOutput=nullptr;
     float outputPeak()const{return meterPeak;}
     bool isPlaying()const {
         return (tone&&tone->active())||SampleVoice::isPlaying()||std::any_of(voices.begin(),voices.end(),[](const auto& voice){return voice.isPlaying();});
@@ -396,6 +397,10 @@ protected:
             out[0][n]=(tail>0||sounded)?float(out[0][n]*gain*velocity*left):0.f;
             out[1][n]=(tail>0||sounded)?float(out[1][n]*gain*velocity*right):0.f;
             meterPeak=std::max(meterPeak,std::max(std::abs(out[0][n]),std::abs(out[1][n])));
+            if(stemOutput){
+                stemOutput[n*2]=out[0][n];
+                stemOutput[n*2+1]=out[1][n];
+            }
         }
     }
 private:

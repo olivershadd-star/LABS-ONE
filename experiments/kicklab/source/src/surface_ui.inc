@@ -1836,31 +1836,77 @@ std::wstring futureCommandLabel(int index)const{
     static const std::array<std::wstring,18> mixer={L"LEVEL",L"PAN",L"BANK 1",L"BANK 2",L"TRACK −",L"TRACK +",L"UNITY",L"PAN C",L"MUTE",L"SOLO",L"TRACK MIX",L"PAD MIX",L"RESET PK",L"MASTER 0 dB",L"PAD EDIT",L"FX",L"KICK",L"MENU"};
     index=std::clamp(index,0,17);switch(futureContext()){case FutureContext::Step:return step[index];case FutureContext::Pattern:return pattern[index];case FutureContext::Mixer:return mixer[index];default:return pad[index];}
 }
+void editPatternClipboard(bool copy,const lab::Snapshot& snapshot){
+    if(copy){
+        copiedPattern=snapshot.sequence;
+        status=L"Pattern "+number(copiedPattern+1)+L" copié sans son kit.";
+    }else if(copiedPattern<0){
+        status=L"Aucun pattern à coller.";
+    }else{
+        engine.copySequence(copiedPattern,snapshot.sequence);
+        markProjectDirty();
+        status=L"Pattern collé. Le kit de destination est conservé.";
+    }
+}
+
+void editPadOrKit(int command,const lab::Snapshot& snapshot){
+    switch(command){
+    case CopyPad:
+        copiedPad=selected;
+        copiedPadProgram=snapshot.program;
+        status=L"Pad "+padName(selected)+L" copié avec ses couches et réglages.";
+        break;
+    case PastePad:{
+        if(copiedPad<0){status=L"Aucun pad copié.";break;}
+        if(copiedPadProgram!=snapshot.program){status=L"Sélectionne un pad du programme d’origine pour coller.";break;}
+        std::string error;
+        if(!engine.copyProgramPad(copiedPad,selected,error)){status=wide(error);break;}
+        markProjectDirty();
+        status=L"Pad collé vers "+padName(selected)+L".";
+        break;
+    }
+    case CopyKit:
+        copiedKitProgram=snapshot.program;
+        status=L"Kit / Program "+number(copiedKitProgram+1)+L" copié.";
+        break;
+    case PasteKit:{
+        if(copiedKitProgram<0){status=L"Aucun kit copié.";break;}
+        const int program=engine.duplicateProgram(copiedKitProgram,"Kit Copy");
+        if(program<0){status=L"Aucun slot Program libre pour coller le kit.";break;}
+        if(engine.assignProgramToSequence(snapshot.sequence,program)){
+            programSelected=program;
+            markProjectDirty();
+            status=L"Kit collé dans un nouveau programme assigné au pattern.";
+        }
+        break;
+    }
+    }
+}
+
 void activateFutureCommand(int index){
     index=std::clamp(index,0,17);const auto context=futureContext();auto snapshot=engine.snapshot();
     if(context==FutureContext::Step){
         if(index<4)selectStepBar(index);else if(index==4)selectStepBar(snapshot.viewBar-1);else if(index==5)selectStepBar(snapshot.viewBar+1);else if(index==6){stepFollow=!stepFollow;if(stepFollow)selectStepBar(snapshot.playBar);status=stepFollow?L"FOLLOW actif.":L"FOLLOW coupé : édition fixe.";}else if(index==7)showSequencerView();else if(index==8)copyCurrentBar();else if(index==9)pasteCurrentBar();else if(index==10)duplicateCurrentBar();else if(index==11)clearCurrentBar();else if(index==12)selectStepTrack(stepTrack-1);else if(index==13)selectStepTrack(stepTrack+1);else if(index==14)showSurfaceEvents(surface.focusedDisplay);else if(index==15)cycleRecordQuantize();else if(index==16)dispatch({lab::SurfaceAction::PlayPause});else showSurfaceHome();return;
     }
     if(context==FutureContext::Pattern){
-        if(index==0){copiedPattern=snapshot.sequence;status=L"Pattern "+number(copiedPattern+1)+L" copié sans son kit.";}else if(index==1){if(copiedPattern<0)status=L"Aucun pattern à coller.";else {engine.copySequence(copiedPattern,snapshot.sequence);markProjectDirty();status=L"Pattern collé ; le kit de destination est conservé.";}}else if(index==2){copiedPattern=snapshot.sequence;duplicateSourceSequence=snapshot.sequence;status=L"Duplicate armé — choisis A–H.";}else if(index==3)clearCurrentPattern();else if(index==4){const int target=std::max(0,snapshot.sequence-1);if(snapshot.playing)engine.queueSequence(target);else engine.selectSequence(target);}else if(index==5){const int target=std::min(lab::Sequences-1,snapshot.sequence+1);if(snapshot.playing)engine.queueSequence(target);else engine.selectSequence(target);}else if(index==6){engine.queueSequence((snapshot.sequence+1)%lab::Sequences);}else if(index==7){if(snapshot.queuedSequence>=0)engine.selectSequence(snapshot.queuedSequence);else status=L"Aucun pattern en attente à sélectionner.";}
+        if(index<2)editPatternClipboard(index==0,snapshot);else if(index==2){copiedPattern=snapshot.sequence;duplicateSourceSequence=snapshot.sequence;status=L"Duplicate armé — choisis A–H.";}else if(index==3)clearCurrentPattern();else if(index==4){const int target=std::max(0,snapshot.sequence-1);if(snapshot.playing)engine.queueSequence(target);else engine.selectSequence(target);}else if(index==5){const int target=std::min(lab::Sequences-1,snapshot.sequence+1);if(snapshot.playing)engine.queueSequence(target);else engine.selectSequence(target);}else if(index==6){engine.queueSequence((snapshot.sequence+1)%lab::Sequences);}else if(index==7){if(snapshot.queuedSequence>=0)engine.selectSequence(snapshot.queuedSequence);else status=L"Aucun pattern en attente à sélectionner.";}
         else if(index>=8&&index<=11){engine.setSequenceBars(index-7);markProjectDirty();}else if(index==12)showSurfacePrograms(surface.focusedDisplay);else if(index==13){copiedKitProgram=snapshot.program;status=L"Kit / Program "+number(copiedKitProgram+1)+L" copié.";}else if(index==14){engine.clearPattern();markProjectDirty();status=L"Nouveau pattern vide ; kit conservé.";}else if(index==15)showSurfaceSong(surface.focusedDisplay);else if(index==16)enterStepMode();else showSurfaceHome();return;
     }
     if(context==FutureContext::Mixer){
         if(index==0)mixerParameter=0;else if(index==1)mixerParameter=1;else if(index==2)showSurfaceMixer(0);else if(index==3)showSurfaceMixer(1);else if(index==4)selectStepTrack(stepTrack-1);else if(index==5)selectStepTrack(stepTrack+1);else if(index==6){engine.setTrackLevel(stepTrack,1);markProjectDirty();}else if(index==7){engine.setTrackPan(stepTrack,0);markProjectDirty();}else if(index==8)toggleTrackMute(stepTrack);else if(index==9)toggleTrackSolo(stepTrack);else if(index==10)showSurfaceMixer(mixerBank);else if(index==11)showSurfacePadMixer(padMixerBank);else if(index==12){engine.resetMeters();status=L"Crêtes réinitialisées.";}else if(index==13){engine.setVolume(1);markProjectDirty();}else if(index==14)showSurfaceProgram(surface.focusedDisplay);else if(index==15)showSurfaceInserts(surface.focusedDisplay);else if(index==16){sequencerView=false;}else showSurfaceHome();return;
     }
-    if(index==0){copiedPad=selected;copiedPadProgram=snapshot.program;status=L"Pad "+padName(selected)+L" copié avec ses layers et réglages.";}
-    else if(index==1){if(copiedPad<0||copiedPadProgram!=snapshot.program)status=L"La copie Pad actuelle appartient à un autre Program ; utilise COPY/PASTE KIT.";else {std::string error;if(engine.copyProgramPad(copiedPad,selected,error)){markProjectDirty();status=L"Pad collé vers "+padName(selected)+L".";}else status=wide(error);}}
+    if(index<2)editPadOrKit(index==0?CopyPad:PastePad,snapshot);
+    else if(index==4||index==5)editPadOrKit(index==4?CopyKit:PasteKit,snapshot);
     else if(index==2){engine.deleteProgramPad(selected);markProjectDirty();status=L"Pad "+padName(selected)+L" vidé.";}else if(index==3){auto edit=snapshot.edits[selected];const int color=edit.color;edit=lab::PadEdit{};edit.color=color;engine.setEdit(selected,edit);markProjectDirty();status=L"Réglages du pad remis à l'unité ; sample conservé.";}
-    else if(index==4){copiedKitProgram=snapshot.program;status=L"Kit / Program "+number(copiedKitProgram+1)+L" copié.";}else if(index==5){if(copiedKitProgram<0)status=L"Aucun kit copié.";else {const int program=engine.duplicateProgram(copiedKitProgram,"Kit Copy");if(program<0)status=L"Aucun slot Program libre pour coller le kit.";else if(engine.assignProgramToSequence(snapshot.sequence,program)){programSelected=program;markProjectDirty();status=L"Kit collé dans un Program indépendant et assigné au pattern.";}}}else if(index==6)loadKit();else if(index==7)saveCurrentKit();else if(index==8)showSurfaceBrowser(surface.focusedDisplay);else if(index==9)showSurfacePrograms(surface.focusedDisplay);else if(index==10)showSurfaceProgram(surface.focusedDisplay);else if(index==11){showSurfaceProgram(surface.focusedDisplay);surface.displays[surface.focusedDisplay].page=4;}else if(index==12)showSurfaceInserts(surface.focusedDisplay);else if(index==13)showSurfacePadMixer(0);else if(index==14)play(selected);else if(index==15)toggleProgramPadMute(selected);else if(index==16){sequencerView=false;}else showSurfaceHome();
+    else if(index==6)loadKit();else if(index==7)saveCurrentKit();else if(index==8)showSurfaceBrowser(surface.focusedDisplay);else if(index==9)showSurfacePrograms(surface.focusedDisplay);else if(index==10)showSurfaceProgram(surface.focusedDisplay);else if(index==11){showSurfaceProgram(surface.focusedDisplay);surface.displays[surface.focusedDisplay].page=4;}else if(index==12)showSurfaceInserts(surface.focusedDisplay);else if(index==13)showSurfacePadMixer(0);else if(index==14)play(selected);else if(index==15)toggleProgramPadMute(selected);else if(index==16){sequencerView=false;}else showSurfaceHome();
 }
 
 bool maschineClick(int x,int y,bool right){
     for(int display=0;display<2;++display)for(int soft=0;soft<4;++soft)if(surfaceSoftButtonBox(display,soft).contains(x,y)){
         activateSurfaceSoft(display,soft,mixerBank);return true;
     }
-    for(int index=0;index<12;++index)if(shortcutBox(index).contains(x,y)){
+    for(int index=0;index<12;++index)if(index!=0&&index!=8&&index!=9&&shortcutBox(index).contains(x,y)){
         switch(index){
-        case 0: showSurfaceMidiControl(surface.focusedDisplay);break;
         case 1: showSurfacePrograms(surface.focusedDisplay);break;
         case 2: showSurfaceSong(surface.focusedDisplay);break;
         case 3: if(right||surface.shift)showSurfacePadMixer(0);else showSurfaceMixer(0);break;
@@ -1868,8 +1914,6 @@ bool maschineClick(int x,int y,bool right){
         case 5: openSampleEditor();break;
         case 6: dispatch({lab::SurfaceAction::PagePrevious});break;
         case 7: dispatch({lab::SurfaceAction::PageNext});break;
-        case 8: if(right||surface.shift)project(true);else fileMenu();break;
-        case 9: settingsMenu();break;
         case 10: handleAutomationCommand(right||surface.shift);break;
         case 11: showMacros(surface.focusedDisplay);break;
         }
@@ -2584,7 +2628,7 @@ void paintMaschineControls(HDC dc,const lab::Snapshot& snapshot){
         {L"BROWSER",L"Plug-in"},{L"SAMPLING",L""},{L"<",L"Page"},{L">",L"Page"},
         {L"FILE",L"Save"},{L"SETTINGS",L""},{L"AUTO",L"Write"},{L"MACROS",L"Assignations"}
     }};
-    for(int i=0;i<12;++i){const bool available=true;const auto module=surface.displays[0].module;const bool on=i==10?automationWrite:i==3&&(module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer);hardwareButton(dc,shortcutBox(i),shortcuts[i].first,shortcuts[i].second,on,available);}
+    for(int i=0;i<12;++i){if(i==0||i==8||i==9)continue;const bool available=true;const auto module=surface.displays[0].module;const bool on=i==10?automationWrite:i==3&&(module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer);hardwareButton(dc,shortcutBox(i),shortcuts[i].first,shortcuts[i].second,on,available);}
 
     hardwareButton(dc,utilityButtonBox(0),L"MENU",L"A + B",false,true);
     hardwareButton(dc,utilityButtonBox(1),L"KICK",L"Pads",!sequencerView,true);
