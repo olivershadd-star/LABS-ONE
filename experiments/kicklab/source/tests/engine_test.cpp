@@ -223,6 +223,34 @@ void testPianoRollNotes(const std::filesystem::path& dir){
           "clearing a sound stopped transport or affected events");
 }
 
+void testModularLibraryAudio(const std::filesystem::path& dir){
+    const auto source=(dir/"Modular source.wav").u8string();
+    wav(source,Rate,2,Rate*12,113,18000);
+    std::string error;
+    auto audio=loadModularAudio(source,error);
+    check(bool(audio),error.c_str());
+    check(!loadModularAudio(source+".missing",error),"accepted a missing Modular sample");
+    Engine engine;
+    TonePatch patch;
+    patch.source=audio;
+    check(engine.setTonePatch(3,patch),"could not inject library WAV into Modular");
+    check(engine.togglePadStep(3,0,60),"could not sequence the injected sample");
+    engine.setPlaying(true);
+    float block[Block*2]{};
+    engine.render(block);
+    double energy=0.;
+    for(float sample:block)energy+=sample*sample;
+    check(energy>.01,"injected Modular sample was silent");
+    engine.stop();
+    const auto project=(dir/"injected-source.kicklab").u8string();
+    check(engine.save(project,error),error.c_str());
+    std::filesystem::remove(std::filesystem::u8path(source));
+    check(engine.open(project,error),error.c_str());
+    const auto restored=engine.tonePatch(3);
+    check(restored&&restored->source&&modularSourceEncoding(*restored->source)==modularSourceEncoding(*audio),
+          "the injected source did not travel with the project");
+}
+
 void testTonePresetCatalog(const std::filesystem::path& dir){
     Engine engine;
     std::string error;
@@ -1057,6 +1085,7 @@ int main(int argc,char**argv){try{
     testModularTone(dir);
     testPianoRollNotes(dir);
     testTonePresetCatalog(dir);
+    testModularLibraryAudio(dir);
     testSwingAndVariation(dir);
     testSamplingAndSong(dir);
     testSampleEditor(dir/"editor");

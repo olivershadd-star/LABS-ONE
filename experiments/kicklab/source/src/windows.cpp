@@ -845,6 +845,11 @@ public:
         }
     }
     void key(WPARAM key,LPARAM flags){if(flags&(1u<<30))return;if(tab==0){
+        if(key==VK_F5&&toneChoice==0&&surface.displays[1].module==lab::DisplayModule::TonePicker){
+            scanModularPresets();
+            status=L"Presets Modular · "+number(int(modularPresetFiles.size()))+L" fichier(s).";
+            return;
+        }
         if(key==VK_F5&&surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Browser){
             rescanSampleLibrary(surface.focusedDisplay);
             return;
@@ -885,7 +890,7 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         const int clientY=std::clamp(designY*std::max(1,height)/DesignHeight,0,std::max(0,height-1));
         PostMessageW(window,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(clientX,clientY));
     }
-    static constexpr int InteractionSmokeSteps=34;
+    static constexpr int InteractionSmokeSteps=35;
     void smokeTestMidiAutomation(){
         using T=lab::MidiCommandTarget;
         const auto savedCommands=midiCommands;
@@ -1337,6 +1342,43 @@ if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
             const auto snapshot=engine.snapshot();
             const auto* note=snapshot.sequences[14].melodyEvent(16,pitch+1);
             if(!note||note->length!=49||note->fade!=49||snapshot.viewBar!=1)smokeFailed=true;
+            break;
+        }
+        case 34:{
+            tab=0;
+            selectPad(5);
+            lab::TonePatch patch;
+            patch.slots[2]=lab::defaultModularSlot(19);
+            if(!engine.setTonePatch(5,patch)){smokeFailed=true;break;}
+            showSurfaceTone();
+            chooseSurfaceTone();
+            showModularSourceBrowser();
+            const auto directory=base/L"demo-kit";
+            setBrowserSource(1,true,directory);
+            auto& browser=browsers[1];
+            const auto sample=std::find_if(browser.entries.begin(),browser.entries.end(),[](const auto& entry){
+                return entry.path.filename()==L"01-Kick.wav";
+            });
+            if(sample==browser.entries.end()){smokeFailed=true;break;}
+            browser.selected=int(sample-browser.entries.begin());
+            loadSurfaceBrowserSelection(1);
+            const auto loaded=engine.tonePatch(5);
+            if(!loaded||!loaded->source||loaded->slots[2].type!=19||
+               surface.displays[1].module!=lab::DisplayModule::Tone)smokeFailed=true;
+            const auto folder=base/L"presets"/L"test-modular";
+            const auto nested=folder/L"Pack";
+            std::filesystem::create_directories(nested);
+            const auto preset=nested/L"Demo.ANKSCHAIN";
+            {std::ofstream file(preset);file<<"<ANKS_RECIPE/>";}
+            if(!saveFolderPreference(modularPresetPreference(),folder))smokeFailed=true;
+            scanModularPresets();
+            if(modularPresetFiles.size()!=1||modularPresetFiles.front()!=preset)smokeFailed=true;
+            std::filesystem::remove(preset);
+            scanModularPresets();
+            if(!modularPresetFiles.empty())smokeFailed=true;
+            std::filesystem::remove(modularPresetPreference());
+            std::filesystem::remove(nested);
+            std::filesystem::remove(folder);
             break;
         }
         default:break;

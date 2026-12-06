@@ -5,20 +5,25 @@ struct ModularSource {
 
 const std::string& modularSourceEncoding(const ModularSource& source){return source.encoding;}
 
+namespace {
+constexpr size_t MaxModularAudioBytes=16u*1024u*1024u;
+constexpr int MaxModularAudioSeconds=60;
+constexpr std::string_view ModularAudioAlphabet=".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+";
+}
+
 std::shared_ptr<const ModularSource> decodeModularSource(std::string encoding){
     const auto dot=encoding.find('.');
     if(dot==std::string::npos)return {};
     size_t size=0;
     const auto prefix=std::from_chars(encoding.data(),encoding.data()+dot,size);
-    if(prefix.ec!=std::errc{}||prefix.ptr!=encoding.data()+dot||size==0||size>16u*1024u*1024u||
+    if(prefix.ec!=std::errc{}||prefix.ptr!=encoding.data()+dot||size==0||size>MaxModularAudioBytes||
        encoding.size()-dot-1!=(size*8+5)/6)return {};
     std::vector<uint8_t> bytes(size);
-    const std::string_view alphabet=".ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+";
     uint32_t bits=0;
     int count=0;
     size_t output=0;
     for(size_t pos=dot+1;pos<encoding.size();++pos){
-        const auto digit=alphabet.find(encoding[pos]);
+        const auto digit=ModularAudioAlphabet.find(encoding[pos]);
         if(digit==std::string_view::npos)return {};
         bits|=uint32_t(digit)<<count;
         count+=6;
@@ -28,7 +33,7 @@ std::shared_ptr<const ModularSource> decodeModularSource(std::string encoding){
     file.shouldLogErrorsToConsole(false);
     if(!file.loadFromMemory(bytes)||file.getNumChannels()<1||file.getNumChannels()>2||
        file.getSampleRate()<8000||file.getSampleRate()>192000||
-       file.getNumSamplesPerChannel()<2||file.getNumSamplesPerChannel()>int(file.getSampleRate()*10))return {};
+       file.getNumSamplesPerChannel()<2||file.getNumSamplesPerChannel()>int(file.getSampleRate()*MaxModularAudioSeconds))return {};
     auto source=std::make_shared<ModularSource>();
     source->encoding=std::move(encoding);
     source->sample.rate=file.getSampleRate();
@@ -40,6 +45,41 @@ std::shared_ptr<const ModularSource> decodeModularSource(std::string encoding){
         value=std::clamp(value,-1.f,1.f);
     }
     return source;
+}
+
+std::shared_ptr<const ModularSource> loadModularAudio(const std::string& path,std::string& error){
+    try{
+        std::ifstream input(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);
+        if(!input){error="Impossible d’ouvrir la source audio.";return {};}
+        const auto size=input.tellg();
+        if(size<=0||size>std::streamoff(MaxModularAudioBytes)){
+            error="La source audio doit faire au maximum 16 Mio.";
+            return {};
+        }
+        input.seekg(0);
+        std::string encoding=std::to_string(static_cast<std::streamoff>(size))+'.';
+        encoding.reserve(encoding.size()+(size_t(size)*8+5)/6);
+        uint32_t bits=0;
+        int available=0;
+        for(std::streamoff pos=0;pos<size;++pos){
+            const auto byte=input.get();
+            if(byte==std::char_traits<char>::eof()){error="Lecture audio interrompue.";return {};}
+            bits|=uint32_t(byte)<<available;
+            available+=8;
+            while(available>=6){
+                encoding+=ModularAudioAlphabet[bits&63];
+                bits>>=6;
+                available-=6;
+            }
+        }
+        if(available)encoding+=ModularAudioAlphabet[bits&63];
+        auto source=decodeModularSource(std::move(encoding));
+        if(!source)error="Source audio invalide. Choisis un WAV ou AIFF mono ou stéréo de 60 s au maximum (8 à 192 kHz).";
+        return source;
+    }catch(const std::exception& exception){
+        error=exception.what();
+        return {};
+    }
 }
 
 namespace {

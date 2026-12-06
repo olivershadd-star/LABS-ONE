@@ -19,6 +19,10 @@ Le ZIP contient l’exécutable, la démo, ses samples et le guide. Garde le dos
 
 Dans **Préférences → Choisir le dossier de bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)
 
+## Charger un sample dans Modular
+
+Dans **TONE → Modular → Source audio…**, parcours la bibliothèque de samples et injecte le WAV sélectionné. La commande **Presets / dossier…** gère le dossier des presets et des chaînes Modular. Dans le rack, **Type** affiche les 19 modules disponibles. [Mode d’emploi de Modular](LABS-ONE.md#modular-et-ses-bibliothèques)
+
 ## Jouer et écrire à la souris
 
 **STEP** permet de saisir les seize pas directement sur l’écran B. **KEYBOARD** ouvre le piano roll pour placer et déplacer les notes, éditer les prises live et régler leur longueur, leur vélocité et leur fondu. En **PAD MODE**, le menu contextuel permet d’effacer le son d’un pad pendant la lecture. [Commandes du piano roll](LABS-ONE.md#piano-roll-en-mode-keyboard)

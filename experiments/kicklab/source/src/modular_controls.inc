@@ -1,5 +1,6 @@
 namespace {
 static_assert(ModularFieldCount==anks::rackFields.size());
+static_assert(ModularModuleCount==int(anks::ModuleType::SurgeCombulator)+1);
 const std::array<const char*,ModularModuleCount> moduleNames={
     "Vide","Double corps","Filtre / EQ","Saturation","Granulaire","Délai","Chorus",
     "Décalage de fréquence","Freeze spectral","Semi-modulaire","Ring mod","Bitcrusher",

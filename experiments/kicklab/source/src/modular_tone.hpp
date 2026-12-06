@@ -47,6 +47,7 @@ double modularControlStep(const ToneSlot&,int page,int control);
 void setModularControl(ToneSlot&,int page,int control,double ratio);
 const std::string& modularSourceEncoding(const ModularSource&);
 std::shared_ptr<const ModularSource> decodeModularSource(std::string encoded);
+std::shared_ptr<const ModularSource> loadModularAudio(const std::string& path,std::string& error);
 bool importModularPreset(const std::string& path,TonePatch& patch,std::string& error);
 const std::vector<std::string>& tonePresetNames(ToneInstrument);
 TonePatch factoryTonePreset(ToneInstrument,int index);

@@ -10,8 +10,8 @@ std::future<LibraryImportResult> libraryImport;
 std::filesystem::path librarySettings;
 bool libraryUnavailable=false;
 
-std::filesystem::path readLibraryPreference()const{
-    std::ifstream file(librarySettings);
+std::filesystem::path readFolderPreference(const std::filesystem::path& preference)const{
+    std::ifstream file(preference);
     std::string path;
     if(!(file>>std::quoted(path))||path.empty())return {};
     try{
@@ -19,6 +19,8 @@ std::filesystem::path readLibraryPreference()const{
         return candidate.is_absolute()?candidate:std::filesystem::path{};
     }catch(const std::filesystem::filesystem_error&){return {};}
 }
+
+std::filesystem::path readLibraryPreference()const{return readFolderPreference(librarySettings);}
 
 void loadLibraryPreference(){
     const auto preferred=readLibraryPreference();
@@ -29,16 +31,16 @@ void loadLibraryPreference(){
     else library=preferred;
 }
 
-bool saveLibraryPreference(const std::filesystem::path& folder){
+bool saveFolderPreference(const std::filesystem::path& preference,const std::filesystem::path& folder){
     std::error_code error;
-    std::filesystem::create_directories(librarySettings.parent_path(),error);
+    std::filesystem::create_directories(preference.parent_path(),error);
     if(error)return false;
-    auto temporary=librarySettings;
+    auto temporary=preference;
     temporary+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
     std::ofstream file(temporary,std::ios::trunc);
     file<<std::quoted(folder.u8string())<<'\n';
     file.close();
-    if(file&&MoveFileExW(temporary.c_str(),librarySettings.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    if(file&&MoveFileExW(temporary.c_str(),preference.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
         return true;
     std::filesystem::remove(temporary,error);
     return false;
@@ -50,7 +52,7 @@ bool changeSampleLibrary(const std::filesystem::path& folder){
     std::error_code error;
     std::filesystem::directory_iterator scan(folder,error);
     if(error){status=L"Impossible d’accéder à ce dossier de bibliothèque.";return false;}
-    const bool saved=saveLibraryPreference(folder==base/L"samples"?std::filesystem::path{}:folder);
+    const bool saved=saveFolderPreference(librarySettings,folder==base/L"samples"?std::filesystem::path{}:folder);
     library=folder;
     libraryUnavailable=false;
     engine.stopPreview();

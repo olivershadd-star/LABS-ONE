@@ -354,6 +354,85 @@ Box toneChoiceBox(int row)const{
 int tonePresetChoice=0;
 int toneModuleChoice=-1;
 std::vector<std::filesystem::path> modularPresetFiles;
+std::filesystem::path modularPresetFolder;
+lab::DisplayBinding modularSourceReturn;
+int modularSourceProgram=-1;
+
+std::filesystem::path modularPresetPreference()const{
+    return librarySettings.parent_path()/(smoke?L"labs-one-smoke-modular-presets.txt":L"modular-presets.txt");
+}
+
+bool isModularPreset(const std::filesystem::path& file)const{
+    auto extension=file.extension().wstring();
+    for(auto& c:extension)c=wchar_t(std::towlower(c));
+    return extension==L".anksres"||extension==L".ankschain";
+}
+
+void scanModularPresets(const std::filesystem::path& highlight={}){
+    const auto preferred=readFolderPreference(modularPresetPreference());
+    modularPresetFolder=preferred.empty()?base/L"presets"/L"Modular":preferred;
+    modularPresetFiles.clear();
+    std::error_code error;
+    if(preferred.empty())std::filesystem::create_directories(modularPresetFolder,error);
+    for(std::filesystem::recursive_directory_iterator item(modularPresetFolder,
+            std::filesystem::directory_options::skip_permission_denied,error),end;
+        !error&&item!=end;item.increment(error)){
+        if(item->is_regular_file(error)&&isModularPreset(item->path()))modularPresetFiles.push_back(item->path());
+    }
+    std::sort(modularPresetFiles.begin(),modularPresetFiles.end());
+    const auto found=std::find(modularPresetFiles.begin(),modularPresetFiles.end(),highlight);
+    if(found!=modularPresetFiles.end())
+        tonePresetChoice=int(canKeepTonePatch())+1+int(lab::tonePresetNames(lab::ToneInstrument::Modular).size())+
+            int(found-modularPresetFiles.begin());
+    else tonePresetChoice=0;
+}
+
+bool isModularSourceBrowser(int display)const{
+    const auto& binding=surface.displays[display];
+    return display==1&&binding.module==lab::DisplayModule::Browser&&binding.page==1;
+}
+
+void showModularSourceBrowser(){
+    modularSourceReturn=surface.displays[1];
+    const int pad=surface.displays[0].pad;
+    modularSourceProgram=engine.snapshot().program;
+    showSurfaceBrowser(1);
+    surface.bindDisplay(1,lab::DisplayModule::Browser,pad,0,1);
+    status=L"Source Modular · choisis un WAV, puis INJECTER. SOURCE et Gérer donnent accès à ta bibliothèque.";
+}
+
+void injectModularSource(const std::filesystem::path& file){
+    const int pad=surface.displays[1].pad;
+    const auto snapshot=engine.snapshot();
+    if(snapshot.program!=modularSourceProgram){
+        status=L"Le programme a changé. Rouvre la bibliothèque depuis le pad voulu.";
+        return;
+    }
+    auto patch=engine.tonePatch(pad);
+    if(!patch||patch->instrument!=lab::ToneInstrument::Modular){
+        patch=lab::TonePatch{};
+        patch->modular.root=snapshot.sequences[snapshot.sequence].rootNote;
+    }
+    std::string error;
+    auto source=lab::loadModularAudio(file.u8string(),error);
+    if(!source){status=wide(error);return;}
+    patch->source=std::move(source);
+    patch->modular.legacyFm=false;
+    // The generator-only source suppresses sample playback in the rack.
+    if(patch->waveform==5)patch->waveform=1;
+    engine.stopPreview();
+    if(!engine.setTonePatch(pad,patch))return;
+    if(modularSourceReturn.module==lab::DisplayModule::Tone)
+        surface.displays[1]=modularSourceReturn;
+    else for(int display=0;display<2;++display)
+        surface.bindDisplay(display,lab::DisplayModule::Tone,pad,0);
+    selectPad(pad);
+    surface.focusDisplay(0);
+    lastTonePitch[pad].reset();
+    markProjectDirty();
+    status=L"Source audio Modular · "+file.filename().wstring();
+}
+
 static constexpr int ToneListRows=5;
 
 lab::ToneInstrument toneInstrumentChoice()const{
@@ -366,13 +445,14 @@ bool canKeepTonePatch()const{
 int tonePresetCount()const{
     if(toneChoice==2)return 0;
     return int(lab::tonePresetNames(toneInstrumentChoice()).size())+int(canKeepTonePatch())+
-           (toneChoice==0?int(modularPresetFiles.size()):0);
+           (toneChoice==0?1+int(modularPresetFiles.size()):0);
 }
 std::wstring tonePresetName(int index)const{
     if(canKeepTonePatch()){
         if(index==0)return L"Patch actuel du pad";
         --index;
     }
+    if(toneChoice==0){if(index==0)return L"Rack vide";--index;}
     const auto& names=lab::tonePresetNames(toneInstrumentChoice());
     if(index<int(names.size()))return wide(names[index]);
     return modularPresetFiles[index-int(names.size())].stem().wstring();
@@ -393,7 +473,7 @@ void moveToneChoice(int display,int delta){
 
 void browseModularPreset(){
     std::array<wchar_t,32768> selectedFile{};
-    auto initial=(base/L"presets"/L"Modular").wstring();
+    auto initial=modularPresetFolder.wstring();
     OPENFILENAMEW dialog{};
     dialog.lStructSize=sizeof(dialog);
     dialog.hwndOwner=window;
@@ -404,13 +484,60 @@ void browseModularPreset(){
     dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST;
     if(!GetOpenFileNameW(&dialog))return;
     std::filesystem::path path(selectedFile.data());
-    auto found=std::find(modularPresetFiles.begin(),modularPresetFiles.end(),path);
-    if(found==modularPresetFiles.end()){
-        modularPresetFiles.push_back(std::move(path));
-        found=modularPresetFiles.end()-1;
+    if(!isModularPreset(path)){status=L"Choisis un fichier .anksres ou .ankschain.";return;}
+    if(std::find(modularPresetFiles.begin(),modularPresetFiles.end(),path)==modularPresetFiles.end()){
+        const auto destination=modularPresetFolder/path.filename();
+        std::error_code error;
+        if(!std::filesystem::copy_file(path,destination,std::filesystem::copy_options::none,error)){
+            status=L"Impossible de copier le preset. Vérifie le dossier et les fichiers du même nom.";
+            return;
+        }
+        path=destination;
     }
-    tonePresetChoice=int(canKeepTonePatch())+int(lab::tonePresetNames(lab::ToneInstrument::Modular).size())+
-                     int(found-modularPresetFiles.begin());
+    scanModularPresets(path);
+    status=L"Preset dans la bibliothèque · "+path.filename().wstring();
+}
+
+void manageModularPresets(){
+    HMENU menu=CreatePopupMenu();
+    AppendMenuW(menu,MF_STRING,1,L"Choisir le dossier de presets…");
+    AppendMenuW(menu,MF_STRING,2,L"Rescanner les presets (F5)");
+    AppendMenuW(menu,MF_STRING,3,L"Ouvrir le dossier des presets");
+    AppendMenuW(menu,MF_STRING,4,L"Importer un preset dans la bibliothèque…");
+    const int index=tonePresetChoice-int(canKeepTonePatch())-1-
+        int(lab::tonePresetNames(lab::ToneInstrument::Modular).size());
+    const auto selectedFile=index>=0&&index<int(modularPresetFiles.size())?modularPresetFiles[index]:std::filesystem::path{};
+    AppendMenuW(menu,MF_STRING|(selectedFile.empty()?MF_GRAYED:0),5,L"Renommer le preset sélectionné…");
+    POINT point{};
+    GetCursorPos(&point);
+    const int command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);
+    DestroyMenu(menu);
+    if(command==1){
+        const auto folder=chooseLibraryFolder(L"Choisis ton dossier de presets Modular",modularPresetFolder);
+        if(folder.empty())return;
+        if(!saveFolderPreference(modularPresetPreference(),folder)){status=L"Impossible de mémoriser le dossier de presets.";return;}
+        scanModularPresets();
+    }else if(command==2)scanModularPresets(selectedFile);
+    else if(command==3)ShellExecuteW(window,L"open",modularPresetFolder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    else if(command==4)browseModularPreset();
+    else if(command==5&&!selectedFile.empty()){
+        const auto name=chooseLibraryName(L"Renommer le preset Modular",selectedFile.stem().wstring());
+        if(name.empty())return;
+        auto destination=selectedFile.parent_path()/(name+selectedFile.extension().wstring());
+        if(destination==selectedFile)return;
+        if(!MoveFileW(selectedFile.c_str(),destination.c_str())){
+            status=L"Renommage impossible. Vérifie le nom et les droits sur le dossier.";
+            return;
+        }
+        modularPresetFiles[index]=std::move(destination);
+    }
+    if(command==1||command==2)
+        status=L"Presets Modular · "+number(int(modularPresetFiles.size()))+L" fichier(s) · "+modularPresetFolder.wstring();
+}
+
+Box modularModuleBox(int index)const{
+    const auto box=surfaceDisplayBox(1);
+    return {box.x+14+(index/7)*176,box.y+44+(index%7)*27,171,24};
 }
 
 Box toneActionBox(int display,int action)const{
@@ -424,17 +551,9 @@ void showSurfaceTone(){
     toneChoice=patch&&patch->instrument==lab::ToneInstrument::Ms1?1:0;
     tonePresetChoice=0;
     toneModuleChoice=-1;
-    std::error_code ec;
-    for(std::filesystem::directory_iterator it(base/L"presets"/L"Modular",ec),end;it!=end&&!ec;it.increment(ec)){
-        const auto& file=*it;
-        if(!file.is_regular_file(ec))continue;
-        const auto ext=file.path().extension();
-        if((ext==L".anksres"||ext==L".ankschain")&&
-           std::find(modularPresetFiles.begin(),modularPresetFiles.end(),file.path())==modularPresetFiles.end())
-            modularPresetFiles.push_back(file.path());
-    }
     for(int display=0;display<2;++display)
         surface.bindDisplay(display,lab::DisplayModule::TonePicker,selected,0);
+    scanModularPresets();
     surface.focusDisplay(0);
     toneControl=0;
     ms1Bank=0;
@@ -469,10 +588,11 @@ void chooseSurfaceTone(){
     const auto device=toneInstrumentChoice();
     const bool keep=canKeepTonePatch();
     if(!(keep&&tonePresetChoice==0)){
-        const int chosen=tonePresetChoice-int(keep);
+        const int chosen=tonePresetChoice-int(keep)-int(device==lab::ToneInstrument::Modular);
         const auto& presets=lab::tonePresetNames(device);
         lab::TonePatch patch;
-        if(chosen<int(presets.size()))patch=lab::factoryTonePreset(device,chosen);
+        if(chosen<0)patch=lab::TonePatch{};
+        else if(chosen<int(presets.size()))patch=lab::factoryTonePreset(device,chosen);
         else {
             const int index=chosen-int(presets.size());
             if(index<0||index>=int(modularPresetFiles.size()))return;
@@ -506,6 +626,34 @@ void applyToneModule(){
     toneModuleChoice=-1;
 }
 
+void chooseModularSource(lab::TonePatch patch,int pad){
+    HMENU menu=CreatePopupMenu();
+    AppendMenuW(menu,MF_STRING,1,L"Bibliothèque de samples…");
+    AppendMenuW(menu,MF_STRING,2,L"Importer un WAV depuis ce PC…");
+    AppendMenuW(menu,MF_STRING|(patch.modular.loop?MF_CHECKED:0)|(patch.source?0:MF_GRAYED),3,L"Boucler la source audio");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    const std::array<const wchar_t*,6> waves={L"Impact",L"Sinus",L"Triangle",L"Scie",L"Carré",L"Générateurs seuls"};
+    for(int wave=0;wave<int(waves.size());++wave)
+        AppendMenuW(menu,MF_STRING|(!patch.source&&!patch.modular.legacyFm&&patch.waveform==wave?MF_CHECKED:0),10+wave,waves[wave]);
+    POINT point{};
+    GetCursorPos(&point);
+    const int command=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);
+    DestroyMenu(menu);
+    if(command==1){showModularSourceBrowser();return;}
+    if(command==2){
+        const auto path=choose(false,false,library);
+        if(path.empty())return;
+        showModularSourceBrowser();
+        injectModularSource(path);
+        return;
+    }
+    if(command==3)patch.modular.loop=!patch.modular.loop;
+    else if(command>=10&&command<16){
+        patch.source.reset();patch.modular.legacyFm=false;patch.waveform=command-10;
+    }else return;
+    if(engine.setTonePatch(pad,patch))markProjectDirty();
+}
+
 void toneAction(int display,int action){
     const auto& binding=surface.displays[display];
     auto patch=engine.tonePatch(binding.pad);
@@ -514,8 +662,8 @@ void toneAction(int display,int action){
     if(display==0){
         if(action==0){showSurfaceTone();return;}
         if(action==1){
-            if(patch->source||patch->modular.legacyFm){patch->source.reset();patch->modular.legacyFm=false;patch->waveform=1;}
-            else patch->waveform=(patch->waveform+1)%6;
+            chooseModularSource(*patch,binding.pad);
+            return;
         }
         if(action==2){
             const int page=(binding.page+1)%lab::modularControlPages(slot.type);
@@ -1176,6 +1324,10 @@ void moveSurfaceBrowserCategory(int display,int delta){
 void loadSurfaceBrowserSelection(int display){
     display=std::clamp(display,0,lab::SurfaceDisplays-1);auto& browser=browsers[display];if(browser.entries.empty()){status=L"Browser KICK — ce dossier est vide.";return;}
     if(browser.selected<0||browser.selected>=int(browser.entries.size()))return;if(browser.entries[browser.selected].directory){moveSurfaceBrowserCategory(display,1);return;}
+    if(isModularSourceBrowser(display)){
+        injectModularSource(browser.entries[browser.selected].path);
+        return;
+    }
     // The selected pad is the single load destination. A display may have
     // previously hosted Sequencer/Programs, whose bindings intentionally do
     // not follow pad selection; never reuse that stale display-local pad here.
@@ -1206,6 +1358,7 @@ void closeSurfaceModule(){
 
     if(surface.displays[display].module==lab::DisplayModule::Browser){
         engine.stopPreview();
+        if(isModularSourceBrowser(display)){surface.displays[display]=modularSourceReturn;return;}
         if(display==1&&surface.displays[0].module==lab::DisplayModule::Keygroups){
             const auto snapshot=engine.snapshot();
             if(snapshot.programs[snapshot.program].keyZones){showSurfaceKeygroups();return;}
@@ -1654,7 +1807,8 @@ bool surfaceClick(int x,int y,bool right){
                     if(toneChoiceBox(row).contains(x,y)){selectToneInstrument(row);return true;}
             }else{
                 if(toneActionBox(1,2).contains(x,y)){chooseSurfaceTone();return true;}
-                if(toneChoice==0&&toneActionBox(1,0).contains(x,y)){browseModularPreset();return true;}
+                if(toneChoice==0&&toneActionBox(1,0).contains(x,y)){manageModularPresets();return true;}
+                if(toneChoice==0&&toneActionBox(1,1).contains(x,y)){showModularSourceBrowser();return true;}
                 const int count=tonePresetCount(),first=toneListFirst(tonePresetChoice,count);
                 for(int row=0;row<ToneListRows&&first+row<count;++row)
                     if(toneListBox(1,row).contains(x,y)){tonePresetChoice=first+row;return true;}
@@ -1665,9 +1819,8 @@ bool surfaceClick(int x,int y,bool right){
             if(display==1){
                 if(toneActionBox(1,0).contains(x,y)){toneModuleChoice=-1;return true;}
                 if(toneActionBox(1,2).contains(x,y)){applyToneModule();return true;}
-                const int first=toneListFirst(toneModuleChoice,lab::ModularModuleCount);
-                for(int row=0;row<ToneListRows;++row)
-                    if(toneListBox(1,row).contains(x,y)){toneModuleChoice=first+row;return true;}
+                for(int index=0;index<lab::ModularModuleCount;++index)
+                    if(modularModuleBox(index).contains(x,y)){toneModuleChoice=index;return true;}
             }
             return true;
         }
@@ -2170,18 +2323,24 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
             const int first=toneListFirst(tonePresetChoice,count);
             for(int row=0;row<ToneListRows&&first+row<count;++row)
                 button(dc,toneListBox(1,row),tonePresetName(first+row),first+row==tonePresetChoice);
-            if(toneChoice==0)button(dc,toneActionBox(1,0),L"Parcourir…");
+            if(toneChoice==0){
+                button(dc,toneActionBox(1,0),L"Presets / dossier…");
+                button(dc,toneActionBox(1,1),L"Source audio…");
+            }
             button(dc,toneActionBox(1,2),toneChoice==2?L"RETIRER":L"OPEN");
         }
         return;
     }
     if(binding.module==lab::DisplayModule::Tone&&toneModuleChoice>=0){
-        const auto title=L"MODULAR  ·  SLOT "+number(binding.slot+1);
+        const auto title=L"MODULAR  ·  SLOT "+number(binding.slot+1)+L"  ·  19 MODULES";
         text(dc,{box.x+14,box.y+9,box.w-28,24},title,12,focused?accent:muted,FW_SEMIBOLD);
         if(display==1){
-            const int first=toneListFirst(toneModuleChoice,lab::ModularModuleCount);
-            for(int row=0;row<ToneListRows;++row)
-                button(dc,toneListBox(1,row),wide(lab::modularModuleName(first+row)),first+row==toneModuleChoice);
+            for(int index=0;index<lab::ModularModuleCount;++index){
+                const auto cell=modularModuleBox(index);
+                const bool chosen=index==toneModuleChoice;
+                round(dc,cell,chosen?accent:themeButtons,line);
+                text(dc,{cell.x+6,cell.y,cell.w-12,cell.h},wide(lab::modularModuleName(index)),11,chosen?bg:ink,FW_SEMIBOLD);
+            }
             button(dc,toneActionBox(1,0),L"Annuler");
             button(dc,toneActionBox(1,2),L"CHOISIR");
         }
@@ -2234,7 +2393,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
         static const std::array<const wchar_t*,6> waves={L"Impact",L"Sinus",L"Triangle",L"Dent de scie",L"Carré",L"Sans source"};
         if(display==0){
             button(dc,toneActionBox(0,0),L"Choix TONE");
-            button(dc,toneActionBox(0,1),patch->modular.legacyFm?L"FM historique":patch->source?L"Audio intégré":waves[patch->waveform]);
+            button(dc,toneActionBox(0,1),patch->source?L"Source · Audio":L"Source · "+std::wstring(patch->modular.legacyFm?L"FM historique":waves[patch->waveform]));
             button(dc,toneActionBox(0,2),L"Paramètres "+number(binding.page+1)+L"/"+number(lab::modularControlPages(slot.type)));
         }else{
             button(dc,toneActionBox(1,0),L"Type");
@@ -2416,7 +2575,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
     }
     if(binding.module==lab::DisplayModule::Browser){
         const auto& browser=browsers[display];
-        text(dc,{box.x+14,box.y+9,290,24},L"ÉCRAN "+std::wstring(display?L"B":L"A")+L"  ·  BROWSER  ·  PAD "+padName(binding.pad),12,focused?accent:muted,FW_SEMIBOLD);
+        text(dc,{box.x+14,box.y+9,290,24},L"ÉCRAN "+std::wstring(display?L"B":L"A")+(isModularSourceBrowser(display)?L"  ·  SOURCE MODULAR  ·  PAD ":L"  ·  BROWSER  ·  PAD ")+padName(binding.pad),12,focused?accent:muted,FW_SEMIBOLD);
         button(dc,surfaceBrowserSourceBox(display),browser.external?L"SOURCE · PC":L"SOURCE · BIBLIO");
         fill(dc,{box.x+14,box.y+39,box.w-28,1},RGB(34,48,57));
         button(dc,surfaceBrowserPreviousBox(display),L"<");button(dc,surfaceBrowserCategoryBox(display),surfaceBrowserPath(browser),true);button(dc,surfaceBrowserNextBox(display),L">");
@@ -2425,7 +2584,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
             const bool directory=index<int(browser.entries.size())&&browser.entries[index].directory;const std::wstring name=index<int(browser.entries.size())?(directory?L"[DOSSIER]  ":L"")+browser.entries[index].path.filename().wstring():(row==0&&browser.entries.empty()?L"Dossier vide":L"");
             text(dc,{b.x+10,b.y,b.w-20,b.h},name,10,selectedFile?bg:(browser.entries.empty()?muted:ink),selectedFile?FW_SEMIBOLD:FW_NORMAL);
         }
-        const bool directory=browser.selected>=0&&browser.selected<int(browser.entries.size())&&browser.entries[browser.selected].directory;button(dc,surfaceBrowserModeBox(display),surfaceBrowserModeName(browser.auditionMode),browser.auditionMode>0);button(dc,surfaceBrowserAuditionBox(display),L"Écouter",browser.auditionMode>0&&!directory);button(dc,surfaceBrowserLoadBox(display),directory?L"Ouvrir":L"Charger",!browser.entries.empty());button(dc,surfaceBrowserManageBox(display),libraryImport.valid()?L"Import en cours":browser.external?L"Source":L"Gérer");
+        const bool directory=browser.selected>=0&&browser.selected<int(browser.entries.size())&&browser.entries[browser.selected].directory;button(dc,surfaceBrowserModeBox(display),surfaceBrowserModeName(browser.auditionMode),browser.auditionMode>0);button(dc,surfaceBrowserAuditionBox(display),L"Écouter",browser.auditionMode>0&&!directory);button(dc,surfaceBrowserLoadBox(display),directory?L"Ouvrir":isModularSourceBrowser(display)?L"Injecter":L"Charger",!browser.entries.empty());button(dc,surfaceBrowserManageBox(display),libraryImport.valid()?L"Import en cours":browser.external?L"Source":L"Gérer");
         return;
     }
     if(binding.module==lab::DisplayModule::Chords){
@@ -2588,7 +2747,7 @@ std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot
     if(module==lab::DisplayModule::Mixer){const int track=mixerTrackFor(display,soft);const auto& data=snapshot.sequences[snapshot.sequence].tracks[track];return (data.mute?L"M ":data.solo?L"S ":data.armed?L"R ":L"")+number(track+1);}
     if(module==lab::DisplayModule::PadMixer){const int pad=padMixerPadFor(display,soft);return (snapshot.edits[pad].mute?L"M ":L"")+padName(pad);}
     if(module==lab::DisplayModule::PadMute){const int pad=display*8+soft;return (snapshot.edits[pad].mute?L"M ":L"")+padName(pad);}
-    if(module==lab::DisplayModule::Browser)return std::array<std::wstring,4>{L"RETOUR",L"ÉCOUTER",L"CHARGER",L"SOURCE"}[soft];
+    if(module==lab::DisplayModule::Browser)return std::array<std::wstring,4>{L"RETOUR",L"ÉCOUTER",isModularSourceBrowser(display)?L"INJECTER":L"CHARGER",L"SOURCE"}[soft];
     if(module==lab::DisplayModule::Keygroups)return std::array<std::wstring,4>{L"CHARGER WAV",L"BROWSER",L"ÉCOUTER",L"PROGRAMS"}[soft];
     if(module==lab::DisplayModule::Programs)return display==0?std::array<std::wstring,4>{L"ASSIGNER",L"NOUVEAU",L"DUPLIQUER",L"SUPPRIMER"}[soft]:std::array<std::wstring,4>{L"CHARGER KIT",L"SAUVER KIT",L"PAD EDIT",L"NOUV. KEYGROUP"}[soft];
     if(module==lab::DisplayModule::Inserts)return L"SLOT "+number(soft+1);
