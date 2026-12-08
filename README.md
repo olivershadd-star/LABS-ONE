@@ -50,3 +50,9 @@ Le menu **Édition** regroupe la copie, le collage et le renommage. Dans **Fichi
 LABS ONE reprend Groovebox, dérivée de KICK. Les versions autonomes de [Modular](https://github.com/olivershadd-star/MODULAR) et [MS1](https://github.com/olivershadd-star/MS1) vivent dans leurs propres dépôts. Les sources intégrées et les notices sont dans [vendor](experiments/kicklab/source/vendor).
 
 Le [guide de compilation](LABS-ONE.md#compilation) explique comment construire LABS ONE. Un tag `labs-one-vX.Y.Z` déclenche le build Windows, les tests du moteur et de l’interface, puis la publication du ZIP. Le lien en haut de ce README pointe vers la dernière version publiée.
+
+## Attribution / Paternité
+
+**Aniki Shad / ANKS Labs — LABS-ONE.** Si vous réutilisez les contributions originales d'ANKS Labs lorsque la licence le permet, merci de citer leur auteur et [le projet source](https://github.com/olivershadd-star/LABS-ONE). Respectez les licences et crédits des tiers. Cette mention ne change pas la licence du dépôt.
+
+If you reuse original ANKS Labs contributions where permitted, please credit **Aniki Shad / ANKS Labs** and link to the original project. Preserve third-party notices and applicable licences. This notice does not grant additional rights or change the project's licence.
