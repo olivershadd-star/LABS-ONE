@@ -381,6 +381,9 @@ public:
     void playSong();
     void setPlaying(bool); void stop();
     void setTempo(double); void setVolume(double);
+    Engine& synthTrack(int track);
+    void setBusLevel(int bus,double level);
+    std::array<double,4> busLevels() const;
     bool prepareCrossfadeBlock(int group,std::string& error);
     void setCrossfadeMode(CrossfadeMode mode);
     void setCrossfadePosition(double position);
@@ -422,7 +425,7 @@ public:
     bool exportSongWav(const std::string&,std::string& error);
     bool open(const std::string&,std::string& error,const std::string& sampleRoot={});
 private:
-    using StemBlock=std::array<std::array<float,Block*2>,Pads>;
+    using StemBlock=std::array<std::array<float,Block*2>,Pads+3>;
     void renderBlock(float* output,StemBlock* stems,bool offline,bool preMaster=false);
     bool exportWav(const std::string&,std::string& error,bool song,int sequence=-1,bool stems=false);
     bool loadLayerImpl(int pad,int layer,const std::string& path,std::string& error,bool resetEdit);

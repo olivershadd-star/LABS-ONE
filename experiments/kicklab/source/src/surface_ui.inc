@@ -322,10 +322,10 @@ Box ms1ControlBox(int display,int bank,int knob)const{
     return box;
 }
 
-bool surfaceIsMs1(int display)const{
+bool surfaceIsMs1(int display){
     const auto& binding=surface.displays[display];
     if(binding.module!=lab::DisplayModule::Tone)return false;
-    const auto patch=engine.tonePatch(binding.pad);
+    const auto patch=instrumentEngine().tonePatch(binding.pad);
     return patch&&patch->instrument==lab::ToneInstrument::Ms1;
 }
 
@@ -394,7 +394,7 @@ bool isModularSourceBrowser(int display)const{
 void showModularSourceBrowser(){
     modularSourceReturn=surface.displays[1];
     const int pad=surface.displays[0].pad;
-    modularSourceProgram=engine.snapshot().program;
+    modularSourceProgram=instrumentEngine().snapshot().program;
     showSurfaceBrowser(1);
     surface.bindDisplay(1,lab::DisplayModule::Browser,pad,0,1);
     status=L"Source Modular · choisis un WAV, puis INJECTER. SOURCE et Gérer donnent accès à ta bibliothèque.";
@@ -402,12 +402,12 @@ void showModularSourceBrowser(){
 
 void injectModularSource(const std::filesystem::path& file){
     const int pad=surface.displays[1].pad;
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     if(snapshot.program!=modularSourceProgram){
         status=L"Le programme a changé. Rouvre la bibliothèque depuis le pad voulu.";
         return;
     }
-    auto patch=engine.tonePatch(pad);
+    auto patch=instrumentEngine().tonePatch(pad);
     if(!patch||patch->instrument!=lab::ToneInstrument::Modular){
         patch=lab::TonePatch{};
         patch->modular.root=snapshot.sequences[snapshot.sequence].rootNote;
@@ -420,12 +420,12 @@ void injectModularSource(const std::filesystem::path& file){
     // The generator-only source suppresses sample playback in the rack.
     if(patch->waveform==5)patch->waveform=1;
     engine.stopPreview();
-    if(!engine.setTonePatch(pad,patch))return;
+    if(!instrumentEngine().setTonePatch(pad,patch))return;
     if(modularSourceReturn.module==lab::DisplayModule::Tone)
         surface.displays[1]=modularSourceReturn;
     else for(int display=0;display<2;++display)
         surface.bindDisplay(display,lab::DisplayModule::Tone,pad,0);
-    selectPad(pad);
+    if(!performanceTrack)selectPad(pad);
     surface.focusDisplay(0);
     lastTonePitch[pad].reset();
     markProjectDirty();
@@ -437,16 +437,16 @@ static constexpr int ToneListRows=5;
 lab::ToneInstrument toneInstrumentChoice()const{
     return toneChoice==1?lab::ToneInstrument::Ms1:lab::ToneInstrument::Modular;
 }
-bool canKeepTonePatch()const{
-    const auto patch=engine.tonePatch(surface.displays[0].pad);
+bool canKeepTonePatch(){
+    const auto patch=instrumentEngine().tonePatch(surface.displays[0].pad);
     return patch&&patch->instrument==toneInstrumentChoice();
 }
-int tonePresetCount()const{
+int tonePresetCount(){
     if(toneChoice==2)return 0;
     return int(lab::tonePresetNames(toneInstrumentChoice()).size())+int(canKeepTonePatch())+
            (toneChoice==0?1+int(modularPresetFiles.size()):0);
 }
-std::wstring tonePresetName(int index)const{
+std::wstring tonePresetName(int index){
     if(canKeepTonePatch()){
         if(index==0)return L"Patch actuel du pad";
         --index;
@@ -546,12 +546,12 @@ Box toneActionBox(int display,int action)const{
 
 void showSurfaceTone(){
     sequencerView=false;
-    const auto patch=engine.tonePatch(selected);
+    const auto patch=instrumentEngine().tonePatch(instrumentPad());
     toneChoice=patch&&patch->instrument==lab::ToneInstrument::Ms1?1:0;
     tonePresetChoice=0;
     toneModuleChoice=-1;
     for(int display=0;display<2;++display)
-        surface.bindDisplay(display,lab::DisplayModule::TonePicker,selected,0);
+        surface.bindDisplay(display,lab::DisplayModule::TonePicker,instrumentPad(),0);
     scanModularPresets();
     surface.focusDisplay(0);
     toneControl=0;
@@ -565,10 +565,10 @@ void selectToneSlot(int slot,bool move=false){
         if(move){ms1Bank=1-ms1Bank;return;}
         if(binding.slot!=slot)ms1Bank=0;
     }else if(move){
-        auto patch=engine.tonePatch(binding.pad);
+        auto patch=instrumentEngine().tonePatch(binding.pad);
         if(patch&&patch->instrument==lab::ToneInstrument::Modular&&slot!=binding.slot){
             lab::moveToneSlot(*patch,binding.slot,slot);
-            if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+            if(instrumentEngine().setTonePatch(binding.pad,patch))markProjectDirty();
         }
     }
     if(binding.slot!=slot)for(auto& screen:surface.displays)screen.page=0;
@@ -579,8 +579,8 @@ void selectToneSlot(int slot,bool move=false){
 void chooseSurfaceTone(){
     const int pad=surface.displays[0].pad;
     if(toneChoice==2){
-        if(engine.tonePatch(pad)&&engine.setTonePatch(pad,{}))markProjectDirty();
-        padMode=0;
+        if(instrumentEngine().tonePatch(pad)&&instrumentEngine().setTonePatch(pad,{}))markProjectDirty();
+        padMode=performanceTrack?1:0;
         status=L"Source du pad "+padName(pad)+L" : sample.";
         return;
     }
@@ -596,17 +596,17 @@ void chooseSurfaceTone(){
             const int index=chosen-int(presets.size());
             if(index<0||index>=int(modularPresetFiles.size()))return;
             const auto& path=modularPresetFiles[index];
-            if(keep)patch=*engine.tonePatch(pad);
+            if(keep)patch=*instrumentEngine().tonePatch(pad);
             std::string error;
             if(!lab::importModularPreset(path.u8string(),patch,error)){
                 status=wide(error);
                 return;
             }
         }
-        if(!engine.setTonePatch(pad,patch))return;
+        if(!instrumentEngine().setTonePatch(pad,patch))return;
         markProjectDirty();
     }
-    selectPad(pad);
+    if(!performanceTrack)selectPad(pad);
     for(int display=0;display<2;++display)
         surface.bindDisplay(display,lab::DisplayModule::Tone,pad,0);
     surface.focusDisplay(0);
@@ -614,13 +614,13 @@ void chooseSurfaceTone(){
 
 void applyToneModule(){
     const auto& binding=surface.displays[0];
-    auto patch=engine.tonePatch(binding.pad);
+    auto patch=instrumentEngine().tonePatch(binding.pad);
     if(!patch||toneModuleChoice<0)return;
     auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
     if(slot.type!=toneModuleChoice){
         slot=lab::defaultModularSlot(toneModuleChoice);
         for(auto& screen:surface.displays)screen.page=0;
-        if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+        if(instrumentEngine().setTonePatch(binding.pad,patch))markProjectDirty();
     }
     toneModuleChoice=-1;
 }
@@ -650,12 +650,12 @@ void chooseModularSource(lab::TonePatch patch,int pad){
     else if(command>=10&&command<16){
         patch.source.reset();patch.modular.legacyFm=false;patch.waveform=command-10;
     }else return;
-    if(engine.setTonePatch(pad,patch))markProjectDirty();
+    if(instrumentEngine().setTonePatch(pad,patch))markProjectDirty();
 }
 
 void toneAction(int display,int action){
     const auto& binding=surface.displays[display];
-    auto patch=engine.tonePatch(binding.pad);
+    auto patch=instrumentEngine().tonePatch(binding.pad);
     if(!patch||patch->instrument==lab::ToneInstrument::Ms1)return;
     auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
     if(display==0){
@@ -674,7 +674,7 @@ void toneAction(int display,int action){
         if(action==1&&slot.type)slot.bypass=!slot.bypass;
         if(action==2){selectToneSlot((binding.slot+1)%8,true);return;}
     }
-    if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+    if(instrumentEngine().setTonePatch(binding.pad,patch))markProjectDirty();
 }
 
 void showSurfacePadPerform(int display){
@@ -682,6 +682,7 @@ void showSurfacePadPerform(int display){
 }
 
 void showSurfaceChords(int display){
+    if(performanceTrack){openPianoRoll();padMode=2;return;}
     const auto snapshot=engine.snapshot();
     if(snapshot.sequences[snapshot.sequence].mode==lab::PerformanceMode::Drum){
         engine.setMelodicSourcePad(selected);
@@ -752,6 +753,7 @@ std::wstring chordPitches(const lab::MelodyNotes& notes)const{
 }
 
 void enterStepMode(){
+    if(performanceTrack){openPianoRoll();return;}
     const auto snapshot=engine.snapshot();const auto& sequence=snapshot.sequences[snapshot.sequence];const bool fromKeyboard=melodicPadMode()&&sequence.mode!=lab::PerformanceMode::Drum;
     if(!fromKeyboard&&padMode!=3&&!snapshot.modular[selected]){engine.setPerformanceMode(lab::PerformanceMode::Drum);stepTrack=selected;}
     padMode=3;editStepPitch=stepDetails=false;for(int display=0;display<2;++display)surface.bindDisplay(display,lab::DisplayModule::Sequencer,0,0,display);const auto current=engine.snapshot();const auto mode=current.sequences[current.sequence].mode;
@@ -783,6 +785,7 @@ void selectStepTrack(int track){
 }
 
 #include "piano_roll.inc"
+#include "tracks_ui.inc"
 #include "arpeggiator_ui.inc"
 #include "crossfade_ui.inc"
 
@@ -1407,10 +1410,11 @@ void setSurfaceQLink(int display,int knob,double ratio){
     if(binding.module==lab::DisplayModule::Sequencer&&display==1&&!stepDetails){
         setStepBasicRatio(knob,ratio);return;
     }
+    if(binding.module==lab::DisplayModule::PerformanceTracks){engine.setBusLevel(knob,ratio);markProjectDirty();return;}
     if(binding.module==lab::DisplayModule::Crossfade&&knob==0){engine.setCrossfadePosition(ratio);markProjectDirty();return;}
     if(binding.module==lab::DisplayModule::Arpeggiator){const int index=display*4+knob;setArpKnob(index,int(std::lround(ratio*arpKnobLimit(index))));return;}
     if(binding.module==lab::DisplayModule::PianoRoll){
-        setPianoRatio(engine.snapshot(),knob,ratio);return;
+        setPianoRatio(instrumentEngine().snapshot(),knob,ratio);return;
     }
     if(binding.module==lab::DisplayModule::TonePicker){
         if(display==0)selectToneInstrument(int(std::lround(2*ratio)));
@@ -1422,20 +1426,20 @@ void setSurfaceQLink(int display,int knob,double ratio){
         return;
     }
     if(binding.module==lab::DisplayModule::Tone){
-        auto patch=engine.tonePatch(binding.pad);
+        auto patch=instrumentEngine().tonePatch(binding.pad);
         if(patch){
             if(patch->instrument==lab::ToneInstrument::Ms1){
                 const int control=ms1Control(display,ms1Bank,knob);
                 const int choices=ms1Choices(binding.slot,control);
                 patch->ms1[binding.slot][control]=choices?std::round(ratio*choices)/choices:ratio;
-                if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+                if(instrumentEngine().setTonePatch(binding.pad,patch))markProjectDirty();
                 return;
             }
             auto& slot=patch->slots[lab::toneSlotIdentity(*patch,binding.slot)];
             const int control=display*4+knob;
             if(*lab::modularControlLabel(slot,binding.page,control)){
                 lab::setModularControl(slot,binding.page,control,ratio);
-                if(engine.setTonePatch(binding.pad,patch))markProjectDirty();
+                if(instrumentEngine().setTonePatch(binding.pad,patch))markProjectDirty();
             }
         }
         return;
@@ -1483,6 +1487,7 @@ void turnSurfaceQLink(int display,int knob,int delta){
         setStepBasicRatio(knob,stepBasicRatio(snapshot,knob)+delta*increments[knob]);
         return;
     }
+    if(binding.module==lab::DisplayModule::PerformanceTracks){engine.setBusLevel(knob,engine.busLevels()[knob]+delta*.01);markProjectDirty();return;}
     if(binding.module==lab::DisplayModule::Crossfade&&knob==0){
         engine.setCrossfadePosition(engine.snapshot().crossfade.position+delta*.015);markProjectDirty();return;
     }
@@ -1492,7 +1497,7 @@ void turnSurfaceQLink(int display,int knob,int delta){
         setArpKnob(index,arpKnobValue(snapshot.sequences[snapshot.sequence].arp,index)+delta);return;
     }
     if(binding.module==lab::DisplayModule::PianoRoll){
-        const auto snapshot=engine.snapshot();
+        const auto snapshot=instrumentEngine().snapshot();
         setPianoRatio(snapshot,knob,pianoRatio(snapshot,knob)+double(delta)/pianoKnobSteps(snapshot,knob));
         return;
     }
@@ -1502,7 +1507,7 @@ void turnSurfaceQLink(int display,int knob,int delta){
         return;
     }
     if(binding.module==lab::DisplayModule::Tone){
-        const auto patch=engine.tonePatch(binding.pad);
+        const auto patch=instrumentEngine().tonePatch(binding.pad);
         if(patch){
             if(patch->instrument==lab::ToneInstrument::Ms1){
                 const int control=ms1Control(display,ms1Bank,knob);
@@ -1754,7 +1759,7 @@ void activateSurfaceMenu(){
     if(surface.displays[surface.focusedDisplay].module==lab::DisplayModule::Tone){
         if(toneModuleChoice>=0){applyToneModule();return;}
         if(surfaceIsMs1(surface.focusedDisplay)){ms1Bank=1-ms1Bank;return;}
-        if(engine.tonePatch(surface.displays[surface.focusedDisplay].pad))toneAction(1,surface.shift?1:0);
+        if(instrumentEngine().tonePatch(surface.displays[surface.focusedDisplay].pad))toneAction(1,surface.shift?1:0);
         else showSurfaceTone();
         return;
     }
@@ -1840,7 +1845,7 @@ bool surfaceClick(int x,int y,bool right){
         for(int knob=0;knob<4;++knob)if(surfaceKnobBox(display,knob).contains(x,y)){
             surface.focusDisplay(display);
             const auto module=surface.displays[display].module;
-            if(!right&&(module==lab::DisplayModule::TonePicker||module==lab::DisplayModule::Tone||module==lab::DisplayModule::Chords||module==lab::DisplayModule::Keygroups||module==lab::DisplayModule::Inserts||module==lab::DisplayModule::Sample||module==lab::DisplayModule::PadPerform||module==lab::DisplayModule::NextSequence||module==lab::DisplayModule::Song||module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer||module==lab::DisplayModule::Tempo||module==lab::DisplayModule::EditOperations||module==lab::DisplayModule::Events||module==lab::DisplayModule::Sequencer||module==lab::DisplayModule::PianoRoll||module==lab::DisplayModule::Arpeggiator||module==lab::DisplayModule::Crossfade||isSurfacePerformancePage(module))){
+            if(!right&&(module==lab::DisplayModule::TonePicker||module==lab::DisplayModule::Tone||module==lab::DisplayModule::Chords||module==lab::DisplayModule::Keygroups||module==lab::DisplayModule::Inserts||module==lab::DisplayModule::Sample||module==lab::DisplayModule::PadPerform||module==lab::DisplayModule::NextSequence||module==lab::DisplayModule::Song||module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer||module==lab::DisplayModule::Tempo||module==lab::DisplayModule::EditOperations||module==lab::DisplayModule::Events||module==lab::DisplayModule::Sequencer||module==lab::DisplayModule::PianoRoll||module==lab::DisplayModule::Arpeggiator||module==lab::DisplayModule::Crossfade||module==lab::DisplayModule::PerformanceTracks||isSurfacePerformancePage(module))){
                 surfaceDragDisplay=display;surfaceDragKnob=knob;surfaceDragStartY=y;surfaceDragLastStep=0;SetCapture(window);
             }
             return true;
@@ -1892,6 +1897,7 @@ bool surfaceClick(int x,int y,bool right){
                 if(toneActionBox(display,action).contains(x,y)){toneAction(display,action);return true;}
             return true;
         }
+        if(binding.module==lab::DisplayModule::PerformanceTracks)return clickPerformanceTracks(x,y);
         if(binding.module==lab::DisplayModule::Crossfade)return clickCrossfade(x,y,right);
         if(binding.module==lab::DisplayModule::Arpeggiator){
             if(display==0){for(int i=0;i<int(arpPresets.size());++i)if(arpPresetBox(i).contains(x,y)){useArpPreset(i);break;}}
@@ -2188,7 +2194,7 @@ bool maschineClick(int x,int y,bool right){
         switch(index){
         case 1: showSurfacePrograms(surface.focusedDisplay);break;
         case 2: showSurfaceSong(surface.focusedDisplay);break;
-        case 3: if(right||surface.shift)showSurfacePadMixer(0);else showSurfaceMixer(0);break;
+        case 3: if(surface.shift)showSurfacePadMixer(0);else if(right)showSurfaceMixer(0);else showPerformanceTracks(true);break;
         case 4: showSurfaceBrowser(surface.focusedDisplay);break;
         case 5: openSampleEditor();break;
         case 6: dispatch({lab::SurfaceAction::PagePrevious});break;
@@ -2206,8 +2212,9 @@ bool maschineClick(int x,int y,bool right){
     }
     for(int mode=0;mode<4;++mode)if(modeBox(mode).contains(x,y)){
         if(mode==2){showSurfaceChords(surface.focusedDisplay);return true;}
-        if(mode==3){enterStepMode();return true;}
+        if(mode==3){if(performanceTrack)openPianoRoll();else enterStepMode();return true;}
         if(mode==1){openPianoRoll();return true;}
+        performanceTrack=0;
         padMode=mode;
         if(mode==0){engine.setTrackProgram(stepTrack,lab::ProgramType::Drum);engine.setPerformanceMode(lab::PerformanceMode::Drum);markProjectDirty();}
         status=L"Pad Mode — les 16 pads jouent les samples du groupe.";
@@ -2239,6 +2246,7 @@ bool maschineClick(int x,int y,bool right){
         }
         return true;
     }
+    if(tracksButton().contains(x,y)){if(right)showPerformanceTracks(true);else showPerformanceTracks(false);return true;}
     if(crossfadePanelButton().contains(x,y)){showCrossfade();return true;}
     for(int column=0;column<4;++column)if(performanceButtonBox(column).contains(x,y)){
         if(column==0)showSurfaceProgram(surface.focusedDisplay);else if(column==2)showSurfaceInserts(surface.focusedDisplay);else if(column==3){padMode=1;showSurfacePadPerform(surface.focusedDisplay);}
@@ -2290,7 +2298,7 @@ bool maschineClick(int x,int y,bool right){
         }else showMacros(surface.focusedDisplay);
         return true;
     }
-    for(int buttonIndex=0;buttonIndex<8;++buttonIndex)if(brandPushBox(buttonIndex).contains(x,y)){if(right){lpdLearnPad=buttonIndex;status=L"LPD8 Learn — frappe le pad physique destiné au bloc "+std::wstring(1,wchar_t(L'A'+buttonIndex))+L".";}else selectGroupBlock(buttonIndex);return true;}
+    for(int buttonIndex=0;buttonIndex<8;++buttonIndex)if(brandPushBox(buttonIndex).contains(x,y)){if(right){lpdLearnPad=buttonIndex;status=L"LPD8 Learn — frappe le pad physique destiné au bloc "+std::wstring(1,wchar_t(L'A'+buttonIndex))+L".";}else selectPerformanceBlock(buttonIndex);return true;}
     if(brandMasterBox().contains(x,y)){
         const auto box=brandMasterBox();auto snapshot=engine.snapshot();engine.setVolume(std::clamp((x-(box.x+12))/double(box.w-24),0.,1.));markProjectDirty();
         return true;
@@ -2303,7 +2311,7 @@ void paintSurfaceKnob(HDC dc,int display,int knob,const lab::Snapshot& snapshot)
     double ratio=.5;bool assigned=false;
     const auto& binding=surface.displays[display];
     if(binding.module==lab::DisplayModule::Tone){
-        const auto patch=engine.tonePatch(binding.pad);
+        const auto patch=instrumentEngine().tonePatch(binding.pad);
         if(patch){
             if(patch->instrument==lab::ToneInstrument::Ms1){
                 ratio=patch->ms1[binding.slot][ms1Control(display,ms1Bank,knob)];
@@ -2317,9 +2325,10 @@ void paintSurfaceKnob(HDC dc,int display,int knob,const lab::Snapshot& snapshot)
         }
     }
     else if(binding.module==lab::DisplayModule::Sequencer&&display==1&&!stepDetails){ratio=stepBasicRatio(snapshot,knob);assigned=true;}
+    else if(binding.module==lab::DisplayModule::PerformanceTracks){ratio=engine.busLevels()[knob];assigned=true;}
     else if(binding.module==lab::DisplayModule::Crossfade&&knob==0){ratio=snapshot.crossfade.position;assigned=true;}
     else if(binding.module==lab::DisplayModule::Arpeggiator){const int index=display*4+knob;ratio=double(arpKnobValue(snapshot.sequences[snapshot.sequence].arp,index))/arpKnobLimit(index);assigned=true;}
-    else if(binding.module==lab::DisplayModule::PianoRoll){ratio=pianoRatio(snapshot,knob);assigned=true;}
+    else if(binding.module==lab::DisplayModule::PianoRoll){ratio=pianoRatio(performanceTrack?*instrumentPaint:snapshot,knob);assigned=true;}
     else if(binding.module==lab::DisplayModule::Mixer){const auto& track=snapshot.sequences[snapshot.sequence].tracks[mixerTrackFor(display,knob)];ratio=mixerParameter==0?track.level:(track.pan+1.)*.5;assigned=true;}
     else if(binding.module==lab::DisplayModule::PadMixer){const auto& edit=snapshot.edits[padMixerPadFor(display,knob)];ratio=padMixerParameter==0?edit.gain*.5:(edit.pan+1.)*.5;assigned=true;}
     else if(binding.module==lab::DisplayModule::Sample){const int pad=std::clamp(binding.pad,0,lab::Pads-1);if(binding.page==4){const auto& item=snapshot.layers[pad][std::clamp(binding.slot,0,lab::PadLayers-1)];ratio=knob==0?binding.slot/double(lab::PadLayers-1):knob==1?(item.velocityStart-1)/126.:knob==2?(item.velocityEnd-1)/126.:item.reverse?1.:0.;}else ratio=surfaceProgramRatio(snapshot.edits[pad],binding.page,knob);assigned=binding.page!=2||knob<2;}
@@ -2367,7 +2376,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
     round(dc,box,screen,focused?accent:line);
     const auto& binding=surface.displays[display];
     if(binding.module==lab::DisplayModule::TonePicker){
-        const auto heading=display?L"PRESETS  ·  "+toneChoices[toneChoice]:L"TONE  ·  PAD "+padName(binding.pad);
+        const auto heading=display?L"PRESETS  ·  "+toneChoices[toneChoice]:(performanceTrack?L"TONE · PISTE "+number(performanceTrack+1):L"TONE  ·  PAD "+padName(binding.pad));
         text(dc,{box.x+14,box.y+9,box.w-28,24},heading,12,focused?accent:muted,FW_SEMIBOLD);
         if(display==0){
             for(int row=0;row<int(toneChoices.size());++row)
@@ -2401,7 +2410,7 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
         return;
     }
     if(binding.module==lab::DisplayModule::Tone){
-        const auto patch=engine.tonePatch(binding.pad);
+        const auto patch=instrumentEngine().tonePatch(binding.pad);
         if(patch&&patch->instrument==lab::ToneInstrument::Ms1){
             const int page=binding.slot;
             auto title=L"MS1  ·  "+std::wstring(ms1PageNames[page])+L"  ·  PAD "+padName(binding.pad);
@@ -2517,9 +2526,10 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
         }
         return;
     }
+    if(binding.module==lab::DisplayModule::PerformanceTracks){paintPerformanceTracks(dc,snapshot);return;}
     if(binding.module==lab::DisplayModule::Crossfade){paintCrossfade(dc,snapshot);return;}
     if(binding.module==lab::DisplayModule::Arpeggiator){paintArpeggiator(dc,display,snapshot);return;}
-    if(binding.module==lab::DisplayModule::PianoRoll){paintPianoRoll(dc,snapshot);return;}
+    if(binding.module==lab::DisplayModule::PianoRoll){paintPianoRoll(dc,performanceTrack?*instrumentPaint:snapshot);return;}
     if(binding.module==lab::DisplayModule::Sequencer){
         const auto& sequence=snapshot.sequences[snapshot.sequence];const bool melodic=!usePadRows(snapshot);const std::wstring pattern=snapshot.sequence<8?std::wstring(1,wchar_t(L'A'+snapshot.sequence)):number(snapshot.sequence+1);
         text(dc,{box.x+14,box.y+9,330,24},L"ÉCRAN "+std::wstring(display?L"B":L"A")+L"  ·  STEP  ·  PATTERN "+pattern,12,focused?accent:muted,FW_SEMIBOLD);text(dc,{box.x+350,box.y+9,176,24},snapshot.playing?L"PLAY "+number(snapshot.playBar+1)+L" / "+number(sequence.bars):L"STOP",9,snapshot.playing?gold:muted,FW_SEMIBOLD,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);fill(dc,{box.x+14,box.y+39,box.w-28,1},line);
@@ -2790,11 +2800,11 @@ void paintSurfaceDisplay(HDC dc,int display,const lab::Snapshot& snapshot){
     }
 }
 
-std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot)const{
+std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot){
     const auto module=surface.displays[display].module;
     if(module==lab::DisplayModule::TonePicker)return display==1&&soft==3?L"OPEN":L"";
     if(module==lab::DisplayModule::Tone){
-        const auto patch=engine.tonePatch(surface.displays[display].pad);
+        const auto patch=instrumentEngine().tonePatch(surface.displays[display].pad);
         if(!patch)return L"";
         const int page=display*4+soft;
         return patch->instrument==lab::ToneInstrument::Ms1?ms1PageNames[page]:L"SLOT "+number(page+1);
@@ -2818,6 +2828,7 @@ std::wstring surfaceSoftLabel(int display,int soft,const lab::Snapshot& snapshot
     if(module==lab::DisplayModule::Sampler)return std::array<std::wstring,4>{L"ENTRÉE",L"REC / STOP",L"SAUVER WAV",L"CHARGER PAD"}[soft];
     if(module==lab::DisplayModule::Looper)return std::array<std::wstring,4>{L"REC / ANNULER",L"OVERDUB",L"REVERSE",L"SAUVER WAV"}[soft];
     if(module==lab::DisplayModule::Macros)return std::array<std::wstring,4>{L"M1–4 / M5–8",L"LIER FX",L"MIDI LEARN",L"DÉLIER FX"}[soft];
+    if(module==lab::DisplayModule::PerformanceTracks)return std::array<std::wstring,4>{L"RYTHMIQUE",L"TONE 2",L"TONE 3",L"TONE 4"}[soft];
     if(module==lab::DisplayModule::Crossfade)return std::array<std::wstring,4>{L"OFF",L"BLOCS",L"SCÈNES",L"MIDI LEARN"}[soft];
     if(module==lab::DisplayModule::Arpeggiator){
         const std::array<std::wstring,8> labels={snapshot.arpeggiator?L"ARP ON":L"ARP OFF",arpHold?L"HOLD ON":L"HOLD",L"PRESET −",L"PRESET +",L"PAS −",L"PAS +",L"INSCRIRE",L"ACTIF / PAUSE"};
@@ -2887,6 +2898,7 @@ void activateSurfaceSoft(int display,int soft,int bank=-1){
         }
         return;
     }
+    if(module==lab::DisplayModule::PerformanceTracks){selectPerformanceTrack(soft);return;}
     if(module==lab::DisplayModule::Crossfade){
         if(soft<3)selectCrossfadeMode(soft);else{crossfadeLearn=true;status=L"Tourne le potentiomètre MIDI destiné au crossfader.";}
         return;
@@ -2949,7 +2961,7 @@ void paintMaschineControls(HDC dc,const lab::Snapshot& snapshot){
         {L"BROWSER",L"Plug-in"},{L"SAMPLING",L""},{L"<",L"Page"},{L">",L"Page"},
         {L"FILE",L"Save"},{L"SETTINGS",L""},{L"AUTO",L"Write"},{L"MACROS",L"Assignations"}
     }};
-    for(int i=0;i<12;++i){if(i==0||i==8||i==9)continue;const bool available=true;const auto module=surface.displays[0].module;const bool on=i==10?automationWrite:i==3&&(module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer);hardwareButton(dc,shortcutBox(i),shortcuts[i].first,shortcuts[i].second,on,available);}
+    for(int i=0;i<12;++i){if(i==0||i==8||i==9)continue;const bool available=true;const auto module=surface.displays[0].module;const bool on=i==10?automationWrite:i==3&&(module==lab::DisplayModule::Mixer||module==lab::DisplayModule::PadMixer||(module==lab::DisplayModule::PerformanceTracks&&trackMixer));hardwareButton(dc,shortcutBox(i),shortcuts[i].first,shortcuts[i].second,on,available);}
 
     hardwareButton(dc,utilityButtonBox(0),L"MENU",L"A + B",false,true);
     hardwareButton(dc,utilityButtonBox(1),L"PADS",L"",!sequencerView,true);
@@ -2963,6 +2975,7 @@ void paintMaschineControls(HDC dc,const lab::Snapshot& snapshot){
     }};
     for(int i=0;i<4;++i)hardwareButton(dc,performanceButtonBox(i),performance[i].first,performance[i].second);
 
+    hardwareButton(dc,tracksButton(),L"PISTES",L"Rythmique + 3 Tone",performanceTrack>0);
     hardwareButton(dc,crossfadePanelButton(),L"CROSSFADER",L"Blocs / Scènes",
         snapshot.crossfade.mode!=lab::CrossfadeMode::Off);
 
@@ -3007,8 +3020,8 @@ void paintMaschineControls(HDC dc,const lab::Snapshot& snapshot){
         }
         const bool chordPad=padMode==2&&sequence.mode!=lab::PerformanceMode::Drum;
         const auto chord=chordPad?lab::chordForPad(sequence,p):lab::NoMelodyNotes;
-        std::wstring title=editingPadMix?wide(snapshot.names[p]):steps?L"STEP "+number(p+1):chordPad?chordName(chord):notes?noteName(engine.performanceNote(p)):wide(snapshot.names[p]);
-        std::wstring sub=editingPads?(p==editSourcePad?L"SOURCE":p==editDestinationPad?L"DESTINATION":L"PAD "+padName(p)):editingPadMix?(snapshot.edits[p].mute?L"PAD MUTE":L"PAD ACTIF"):steps?(melodicSteps?noteName(stepPitch):L"TRACK "+padName(stepTrack)):chordPad?chordPitches(chord):notes?L"PAD "+padName(sequence.sourcePad):L"PAD "+padName(p);
+        std::wstring title=editingPadMix?wide(snapshot.names[p]):steps?L"STEP "+number(p+1):chordPad?chordName(chord):notes?noteName(instrumentEngine().performanceNote(p)):wide(snapshot.names[p]);
+        std::wstring sub=editingPads?(p==editSourcePad?L"SOURCE":p==editDestinationPad?L"DESTINATION":L"PAD "+padName(p)):editingPadMix?(snapshot.edits[p].mute?L"PAD MUTE":L"PAD ACTIF"):steps?(melodicSteps?noteName(stepPitch):L"TRACK "+padName(stepTrack)):chordPad?chordPitches(chord):notes?(performanceTrack?L"TONE "+number(performanceTrack+1):L"PAD "+padName(sequence.sourcePad)):L"PAD "+padName(p);
         text(dc,{box.x+8,box.y+7,box.w-16,25},title,12,onPadColor(face),FW_SEMIBOLD,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         text(dc,{box.x+8,box.y+52,box.w-16,18},sub,9,onPadColor(face)==darkInk?darkInk:muted,FW_NORMAL,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }

@@ -34,6 +34,14 @@ En **PAD MODE**, un clic droit sur un pad ouvre le menu des sons. **Effacer le s
 - **P5 Longueur** et **P7 Fondu** s’expriment en doubles croches. **P6** règle la vélocité et **P8** le registre affiché. Pour une note de trois mesures qui décroît sur toute sa durée, règle **Longueur** et **Fondu** sur 48. Les réverbérations et delays en aval peuvent continuer après le fondu.
 - Les pads **TONE** gardent une note par pas sur leur propre piste. La voie mélodique des samples et Keygroups accepte les notes superposées. Les réglages de durée étendue et de fondu utilisent le format projet KICKLAB 25.
 
+## Quatre pistes indépendantes
+
+- **PISTES** ouvre la vue des quatre voies. **1 · Rythmique** est la boîte à rythmes à seize pads. Un pad de cette piste peut toujours héberger Modular ou MS1.
+- Sélectionne **TONE 2**, **TONE 3** ou **TONE 4** pour jouer un synthé dédié. **TONE** ouvre son instrument et ses presets. **KEYBOARD** revient au piano roll. Écris un accord à la souris ou joue sur les pads ou un clavier MIDI avec **REC**.
+- Chaque piste a ses propres blocs **A–H**. Les huit touches A–H à l’écran et celles du LPD8 contrôlent la piste sélectionnée. Pendant la lecture, le nouveau bloc entre à la fin de la boucle de sa piste. Sur une piste Tone, les boutons **− / +** règlent de une à quatre mesures pour le bloc actif.
+- **MIXER** ouvre le niveau des quatre voies. **P1–P4** règlent la rythmique et les trois synthés avant le master. Le clic droit sur **MIXER** ouvre le mixeur des seize pistes rythmiques. **Maj + MIXER** ouvre le mixeur des pads.
+- Le projet mémorise les synthés dédiés, les blocs, les notes et les quatre niveaux (KICKLAB 28). Song enchaîne les blocs rythmiques pendant que chacun des trois synthés boucle sur son bloc actif. Lors d’un export STEMS avec des pistes Tone, trois WAV Tone-2 à Tone-4 s’ajoutent aux seize WAV des pads.
+
 ## Démo Windows
 
 Extrais le ZIP dans un dossier dédié et lance `LabsOne.exe`. Ouvre `LABS-ONE-Demo.kicklab`, puis lance **PLAY**. La démo combine des samples et les pads 14, 15 et 16 en TONE. Le mode **Song** enchaîne deux patterns.

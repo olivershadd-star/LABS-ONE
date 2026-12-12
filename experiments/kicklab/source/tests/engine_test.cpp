@@ -872,6 +872,49 @@ void testChordProgressions(const std::filesystem::path& dir){
     engine.releaseArpeggioNotes(common,newHold);
 }
 
+void testDedicatedSynthTracks(const std::filesystem::path& dir){
+    Engine engine;
+    auto& lead=engine.synthTrack(0);
+    auto& bass=engine.synthTrack(1);
+    auto& third=engine.synthTrack(2);
+    check(lead.setTonePatch(0,factoryTonePreset(ToneInstrument::Modular,0)),"lead patch");
+    check(bass.setTonePatch(0,factoryTonePreset(ToneInstrument::Ms1,0)),"bass patch");
+    check(third.setTonePatch(0,factoryTonePreset(ToneInstrument::Ms1,0)),"third patch");
+    lead.setGroup(4);
+    lead.setSequenceBars(2);
+    check(lead.insertStepEvent(60,0,true)&&lead.insertStepEvent(64,0,true)&&lead.insertStepEvent(67,21,true),
+          "dedicated synth could not write a polyphonic riff");
+    bass.setGroup(7);
+    check(bass.insertStepEvent(36,0,true),"bass riff");
+    third.setGroup(3);
+    check(third.insertStepEvent(72,0,true),"third riff");
+    engine.setBusLevel(0,0.);
+    engine.setBusLevel(2,0.);
+    engine.setBusLevel(3,0.);
+    engine.setPlaying(true);
+    float block[Block*2]{};
+    double energy=0.;
+    for(int count=0;count<25;++count){
+        engine.render(block);
+        for(float value:block)energy+=std::abs(value);
+    }
+    check(energy>1.&&engine.snapshot().group==0&&lead.snapshot().group==4&&bass.snapshot().group==7,
+          "inactive buses or synth blocks interfered with the primary pattern");
+    lead.setGroup(2);
+    check(lead.snapshot().queuedGroup==2&&bass.snapshot().queuedGroup<0,"block change affected another track");
+    engine.stop();
+    lead.setGroup(4);
+    engine.setBusLevel(1,.42);
+    const auto project=(dir/"dedicated-synths.kicklab").u8string();
+    std::string error;
+    check(engine.save(project,error)&&engine.open(project,error),error.c_str());
+    const auto pattern=engine.synthTrack(0).snapshot();
+    check(pattern.group==4&&pattern.sequences[4].bars==2&&pattern.sequences[4].melodyEvent(0,64)&&
+        pattern.sequences[4].melodyEvent(21,67)&&engine.synthTrack(2).snapshot().group==3&&
+        engine.synthTrack(1).tonePatch(0)->instrument==ToneInstrument::Ms1&&engine.busLevels()[1]==.42,
+        "project did not restore the four-track mix and riffs");
+}
+
 void testCrossfader(const std::filesystem::path& dir){
     Engine engine;
     std::string error;
@@ -1208,6 +1251,7 @@ int main(int argc,char**argv){try{
     testLibraryManagement(dir);
     testArpeggiator(dir);
     testCrossfader(dir);
+    testDedicatedSynthTracks(dir);
     auto path=[&](const char* n){return (dir/n).u8string();};
     wav(path("mono.wav"),48000,1,300);wav(path("resample.wav"),44100,2,4410);wav(path("long.wav"),48000,2,48000);wav(path("unity.wav"),48000,2,48000,997,32760);wav(path("layer-low.wav"),48000,1,4800,220,1000);wav(path("layer-high.wav"),48000,1,4800,220,10000);rampWav(path("ramp.wav"),4800);wav(path("Bass_Loop_130BPM.wav"),48000,2,int(std::llround(48000.*240./130.)));std::filesystem::create_directories(dir/"packs"/"industrial"/"loops");auto nested=(dir/"packs"/"industrial"/"loops"/"extensible.wav").u8string();extensibleWav(nested,48000,2,4800);
     Engine e;float block[Block*2];std::string error;

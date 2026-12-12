@@ -21,6 +21,10 @@ La surface adopte un fond uni noir et gris métallique, avec des repères jaune 
 
 Dans **Préférences → Choisir le dossier de bibliothèque…**, sélectionne un dossier de loops, samples ou one-shots. Tu peux changer de dossier à tout moment. **Rescanner la bibliothèque** ou **F5** actualise les fichiers visibles. [Détails dans le mode d’emploi](LABS-ONE.md#bibliothèque-de-samples)
 
+## Quatre pistes
+
+La piste 1 garde les seize pads rythmiques. Les pistes 2, 3 et 4 ont chacune un synthé, huit blocs A–H et un piano roll polyphonique. **MIXER** dose les quatre voies avant le master. [Mode d’emploi des quatre pistes](LABS-ONE.md#quatre-pistes-indépendantes)
+
 ## Charger un sample dans Modular
 
 Dans **TONE → Modular → Source audio…**, parcours la bibliothèque de samples et injecte le WAV sélectionné. La commande **Presets / dossier…** gère le dossier des presets et des chaînes Modular. Dans le rack, **Type** affiche les 19 modules disponibles. [Mode d’emploi de Modular](LABS-ONE.md#modular-et-ses-bibliothèques)

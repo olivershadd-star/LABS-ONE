@@ -7,24 +7,24 @@ bool pianoDragging=false,pianoGrabbed=false;
 int pianoDragStep=0,pianoDragPitch=0;
 
 bool pianoOpen()const{
-    return padMode==1&&surface.displays[1].module==lab::DisplayModule::PianoRoll;
+    return (padMode==1||(performanceTrack&&padMode==2))&&surface.displays[1].module==lab::DisplayModule::PianoRoll;
 }
 
 void openPianoRoll(){
     padMode=1;
     sequencerView=false;
-    selectTrack(selected);
-    if(!engine.tonePatch(selected)){
-        engine.setTrackProgram(stepTrack,lab::ProgramType::Keygroup);
-        engine.setMelodicSourcePad(selected);
+    if(!performanceTrack)selectTrack(selected);
+    if(!performanceTrack&&!instrumentEngine().tonePatch(selected)){
+        instrumentEngine().setTrackProgram(stepTrack,lab::ProgramType::Keygroup);
+        instrumentEngine().setMelodicSourcePad(selected);
     }
-    engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
-    surface.bindDisplay(0,lab::DisplayModule::Sequencer);
+    instrumentEngine().setPerformanceMode(lab::PerformanceMode::Chromatic);
+    surface.bindDisplay(0,performanceTrack?lab::DisplayModule::PerformanceTracks:lab::DisplayModule::Sequencer);
     surface.bindDisplay(1,lab::DisplayModule::PianoRoll);
     surface.focusDisplay(1);
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     pianoStep=snapshot.viewBar*lab::Steps;
-    pianoPitch=std::clamp(padEntryPitch(snapshot,selected),0,127);
+    pianoPitch=performanceTrack?60:std::clamp(padEntryPitch(snapshot,selected),0,127);
     pianoLow=std::clamp(pianoPitch-5,0,128-PianoRows);
     pianoSelectedStep=pianoSelectedPitch=-1;
     pianoGrabbed=false;
@@ -33,13 +33,14 @@ void openPianoRoll(){
 }
 
 int pianoTrack(const lab::Snapshot& snapshot)const{
+    if(performanceTrack)return 0;
     return snapshot.modular[selected]?selected:snapshot.sequences[snapshot.sequence].sourcePad;
 }
 
 const lab::StepEvent* pianoEvent(const lab::Snapshot& snapshot,int step,int pitch)const{
     const auto& sequence=snapshot.sequences[snapshot.sequence];
     if(step<0||step>=sequence.bars*lab::Steps)return nullptr;
-    if(!snapshot.modular[selected])return sequence.melodyEvent(step,pitch);
+    if(performanceTrack||!snapshot.modular[selected])return sequence.melodyEvent(step,pitch);
     const auto& event=sequence.drumEvents[selected][step];
     return sequence.drum[selected][step]&&(event.pitch<0?sequence.rootNote:event.pitch)==pitch?&event:nullptr;
 }
@@ -68,34 +69,34 @@ void setPianoCursor(int step,int pitch,const lab::Snapshot& snapshot){
     pianoPitch=std::clamp(pitch,0,127);
     if(pianoPitch<pianoLow)pianoLow=pianoPitch;
     if(pianoPitch>=pianoLow+PianoRows)pianoLow=pianoPitch-PianoRows+1;
-    if(pianoStep/lab::Steps!=snapshot.viewBar)selectStepBar(pianoStep/lab::Steps);
+    if(pianoStep/lab::Steps!=snapshot.viewBar){if(performanceTrack)instrumentEngine().setViewBar(pianoStep/lab::Steps);else selectStepBar(pianoStep/lab::Steps);}
 }
 
 void movePianoCursor(int time,int pitch){
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     const int base=std::clamp(pianoStep,snapshot.viewBar*lab::Steps,(snapshot.viewBar+1)*lab::Steps-1);
     setPianoCursor(base+time,pianoPitch+pitch,snapshot);
 }
 
 void movePianoNote(int step,int pitch){
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     if(!selectedPianoEvent(snapshot))return;
-    const bool tone=snapshot.modular[selected];
+    const bool tone=!performanceTrack&&snapshot.modular[selected];
     const int track=pianoTrack(snapshot);
-    const bool moved=tone?engine.moveToneStep(track,pianoSelectedStep,step,pitch):
-        engine.moveStepEvent(track,pianoSelectedStep,pitch,step,true,pianoSelectedPitch);
+    const bool moved=tone?instrumentEngine().moveToneStep(track,pianoSelectedStep,step,pitch):
+        instrumentEngine().moveStepEvent(track,pianoSelectedStep,pitch,step,true,pianoSelectedPitch);
     if(!moved){status=L"Destination occupée.";return;}
     choosePianoSelection(snapshot,step,pitch);
     markProjectDirty();
 }
 
 void selectPianoNote(int step,int pitch,bool erase){
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     const int start=pianoNoteAt(snapshot,step,pitch);
-    const bool tone=snapshot.modular[selected];
+    const bool tone=!performanceTrack&&snapshot.modular[selected];
     const int track=pianoTrack(snapshot);
     if(erase){
-        if(start>=0&&engine.deleteStepEvent(track,start,!tone,pitch)){
+        if(start>=0&&instrumentEngine().deleteStepEvent(track,start,!tone,pitch)){
             pianoSelectedStep=pianoSelectedPitch=-1;
             markProjectDirty();
         }
@@ -107,23 +108,23 @@ void selectPianoNote(int step,int pitch,bool erase){
         status=L"Ce pad TONE joue déjà une note à ce pas.";
         return;
     }
-    const bool inserted=tone?engine.togglePadStep(track,step,pitch):engine.insertStepEvent(pitch,step,true);
+    const bool inserted=tone?instrumentEngine().togglePadStep(track,step,pitch):instrumentEngine().insertStepEvent(pitch,step,true);
     if(inserted){
-        if(!tone){lab::StepEvent event;event.timed=true;engine.setStepEvent(track,step,event,true,pitch);}
+        if(!tone){lab::StepEvent event;event.timed=true;instrumentEngine().setStepEvent(track,step,event,true,pitch);}
         choosePianoSelection(snapshot,step,pitch);
         markProjectDirty();
     }
 }
 
 void pressPianoEncoder(){
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     setPianoCursor(std::clamp(pianoStep,snapshot.viewBar*lab::Steps,(snapshot.viewBar+1)*lab::Steps-1),pianoPitch,snapshot);
     if(pianoGrabbed&&selectedPianoEvent(snapshot)){
         movePianoNote(pianoStep,pianoPitch);
         pianoGrabbed=false;
     }else{
         selectPianoNote(pianoStep,pianoPitch,false);
-        pianoGrabbed=pianoNoteAt(engine.snapshot(),pianoStep,pianoPitch)>=0;
+        pianoGrabbed=pianoNoteAt(instrumentEngine().snapshot(),pianoStep,pianoPitch)>=0;
         if(pianoGrabbed)status=L"Note saisie · déplace le curseur, puis valide avec l’encodeur.";
     }
 }
@@ -140,7 +141,7 @@ bool clickPianoRoll(int x,int y,bool right){
         }
         return true;
     }
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     const int step=snapshot.viewBar*lab::Steps+(x-grid.x)/30;
     const int pitch=pianoLow+PianoRows-1-(y-grid.y)/16;
     setPianoCursor(step,pitch,snapshot);
@@ -160,7 +161,7 @@ void finishPianoDrag(int x,int y){
     pianoDragging=false;
     const auto grid=pianoGrid();
     if(!grid.contains(x,y))return;
-    const auto snapshot=engine.snapshot();
+    const auto snapshot=instrumentEngine().snapshot();
     const int step=snapshot.viewBar*lab::Steps+(x-grid.x)/30;
     const int pitch=pianoLow+PianoRows-1-(y-grid.y)/16;
     if(step==pianoDragStep&&pitch==pianoDragPitch)return;
@@ -206,7 +207,7 @@ void setPianoRatio(const lab::Snapshot& snapshot,int knob,double ratio){
     }
     else if(knob==1)event.velocity=1+value;
     else event.fade=value;
-    engine.setStepEvent(pianoTrack(snapshot),pianoSelectedStep,event,!snapshot.modular[selected],pianoSelectedPitch);
+    instrumentEngine().setStepEvent(pianoTrack(snapshot),pianoSelectedStep,event,(performanceTrack||!snapshot.modular[selected]),pianoSelectedPitch);
     markProjectDirty();
 }
 
@@ -214,7 +215,7 @@ void paintPianoRoll(HDC dc,const lab::Snapshot& snapshot){
     const auto box=surfaceDisplayBox(1);
     const auto grid=pianoGrid();
     const int first=snapshot.viewBar*lab::Steps;
-    text(dc,{box.x+14,box.y+8,522,31},L"PIANO ROLL · PAD "+padName(pianoTrack(snapshot))+
+    text(dc,{box.x+14,box.y+8,522,31},(performanceTrack?L"PIANO ROLL · TONE "+number(performanceTrack+1)+L" · "+std::wstring(1,wchar_t(L'A'+snapshot.group)):L"PIANO ROLL · PAD "+padName(pianoTrack(snapshot)))+
         L" · MESURE "+number(snapshot.viewBar+1)+(pianoGrabbed&&selectedPianoEvent(snapshot)?L" · Déplacer":L""),12,accent,FW_SEMIBOLD);
     for(int row=0;row<PianoRows;++row){
         const int pitch=pianoLow+PianoRows-1-row;
