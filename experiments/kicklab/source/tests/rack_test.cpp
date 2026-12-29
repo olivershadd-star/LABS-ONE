@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "rack.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <vector>
+using namespace lab;
+namespace fs = std::filesystem;
+static int failures = 0;
+#define CHECK(condition)                                                                                       \
+    do {                                                                                                       \
+        if (!(condition)) {                                                                                    \
+            std::printf("ÉCHEC %s:%d  %s\n", __FILE__, __LINE__, #condition);                                  \
+            ++failures;                                                                                        \
+        }                                                                                                      \
+    } while (0)
+
+static std::vector<float> run(Rack& rack, int blocks) {
+    std::vector<float> all(size_t(blocks) * Block * 2);
+    for (int i = 0; i < blocks; ++i)
+        rack.render(all.data() + size_t(i) * Block * 2);
+    return all;
+}
+static float peakOf(const std::vector<float>& audio) {
+    float peak = 0;
+    for (float x : audio)
+        peak = std::max(peak, std::isfinite(x) ? std::abs(x) : 1000.f);
+    return peak;
+}
+static int firstSound(const std::vector<float>& audio, int from = 0) {
+    for (size_t i = size_t(from) * 2; i < audio.size(); ++i)
+        if (std::abs(audio[i]) > .002f)
+            return int(i / 2);
+    return -1;
+}
+static bool loadPad(Engine& engine, const fs::path& kit, int pad, const char* name) {
+    std::string error;
+    const bool loaded = engine.load(pad, (kit / name).u8string(), error);
+    if (!loaded)
+        std::printf("%s\n", error.c_str());
+    return loaded;
+}
+
+static void testModules() {
+    for (int type = 1; type < int(ModuleType::Count); ++type)
+        for (int model = 0; model < moduleModelCount(ModuleType(type)); ++model) {
+            const auto name = std::string(moduleTypeName(ModuleType(type))) + " / " +
+                              moduleModelName(ModuleType(type), model);
+            auto settings = makeModule(ModuleType(type), model);
+            // Every knob at both ends, with a loud noise burst then silence.
+            for (int round = 0; round < 2 * ModuleKnobs + 3; ++round) {
+                auto test = settings;
+                if (round < 2 * ModuleKnobs)
+                    test.knobs[size_t(round / 2)] = round % 2;
+                else if (round == 2 * ModuleKnobs)
+                    test.knobs.fill(1.);
+                else if (round == 2 * ModuleKnobs + 1) {
+                    test.wave = MotionWave::Random;
+                    test.depth = 1.;
+                    test.rate = 1.;
+                }
+                auto processor = makeModuleDsp(test);
+                CHECK(processor != nullptr);
+                std::array<float, Block * 2> audio;
+                uint32_t random = 1;
+                float peak = 0, tail = 0;
+                ModuleClock clock{133., 0., true};
+                for (int block = 0; block < 1100; ++block) {
+                    for (auto& x : audio) {
+                        random = random * 1664525u + 1013904223u;
+                        x = block < 60 ? float(int32_t(random)) / 2147483648.f * .8f : 0.f;
+                    }
+                    processor->process(audio.data(), test, clock);
+                    clock.quarters += Block * clock.tempo / (Rate * 60.);
+                    for (float x : audio) {
+                        const float level = std::isfinite(x) ? std::abs(x) : 1000.f;
+                        (block < 60 ? peak : tail) = std::max(block < 60 ? peak : tail, level);
+                    }
+                }
+                if (peak > 16.01f || tail > 16.01f || std::max(peak, tail) <= 0.f) {
+                    std::printf("ÉCHEC module %s essai %d : crête %.2f, fin %.2f\n", name.c_str(), round, peak,
+                                tail);
+                    ++failures;
+                }
+            }
+            // The module is heard: something changes in the sound.
+            {
+                auto heard = settings;
+                if (heard.type == ModuleType::Eq)
+                    heard.knobs[0] = 1.;
+                auto processor = makeModuleDsp(heard);
+                double change = 0;
+                for (int block = 0; block < 400; ++block) {
+                    std::array<float, Block * 2> audio, dry;
+                    for (int i = 0; i < Block * 2; ++i)
+                        audio[size_t(i)] = dry[size_t(i)] = float(std::sin(.013 * (block * Block + i / 2)) * .5);
+                    processor->process(audio.data(), heard, {});
+                    for (int i = 0; i < Block * 2; ++i)
+                        change += std::abs(audio[size_t(i)] - dry[size_t(i)]);
+                }
+                change /= 400. * Block * 2;
+                if (change < .005) {
+                    std::printf("ÉCHEC module %s muet : %.6f\n", name.c_str(), change);
+                    ++failures;
+                }
+            }
+            // Bypass gives the sound back untouched.
+            settings.on = false;
+            auto processor = makeModuleDsp(settings);
+            std::array<float, Block * 2> audio, dry;
+            float difference = 0;
+            for (int block = 0; block < 4; ++block) {
+                for (int i = 0; i < Block * 2; ++i)
+                    audio[size_t(i)] = dry[size_t(i)] = float(std::sin(.02 * (block * Block + i / 2)) * .5);
+                processor->process(audio.data(), settings, {});
+                for (int i = 0; i < Block * 2; ++i)
+                    difference = std::max(difference, std::abs(audio[size_t(i)] - dry[size_t(i)]));
+            }
+            CHECK(difference < 1e-5f);
+            for (int knob = 0; knob < ModuleKnobs; ++knob)
+                if (moduleKnobName(ModuleType(type), model, knob)[0])
+                    CHECK(!moduleKnobText(ModuleType(type), model, knob, .5).empty());
+        }
+}
+
+static void testSync(const fs::path& kit) {
+    // The same click on two tracks: the sum has to be exactly twice as loud.
+    std::string error;
+    auto single = std::make_unique<Rack>(), twin = std::make_unique<Rack>();
+    for (auto* rack : {single.get(), twin.get()}) {
+        CHECK(loadPad(rack->conductor(), kit, 0, "09-Rim.wav") || loadPad(rack->conductor(), kit, 0, "01-Kick.wav"));
+        rack->conductor().setVolume(.2);
+        rack->conductor().setTempo(133.);
+        for (int step : {0, 3, 7, 10, 15})
+            rack->conductor().toggle(0, step);
+        rack->conductor().setSequenceSwing(60);
+    }
+    const int track = twin->addTrack(Instrument::DrumKit, error);
+    CHECK(track == 1);
+    CHECK(loadPad(twin->engine(1), kit, 0, "09-Rim.wav") || loadPad(twin->engine(1), kit, 0, "01-Kick.wav"));
+    for (int step : {0, 3, 7, 10, 15})
+        twin->engine(1).toggle(0, step);
+    twin->engine(1).setSequenceSwing(60);
+    single->conductor().setPlaying(true);
+    twin->engine(1).setPlaying(true); // forwarded to the conductor
+    const auto a = run(*single, 1600), b = run(*twin, 1600);
+    float worst = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+        worst = std::max(worst, std::abs(b[i] - 2.f * a[i]));
+    std::printf("synchronisation : écart max %.6f pour une crête de %.3f\n", worst, peakOf(b));
+    CHECK(peakOf(a) > .01f);
+    CHECK(worst < .002f);
+    CHECK(twin->engine(1).snapshot().playing);
+    // Mute, solo.
+    twin->setMute(0, true);
+    twin->setMute(1, true);
+    run(*twin, 4);
+    CHECK(peakOf(run(*twin, 400)) < 1e-6f);
+    twin->setMute(0, false);
+    twin->setMute(1, false);
+    twin->setSolo(1, true);
+    run(*twin, 4);
+    CHECK(peakOf(run(*twin, 400)) > .01f);
+    twin->engine(1).stop();
+    CHECK(!twin->conductor().snapshot().playing);
+    run(*twin, 200);
+    CHECK(peakOf(run(*twin, 50)) < 1e-4f);
+}
+
+static void testPolymeterAndSong(const fs::path& kit) {
+    std::string error;
+    auto rack = std::make_unique<Rack>();
+    auto& first = rack->conductor();
+    first.setTempo(120.);
+    CHECK(rack->addTrack(Instrument::Sampler, error) == 1);
+    auto& second = rack->engine(1);
+    CHECK(loadPad(second, kit, 0, "01-Kick.wav"));
+    // Block A silent, block B plays its first step on track 2 only.
+    StepEvent event;
+    CHECK(second.addMelodyNote(1, 0, 48, event));
+    first.addSongStep(0, 1);
+    first.addSongStep(1, 1);
+    first.addSongStep(0, 1);
+    second.playSong();
+    const auto audio = run(*rack, int(7. * Rate / Block));
+    const int start = firstSound(audio);
+    std::printf("Song : bloc B entendu à %d échantillons, attendu %d\n", start, 2 * Rate);
+    CHECK(std::abs(start - 2 * Rate) < 120);
+    CHECK(!first.snapshot().playing);
+    CHECK(second.snapshot().group == 0);
+    // Export contains every track.
+    const auto path = (fs::temp_directory_path() / "labs-one-song.wav").u8string();
+    CHECK(second.exportSongWav(path, error));
+    std::ifstream wav(fs::u8path(path), std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(wav)), {});
+    CHECK(bytes.size() == size_t(44 + 6 * Rate * 6));
+    int loud = 0;
+    for (size_t i = 44 + size_t(2 * Rate) * 6 + 2; i < 44 + size_t(2 * Rate + 4800) * 6; i += 3)
+        loud = std::max(loud, std::abs(int(static_cast<signed char>(bytes[i]))));
+    CHECK(loud > 3);
+    fs::remove(fs::u8path(path));
+}
+
+static void testProject(const fs::path& output, const fs::path& kit) {
+    std::string error;
+    std::vector<std::string> warnings;
+    bool imported = true;
+    const auto folder = output / "projet é";
+    fs::create_directories(folder / "sons");
+    fs::copy_file(kit / "01-Kick.wav", folder / "sons" / "01-Kick.wav", fs::copy_options::overwrite_existing);
+    auto rack = std::make_unique<Rack>();
+    CHECK(loadPad(rack->conductor(), folder / "sons", 0, "01-Kick.wav"));
+    CHECK(rack->addTrack(Instrument::Sampler, error) == 1);
+    CHECK(rack->addTrack(Instrument::DrumKit, error) == 2);
+    CHECK(rack->removeTrack(1));
+    CHECK(rack->addTrack(Instrument::Sampler, error) == 1);
+    CHECK(loadPad(rack->engine(1), folder / "sons", 0, "01-Kick.wav"));
+    rack->setName(1, "Basse \"sale\" é");
+    rack->setLevel(1, .7);
+    rack->setPan(1, -.25);
+    CHECK(rack->setModule(1, 0, ModuleType::Filter, 3, error));
+    CHECK(rack->setModule(1, 4, ModuleType::Reverb, 2, error));
+    auto module = rack->track(1).modules[0];
+    module.knobs[0] = .33;
+    module.wave = MotionWave::Triangle;
+    module.depth = -.4;
+    rack->updateModule(1, 0, module);
+    StepEvent event;
+    CHECK(rack->engine(1).addMelodyNote(2, 5, 40, event));
+    CHECK(rack->engine(1).addMelodyNote(2, 5, 47, event));
+    const auto path = folder / "essai.labsone";
+    CHECK(rack->save(path.u8string(), error));
+    // The project follows its folder.
+    const auto moved = output / "ailleurs";
+    fs::remove_all(moved);
+    fs::rename(folder, moved);
+    auto copy = std::make_unique<Rack>();
+    CHECK(copy->open((moved / "essai.labsone").u8string(), error, warnings, imported));
+    if (!error.empty())
+        std::printf("%s\n", error.c_str());
+    CHECK(!imported);
+    const auto track = copy->track(1);
+    CHECK(track.name == "Basse \"sale\" é" && track.level == .7 && track.pan == -.25);
+    CHECK(track.instrument == Instrument::Sampler && copy->track(2).used && !copy->track(3).used);
+    CHECK(track.modules[0].type == ModuleType::Filter && track.modules[0].model == 3);
+    CHECK(track.modules[0].knobs[0] == .33 && track.modules[0].wave == MotionWave::Triangle &&
+          track.modules[0].depth == -.4);
+    CHECK(track.modules[4].type == ModuleType::Reverb);
+    const auto snapshot = copy->engine(1).snapshot();
+    CHECK(snapshot.sequences[2].melodyEvent(5, 40) && snapshot.sequences[2].melodyEvent(5, 47));
+    CHECK(snapshot.durations[0] > 0.);
+    // A broken file leaves the session as it is.
+    std::ifstream in(moved / "essai.labsone", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    std::ofstream(moved / "coupé.labsone", std::ios::binary) << text.substr(0, text.size() / 2);
+    CHECK(!copy->open((moved / "coupé.labsone").u8string(), error, warnings, imported));
+    CHECK(!error.empty());
+    CHECK(copy->track(1).name == "Basse \"sale\" é");
+    copy->reset();
+    CHECK(copy->track(0).used && !copy->track(1).used);
+}
+
+static void testOldProject(const fs::path& project) {
+    std::string error;
+    std::vector<std::string> warnings;
+    bool imported = false;
+    auto rack = std::make_unique<Rack>();
+    const bool opened = rack->open(project.u8string(), error, warnings, imported);
+    CHECK(opened);
+    if (!opened) {
+        std::printf("%s\n", error.c_str());
+        return;
+    }
+    CHECK(imported && !warnings.empty());
+    const auto snapshot = rack->conductor().snapshot();
+    CHECK(snapshot.tempo == 112. && snapshot.songLength > 0 && snapshot.durations[0] > 0.);
+    int tracks = 0;
+    for (const auto& track : rack->settings())
+        if (track.used)
+            std::printf("ancien projet : piste %d « %s »\n", ++tracks, track.name.c_str());
+    rack->conductor().setPlaying(true);
+    CHECK(peakOf(run(*rack, 400)) > .05f);
+}
+
+static void measure(const fs::path& kit) {
+    std::string error;
+    auto rack = std::make_unique<Rack>();
+    const std::array<const char*, 4> files = {"01-Kick.wav", "02-Snare.wav", "05-Clap.wav", "01-Kick.wav"};
+    for (int track = 0; track < Tracks; ++track) {
+        if (track)
+            rack->addTrack(track % 2 ? Instrument::Sampler : Instrument::DrumKit, error);
+        for (int pad = 0; pad < 4; ++pad) {
+            loadPad(rack->engine(track), kit, pad, files[size_t(pad)]);
+            for (int step = pad % 2; step < 16; step += 2)
+                rack->engine(track).toggle(pad, step);
+        }
+        for (int slot = 0; slot < 4; ++slot)
+            rack->setModule(track, slot, ModuleType(1 + (track + slot) % 6), 0, error);
+    }
+    std::printf("mémoire audio : %u blocs sur 16384\n", audioPoolUsed());
+    CHECK(audioPoolUsed() < 12000);
+    rack->conductor().setPlaying(true);
+    run(*rack, 400);
+    const auto start = std::chrono::steady_clock::now();
+    run(*rack, 1875);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::printf("8 pistes, 32 modules : %.1f %% d'un coeur de cette machine\n", seconds * 10.);
+    for (int type = 1; type < int(ModuleType::Count); ++type)
+        for (int model = 0; model < moduleModelCount(ModuleType(type)); ++model) {
+            const auto settings = makeModule(ModuleType(type), model);
+            auto processor = makeModuleDsp(settings);
+            std::array<float, Block * 2> audio;
+            double total = 0;
+            for (int block = 0; block < 1000; ++block) {
+                for (int i = 0; i < Block * 2; ++i)
+                    audio[size_t(i)] = float(std::sin(.05 * (block * Block + i / 2)) * .5);
+                const auto begin = std::chrono::steady_clock::now();
+                processor->process(audio.data(), settings, {});
+                total += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+            }
+            std::printf("  %-8s %-22s %.2f %%\n", moduleTypeName(ModuleType(type)),
+                        moduleModelName(ModuleType(type), model), total * 100. * Rate / (1000. * Block));
+        }
+}
+
+int main(int count, char** arguments) {
+    if (count < 4) {
+        std::puts("usage : dossier-de-sortie demo-kit ancien-projet");
+        return 2;
+    }
+    const fs::path output = fs::u8path(arguments[1]), kit = fs::u8path(arguments[2]);
+    fs::remove_all(output);
+    fs::create_directories(output);
+    testModules();
+    testSync(kit);
+    testPolymeterAndSong(kit);
+    testProject(output, kit);
+    fs::create_directories(output / "ancien");
+    fs::copy_file(fs::u8path(arguments[3]), output / "ancien" / "ancien.kicklab");
+    fs::copy(kit, output / "ancien" / "demo-kit");
+    testOldProject(output / "ancien" / "ancien.kicklab");
+    measure(kit);
+    std::puts(failures ? "DES TESTS ONT ÉCHOUÉ" : "Rack : tout est bon");
+    return failures ? 1 : 0;
+}

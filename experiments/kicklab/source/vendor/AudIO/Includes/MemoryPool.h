@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -23,8 +24,18 @@ namespace AudIO
             partitionPoolMemory( poolMemPtr, poolsize, blocksize );
         }
 
+        // LABS ONE: tracks are built on the interface thread while the audio
+        // thread renders the others.
+        struct Guard
+        {
+            explicit Guard( std::atomic_flag& f ) : flag( f ) { while( flag.test_and_set( std::memory_order_acquire ) ) {} }
+            ~Guard() { flag.clear( std::memory_order_release ); }
+            std::atomic_flag& flag;
+        };
+
         void release( T* Ptr )
         {
+            const Guard guard( busy_ );
             int index = getPoolIndex( Ptr );
             if( utils::isBetween( index, -1, refCounts_.size() ) && ( 0 < refCounts_[index] ) )
             {
@@ -38,6 +49,7 @@ namespace AudIO
 
         T* acquire( T* Ptr, bool Allocate = false )
         {
+            const Guard guard( busy_ );
             if( nullptr == Ptr && Allocate )
             {
                 return allocate_();
@@ -140,6 +152,7 @@ namespace AudIO
         }
 
     private:
+        std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
         T* poolStart{ nullptr };
         T* poolEnd{ nullptr };
 

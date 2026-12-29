@@ -12,13 +12,11 @@ namespace AudIO
         borrowedFile = nullptr;
         maxSamples = 0;
         readIndex  = 0;
-        m_file     = std::make_unique<AudioFile<float>>();
-        if( m_file )
-        {
-            stop();
-            m_file->load( File );
-            maxSamples = m_file->getNumSamplesPerChannel();
-        }
+        auto source = std::make_shared<AudioFile<float>>();
+        stop();
+        source->load( File );
+        maxSamples = source->getNumSamplesPerChannel();
+        m_file = std::move(source);
     }
 
     void AudioPlayback::setVolumeAndPan( float Volume, float Pan )
@@ -41,14 +39,14 @@ namespace AudIO
         renderSamples(buffer.getOutputs(),buffer.getNumOutputChannels());
     }
 
-    void AudioPlayback::renderSamples(float* const* outputs,uint32_t channels)
+    void AudioPlayback::renderSamples(float* const* outputs,uint32_t channels,uint32_t firstSample)
     {
         const auto* source = file();
         if(!m_playing || !source || maxSamples<=0) return;
         const int begin=std::min(maxSamples-1,int(sliceStart*maxSamples));
         const int end=std::clamp(int(std::ceil(sliceEnd*maxSamples)),begin+1,maxSamples);
         const double fade=std::min(fadeFrames,(end-begin)/pitchRatio*.5);
-        for(uint32_t sample=0;sample<blockSize();++sample){
+        for(uint32_t sample=firstSample;sample<blockSize();++sample){
             if(mode==FORWARD&&readIndex>=end){if(m_loop.load())readIndex=begin;else{m_playing=false;break;}}
             if(mode==REVERSE&&readIndex<begin){if(m_loop.load())readIndex=end-1;else{m_playing=false;break;}}
             if(mode==FORWARD)readIndex=std::max(readIndex,double(begin));

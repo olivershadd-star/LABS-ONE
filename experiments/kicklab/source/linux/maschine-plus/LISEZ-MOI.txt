@@ -1,0 +1,12 @@
+KICK Lab pour Maschine+ : version d'essai
+Pour l'image developpeur de NI sur cle USB. Le systeme interne n'est pas touche.
+Les pads, boutons, encodeurs et LED de la machine ne sont pas encore branches.
+
+Sur la Maschine+ (connexion : ssh root@maschine-plus.local, sans mot de passe) :
+  sh /data/kick-maschine-plus/kick.sh installer    lance KICK sur les deux ecrans
+  sh /data/kick-maschine-plus/kick.sh essai        quatre kicks en boucle
+  sh /data/kick-maschine-plus/kick.sh journal      messages en cas de probleme
+  sh /data/kick-maschine-plus/kick.sh arreter      rend la machine a la demo NI
+  sh /data/kick-maschine-plus/kick.sh demarrage    KICK a chaque allumage
+
+Commence avec le volume bas. Projets et samples : /data/kick
