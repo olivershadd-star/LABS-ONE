@@ -22,7 +22,7 @@ static int failures = 0;
         }                                                                                                      \
     } while (0)
 
-static std::vector<float> run(Rack& rack, int blocks) {
+static std::vector<float> play(Rack& rack, int blocks) {
     std::vector<float> all(size_t(blocks) * Block * 2);
     for (int i = 0; i < blocks; ++i)
         rack.render(all.data() + size_t(i) * Block * 2);
@@ -150,7 +150,7 @@ static void testSync(const fs::path& kit) {
     twin->engine(1).setSequenceSwing(60);
     single->conductor().setPlaying(true);
     twin->engine(1).setPlaying(true); // forwarded to the conductor
-    const auto a = run(*single, 1600), b = run(*twin, 1600);
+    const auto a = play(*single, 1600), b = play(*twin, 1600);
     float worst = 0;
     for (size_t i = 0; i < a.size(); ++i)
         worst = std::max(worst, std::abs(b[i] - 2.f * a[i]));
@@ -161,17 +161,17 @@ static void testSync(const fs::path& kit) {
     // Mute, solo.
     twin->setMute(0, true);
     twin->setMute(1, true);
-    run(*twin, 4);
-    CHECK(peakOf(run(*twin, 400)) < 1e-6f);
+    play(*twin, 4);
+    CHECK(peakOf(play(*twin, 400)) < 1e-6f);
     twin->setMute(0, false);
     twin->setMute(1, false);
     twin->setSolo(1, true);
-    run(*twin, 4);
-    CHECK(peakOf(run(*twin, 400)) > .01f);
+    play(*twin, 4);
+    CHECK(peakOf(play(*twin, 400)) > .01f);
     twin->engine(1).stop();
     CHECK(!twin->conductor().snapshot().playing);
-    run(*twin, 200);
-    CHECK(peakOf(run(*twin, 50)) < 1e-4f);
+    play(*twin, 200);
+    CHECK(peakOf(play(*twin, 50)) < 1e-4f);
 }
 
 static void testPolymeterAndSong(const fs::path& kit) {
@@ -189,7 +189,7 @@ static void testPolymeterAndSong(const fs::path& kit) {
     first.addSongStep(1, 1);
     first.addSongStep(0, 1);
     second.playSong();
-    const auto audio = run(*rack, int(7. * Rate / Block));
+    const auto audio = play(*rack, int(7. * Rate / Block));
     const int start = firstSound(audio);
     std::printf("Song : bloc B entendu à %d échantillons, attendu %d\n", start, 2 * Rate);
     CHECK(std::abs(start - 2 * Rate) < 120);
@@ -205,6 +205,7 @@ static void testPolymeterAndSong(const fs::path& kit) {
     for (size_t i = 44 + size_t(2 * Rate) * 6 + 2; i < 44 + size_t(2 * Rate + 4800) * 6; i += 3)
         loud = std::max(loud, std::abs(int(static_cast<signed char>(bytes[i]))));
     CHECK(loud > 3);
+    wav.close();
     fs::remove(fs::u8path(path));
 }
 
@@ -212,7 +213,7 @@ static void testProject(const fs::path& output, const fs::path& kit) {
     std::string error;
     std::vector<std::string> warnings;
     bool imported = true;
-    const auto folder = output / "projet é";
+    const auto folder = output / fs::u8path("projet é");
     fs::create_directories(folder / "sons");
     fs::copy_file(kit / "01-Kick.wav", folder / "sons" / "01-Kick.wav", fs::copy_options::overwrite_existing);
     auto rack = std::make_unique<Rack>();
@@ -259,8 +260,8 @@ static void testProject(const fs::path& output, const fs::path& kit) {
     // A broken file leaves the session as it is.
     std::ifstream in(moved / "essai.labsone", std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(in)), {});
-    std::ofstream(moved / "coupé.labsone", std::ios::binary) << text.substr(0, text.size() / 2);
-    CHECK(!copy->open((moved / "coupé.labsone").u8string(), error, warnings, imported));
+    std::ofstream(moved / fs::u8path("coupé.labsone"), std::ios::binary) << text.substr(0, text.size() / 2);
+    CHECK(!copy->open((moved / fs::u8path("coupé.labsone")).u8string(), error, warnings, imported));
     CHECK(!error.empty());
     CHECK(copy->track(1).name == "Basse \"sale\" é");
     copy->reset();
@@ -286,7 +287,7 @@ static void testOldProject(const fs::path& project) {
         if (track.used)
             std::printf("ancien projet : piste %d « %s »\n", ++tracks, track.name.c_str());
     rack->conductor().setPlaying(true);
-    CHECK(peakOf(run(*rack, 400)) > .05f);
+    CHECK(peakOf(play(*rack, 400)) > .05f);
 }
 
 // The interface changes everything while the sound runs.
@@ -355,9 +356,9 @@ static void measure(const fs::path& kit) {
     std::printf("mémoire audio : %u blocs sur 16384\n", audioPoolUsed());
     CHECK(audioPoolUsed() < 12000);
     rack->conductor().setPlaying(true);
-    run(*rack, 400);
+    play(*rack, 400);
     const auto start = std::chrono::steady_clock::now();
-    run(*rack, 1875);
+    play(*rack, 1875);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("8 pistes, 32 modules : %.1f %% d'un coeur de cette machine\n", seconds * 10.);
     for (int type = 1; type < int(ModuleType::Count); ++type)
@@ -378,7 +379,7 @@ static void measure(const fs::path& kit) {
         }
 }
 
-int main(int count, char** arguments) {
+static int run(int count, char** arguments) {
     if (count < 4) {
         std::puts("usage : dossier-de-sortie demo-kit ancien-projet");
         return 2;
@@ -404,4 +405,14 @@ int main(int count, char** arguments) {
         measure(kit);
     std::puts(failures ? "DES TESTS ONT ÉCHOUÉ" : "Rack : tout est bon");
     return failures ? 1 : 0;
+}
+
+int main(int count, char** arguments) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    try {
+        return run(count, arguments);
+    } catch (const std::exception& error) {
+        std::printf("ÉCHEC : %s\n", error.what());
+        return 1;
+    }
 }
