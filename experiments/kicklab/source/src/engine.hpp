@@ -352,7 +352,12 @@ enum class SampleSplitMode {
 template <class T, int Default = 0> class StepLane {
 public:
     int size() const { return data ? int(data->size()) : 0; }
-    const T& operator[](int step) const { return step >= 0 && step < size() ? (*data)[step] : emptyValue; }
+    const T& operator[](int step) const {
+        // Not a conditional expression: Visual Studio returned the address of a copy.
+        if (step >= 0 && step < size())
+            return (*data)[step];
+        return emptyValue;
+    }
     T& entry(int step) {
         if (!data)
             data = std::make_shared<std::vector<T>>();
