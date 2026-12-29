@@ -1,4 +1,4 @@
-LABS ONE 0.10.0 pour Maschine+ : version d'essai
+LABS ONE 0.11.0 pour Maschine+ : version d'essai
 
 Pour l'image developpeur de NI sur cle USB. Le systeme interne de la machine
 n'est pas touche : sans la cle, la Maschine+ redemarre comme avant.
@@ -12,11 +12,12 @@ Baisse le volume avant le premier son.
 
 SUR LA MACHINE
 CHANNEL        les pistes et leur chaine de modules
-PLUG-IN        les reglages du module choisi
+PLUG-IN        le son de MODULAR, puis les reglages du module choisi
 MIXER          le mixeur des pistes
 A a H          les blocs de la piste ; avec SHIFT, le choix de la piste
 FILE           projets, et "Eteindre la Maschine+"
 BROWSER        les samples ; mets les tiens dans /data/labs-one/samples
+               sur une piste MODULAR, ses sons
 
 REVENIR A LA DEMO NI
 Depuis le PC :  ssh root@maschine-plus.local "sh /data/labs-one-installation/labs-one.sh arreter"

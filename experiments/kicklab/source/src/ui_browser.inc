@@ -357,6 +357,11 @@ void loadBrowserKit() {
 }
 
 void showSurfaceBrowser(int) {
+    readTracks();
+    if (synthTrack() && !surface.shift) { // its sounds are not samples
+        showSoundChoice();
+        return;
+    }
     tab = 0;
     if (surface.displays[0].module != lab::DisplayModule::Browser) {
         beforeBrowser = surface;

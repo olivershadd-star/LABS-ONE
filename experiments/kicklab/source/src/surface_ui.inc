@@ -190,6 +190,10 @@ void closeSurfaceModule() {
         showTracks(1);
         return;
     }
+    if (module == lab::DisplayModule::SynthChoice) {
+        leaveSoundChoice(false);
+        return;
+    }
     if (isTrackModule(module) || (module == lab::DisplayModule::Menu && !smoke)) {
         if (module == lab::DisplayModule::Tracks || module == lab::DisplayModule::Chain)
             showSurfaceHome();

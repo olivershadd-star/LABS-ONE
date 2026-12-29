@@ -87,7 +87,7 @@ check(process.returncode == 0, "le programme s'est arrêté en erreur")
 saved = [f for f in os.listdir(work + "/home") if f.endswith(".labsone")]
 check(saved, "projet non enregistré")
 project = open(work + "/home/" + saved[0], encoding="utf-8").read() if saved else ""
-check(project.startswith("LABSONE 1\nTRACKS 2\n"), "la seconde piste n'existe pas")
+check(project.startswith("LABSONE 2\nTRACKS 2\n"), "la seconde piste n'existe pas")
 second = re.search(r'^TRACK 1 (\d+) "([^"]*)" [^\n]*\nMODULES 6\n([^\n]*)', project, re.M)
 check(second and second.group(1) == "1" and second.group(2) == "Sampler", "la piste 2 n'est pas un Sampler")
 module = second.group(3).split() if second else []

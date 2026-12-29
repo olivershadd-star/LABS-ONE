@@ -852,10 +852,39 @@ struct Engine::Impl {
     struct MidiVoice {
         uint64_t token = 0;
         int channel = -1, gate = 0;
+        int frames = 0; // length of a repeated pad, in frames
     };
     std::array<std::array<MidiVoice, 128>, 16> midiVoices{};
     std::array<uint32_t, 1024> midiMessages{};
     int midiMessageCount = 0;
+    // LABS ONE: the notes go to the synth of the track instead of the MIDI output.
+    bool synth = false;
+    int synthNoteFrames = 0;
+    int synthNoteCount = 0;
+    std::array<SynthNote, MaxSynthNotes> synthNotes{};
+    struct SynthRatchet {
+        int note = 0, velocity = 0, left = 0;
+        double until = 0., interval = 0.;
+    };
+    std::array<SynthRatchet, 32> synthRatchets{};
+    void pushSynthNote(int note, int velocity, int frame) {
+        if (synthNoteCount == MaxSynthNotes) { // nobody listens: keep only the silence
+            synthNotes[0] = {};
+            synthNoteCount = 1;
+        }
+        synthNotes[synthNoteCount++] = {std::clamp(frame, 0, Block - 1), note, velocity};
+    }
+    void setSynthRatchet(int note, const StepEvent& event, double interval, int delay) {
+        SynthRatchet* place = nullptr;
+        for (auto& item : synthRatchets) {
+            if (item.left && item.note == note)
+                item.left = 0;
+            if (!item.left)
+                place = &item;
+        }
+        if (place && event.ratchet > 1 && interval > 0.)
+            *place = {note, event.velocity, event.ratchet - 1, interval + delay, interval};
+    }
     bool offlineRender = false;
     bool restarted = false;
     int nextStep = 0;
@@ -1084,7 +1113,7 @@ struct Engine::Impl {
             for (auto& slot : pad)
                 slot.fill(-2);
     }
-    bool midiProgram() const { return state.programs[state.program].type == ProgramType::Midi; }
+    bool midiProgram() const { return synth || state.programs[state.program].type == ProgramType::Midi; }
     int midiPadNote(int pad, int pitch = 0) const {
         return std::clamp(state.programs[state.program].midiFirstNote + pad + pitch, 0, 127);
     }
@@ -1103,16 +1132,30 @@ struct Engine::Impl {
         if (channel < 0)
             channel = state.programs[state.program].midiChannel - 1;
         auto& voice = midiVoices[channel][note];
-        if (voice.channel >= 0)
-            sendMidi(0x80 | channel, note, 0);
+        if (voice.channel >= 0) {
+            if (synth)
+                pushSynthNote(note, 0, 0);
+            else
+                sendMidi(0x80 | channel, note, 0);
+        }
         voice = {};
     }
     void stopMidiVoices() {
+        for (auto& item : synthRatchets)
+            item.left = 0;
         for (int channel = 0; channel < 16; ++channel)
             for (int note = 0; note < 128; ++note)
                 stopMidiNote(note, channel);
     }
-    void startMidiNote(int note, int velocity, int gate = 0, uint64_t token = 0, int program = -1) {
+    void startMidiNote(int note, int velocity, int gate = 0, uint64_t token = 0, int program = -1,
+                       int delay = 0) {
+        if (synth) {
+            const int channel = state.programs[state.program].midiChannel - 1;
+            stopMidiNote(note, channel);
+            pushSynthNote(note, velocity, delay);
+            midiVoices[channel][note] = {token, channel, synthNoteFrames ? 0 : gate, synthNoteFrames};
+            return;
+        }
         if (offlineRender)
             return;
         const int channel = state.programs[program < 0 ? state.program : program].midiChannel - 1;
@@ -1165,7 +1208,7 @@ struct Engine::Impl {
     }
     void triggerPad(int pad, int pitch, int velocity, bool extendedPitch = false, int delay = 0) {
         if (midiProgram()) {
-            startMidiNote(midiPadNote(pad, pitch), velocity, 1);
+            startMidiNote(midiPadNote(pad, pitch), velocity, 1, 0, -1, delay);
             return;
         }
         auto& bank = banks[state.program][pad];
@@ -1200,7 +1243,9 @@ struct Engine::Impl {
     int triggerMelody(int pad, int note, int root, int velocity, uint64_t token, const StepEvent& event = {},
                       double interval = 0., int delay = 0) {
         if (midiProgram()) {
-            startMidiNote(note, velocity, token ? 0 : event.length, token);
+            startMidiNote(note, velocity, token ? 0 : event.length, token, -1, delay);
+            if (synth && !token)
+                setSynthRatchet(note, event, interval, delay);
             return pad;
         }
         const bool keygroup = state.programs[state.program].keyZones;
@@ -1340,7 +1385,7 @@ struct Engine::Impl {
         if (root < 0)
             root = sequence.rootNote;
         const auto& route = sequence.tracks[track];
-        const int program = route.programOverride;
+        const int program = synth ? -1 : route.programOverride;
         if (program < 0) {
             if (note >= 0)
                 return triggerMelody(track, note, root, event.velocity, token, event, interval, delay);
@@ -1418,7 +1463,7 @@ struct Engine::Impl {
                              std::move(source));
     }
     void triggerArpeggio(int pad, int note, int root, int velocity) {
-        if (state.sequences[state.sequence].tracks[pad].programOverride >= 0) {
+        if (!synth && state.sequences[state.sequence].tracks[pad].programOverride >= 0) {
             StepEvent event;
             event.velocity = velocity;
             triggerTrack(pad, note, event, 0., 0, 0, root);
@@ -2561,6 +2606,23 @@ void Engine::setMidiProgram(int channel, int firstNote) {
         impl->stopMidiVoices();
     program.midiChannel = channel;
     program.midiFirstNote = firstNote;
+}
+void Engine::setSynth(bool synth) {
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    if (synth == impl->synth)
+        return;
+    impl->stopMidiVoices();
+    impl->synth = synth;
+    impl->synthNoteCount = 0;
+    for (auto* player : impl->players)
+        player->stop();
+}
+int Engine::readSynthNotes(SynthNote* notes) {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    const int count = impl->synthNoteCount;
+    std::copy_n(impl->synthNotes.begin(), count, notes);
+    impl->synthNoteCount = 0;
+    return count;
 }
 int Engine::readMidiOutput(uint32_t* messages, int capacity) {
     if (!messages || capacity <= 0)
@@ -4073,7 +4135,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
     const double tempo = s.tempoAtBar(s.sequence, tempoBar);
     const auto& program = s.programs[s.program];
     const bool clips = program.type == ProgramType::Clip;
-    const bool midi = program.type == ProgramType::Midi;
+    const bool midi = impl->midiProgram();
     const int launchDivision = advancing() && clips ? program.clipLaunchDivision : 0;
     auto launchPad = [&](int pad, int delay = 0) {
         const int pitch = impl->pendingPitch[pad].exchange(1000);
@@ -4165,6 +4227,29 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                     impl->stopMidiNote(note, channel);
             }
     }
+    if (impl->synth) {
+        const int channel = program.midiChannel - 1;
+        for (int note = 0; note < 128; ++note) {
+            auto& voice = impl->midiVoices[channel][note];
+            if (voice.frames > 0 && (voice.frames -= Block) <= 0)
+                impl->stopMidiNote(note, channel);
+        }
+        for (auto& item : impl->synthRatchets) {
+            if (!item.left)
+                continue;
+            item.until -= Block;
+            while (item.left && item.until < Block) {
+                const int gate = impl->midiVoices[channel][item.note].gate;
+                if (gate <= 0) { // the note is over
+                    item.left = 0;
+                    break;
+                }
+                impl->startMidiNote(item.note, item.velocity, gate, 0, -1, int(std::max(0., item.until)));
+                --item.left;
+                item.until += item.interval;
+            }
+        }
+    }
     for (int p = 0; p < Pads; ++p)
         if (impl->ratchetRemaining[p] > 0) {
             impl->ratchetUntil[p] -= Block;
@@ -4178,6 +4263,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         }
     if (s.noteRepeat) {
         if (impl->untilRepeat <= 0) {
+            impl->synthNoteFrames = std::max(Block, int(Rate * 60. / tempo * 4. / s.repeatDivision * .7));
             if (s.arpeggiator) {
                 int note = -1;
                 for (int offset = 1; offset <= 128; ++offset) {
@@ -4194,6 +4280,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                 }
             } else if (impl->repeatPad >= 0)
                 impl->triggerPad(impl->repeatPad, impl->repeatPitch, impl->repeatVelocity);
+            impl->synthNoteFrames = 0;
             impl->untilRepeat += Rate * 60. / tempo * 4. / s.repeatDivision;
         }
         impl->untilRepeat -= Block;
@@ -4343,7 +4430,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
             if (!eligible(pad))
                 continue;
             impl->triggerTrack(pad, -1, event, item.interval, delay);
-            const int routed = activeSequence.tracks[pad].programOverride;
+            const int routed = impl->synth ? -1 : activeSequence.tracks[pad].programOverride;
             if (routed < 0 && midi)
                 impl->midiVoices[program.midiChannel - 1][impl->midiPadNote(pad)].gate = event.length;
             const bool loop = routed < 0
@@ -4447,7 +4534,10 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         context.transitionFrame = transitionFrame;
         context.sequence = s.sequence;
         context.restarted = transportWasPlaying && std::exchange(impl->restarted, false);
+        context.notes = impl->synthNotes.data();
+        context.noteCount = impl->synthNoteCount;
         mixHook->mix(out, context);
+        impl->synthNoteCount = 0;
     }
     if (!follower)
         impl->masterFx.beginBlock(s.masterFx);

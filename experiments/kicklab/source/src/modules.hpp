@@ -20,6 +20,11 @@ enum class ModuleType {
     Delay,
     Reverb,
     Chorus,
+    Body,
+    Granular,
+    RingMod,
+    Crusher,
+    Fm,
     Count
 };
 enum class ModuleFamily {

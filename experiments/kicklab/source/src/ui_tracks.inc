@@ -9,6 +9,7 @@ struct TrackView {
 int track = 0;
 std::array<TrackView, lab::Tracks> trackViews{};
 int moduleSlot = 0, choiceType = 1, choiceModel = 0;
+lab::SynthSettings synthBefore; // given back when the choice of a sound is cancelled
 bool allTracks = false; // A-H act on every track
 int touchedKnob = -1;   // encoder of Maschine+ under a finger
 std::array<lab::TrackSettings, lab::Tracks> shownTracks{};
@@ -24,8 +25,9 @@ static COLORREF trackColor(int index) {
 static bool isTrackModule(lab::DisplayModule module) {
     using M = lab::DisplayModule;
     return module == M::Tracks || module == M::Chain || module == M::ModuleChoice || module == M::ModuleEdit ||
-           module == M::TrackLevels;
+           module == M::TrackLevels || module == M::SynthEdit || module == M::SynthChoice;
 }
+bool synthTrack() const { return shownTracks[size_t(track)].instrument == lab::Instrument::Modular; }
 void readTracks(bool now = true) {
     if (!now && GetTickCount64() < tracksReadAt + 30)
         return;
@@ -138,16 +140,20 @@ void addTrack(lab::Instrument instrument) {
         return;
     }
     trackViews[size_t(added)] = {};
-    trackViews[size_t(added)].padMode = instrument == lab::Instrument::Sampler ? 1 : 0;
+    trackViews[size_t(added)].padMode = lab::playsNotes(instrument) ? 1 : 0;
     markProjectDirty();
     chooseTrack(added);
-    showTracks();
+    if (instrument == lab::Instrument::Modular)
+        showSynth();
+    else
+        showTracks();
     status = L"Piste " + trackLabel(added) + L" ajoutée. BROWSER charge ses sons.";
 }
 void instrumentMenu(bool adding) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Drum Kit · seize pads, un son par pad");
     AppendMenuW(menu, MF_STRING, 2, L"Sampler · un son joué en notes");
+    AppendMenuW(menu, MF_STRING, 3, L"MODULAR · synthé, trente sons de départ");
     POINT point;
     GetCursorPos(&point);
     const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, window, nullptr);
@@ -162,11 +168,13 @@ void instrumentMenu(bool adding) {
     rack.setInstrument(track, instrument);
     if (instrument == lab::Instrument::DrumKit)
         engine().setPerformanceMode(lab::PerformanceMode::Drum);
-    padMode = instrument == lab::Instrument::Sampler ? 1 : 0;
+    padMode = lab::playsNotes(instrument) ? 1 : 0;
     selected = stepTrack = 0;
     surface.selectPad(0);
     markProjectDirty();
     readTracks();
+    if (synthTrack())
+        showSynth();
     status = L"Piste " + trackLabel(track) + L".";
 }
 void removeTrack() {
@@ -209,11 +217,97 @@ void openInstrument() {
         showSurfaceProgram(0);
         surface.bindDisplay(1, lab::DisplayModule::Sample, 0, 0, 1, true);
         status = L"Sampler — les pads jouent les notes. BROWSER change le son.";
+    } else if (synthTrack()) {
+        padMode = std::max(1, padMode);
+        showSynth();
+        status = L"MODULAR — les pads jouent les notes. BROWSER ouvre les sons.";
     } else
         openPadWorkspace();
 }
 
+// The MODULAR instrument ----------------------------------------------------------
+void showSynth(int page = 0) {
+    readTracks();
+    tab = 0;
+    for (int display = 0; display < lab::SurfaceDisplays; ++display)
+        surface.bindDisplay(display, lab::DisplayModule::SynthEdit, 0, 0, page);
+    surface.focusDisplay(0);
+}
+void showSoundChoice() {
+    readTracks();
+    tab = 0;
+    synthBefore = shownTracks[size_t(track)].synth;
+    for (int display = 0; display < lab::SurfaceDisplays; ++display)
+        surface.bindDisplay(display, lab::DisplayModule::SynthChoice);
+    surface.focusDisplay(1);
+    status = L"Joue les pads : le son choisi s'entend tout de suite.";
+}
+void storeSynth(const lab::SynthSettings& settings) {
+    rack.setSynth(track, settings);
+    markProjectDirty();
+    readTracks();
+}
+void loadSound(int sound) {
+    const int count = lab::synthSoundCount();
+    storeSynth(lab::makeSynth((sound + count) % count));
+}
+void changeSound(int delta) {
+    loadSound(shownTracks[size_t(track)].synth.sound + (delta > 0 ? 1 : -1));
+}
+void leaveSoundChoice(bool keep) {
+    if (!keep)
+        storeSynth(synthBefore);
+    showSynth();
+    status = L"Son : " + wide(lab::synthSoundName(shownTracks[size_t(track)].synth.sound)) + L".";
+}
+static const std::vector<std::vector<int>>& soundFamilies() {
+    static const auto list = [] {
+        std::vector<std::vector<int>> families;
+        std::string last;
+        for (int sound = 0; sound < lab::synthSoundCount(); ++sound) {
+            if (families.empty() || last != lab::synthSoundFamily(sound))
+                families.emplace_back();
+            last = lab::synthSoundFamily(sound);
+            families.back().push_back(sound);
+        }
+        return families;
+    }();
+    return list;
+}
+int shownFamily() const {
+    const auto& families = soundFamilies();
+    for (int i = 0; i < int(families.size()); ++i)
+        if (families[size_t(i)].back() >= shownTracks[size_t(track)].synth.sound)
+            return i;
+    return 0;
+}
+void setSynthKnob(int knob, double value) {
+    auto settings = rack.track(track).synth;
+    lab::setSynthKnob(settings, knob, value);
+    storeSynth(settings);
+}
+void turnSynthKnob(int knob, int delta) {
+    const auto settings = rack.track(track).synth;
+    double step = lab::synthKnobStep(settings, knob);
+    if (step > .011)
+        delta = delta > 0 ? 1 : -1; // one entry of a list at a time
+    else if (surface.shift)
+        step *= .2;
+    setSynthKnob(knob, settings.knobs[size_t(knob)] + delta * step);
+}
+int synthKnobAt(int display, int knob) const {
+    return surface.displays[size_t(display)].page * lab::SynthPageKnobs + display * 4 + knob;
+}
+
 // Modules ----------------------------------------------------------------------
+// The modules in the order of the page: character, treatment, then "empty".
+static constexpr std::array<lab::ModuleType, int(lab::ModuleType::Count)> moduleOrder = {
+    lab::ModuleType::Filter,   lab::ModuleType::Drive,   lab::ModuleType::Body, lab::ModuleType::Granular,
+    lab::ModuleType::RingMod,  lab::ModuleType::Crusher, lab::ModuleType::Fm,   lab::ModuleType::Eq,
+    lab::ModuleType::Delay,    lab::ModuleType::Reverb,  lab::ModuleType::Chorus, lab::ModuleType::None};
+static int moduleRow(int type) {
+    return int(std::find(moduleOrder.begin(), moduleOrder.end(), lab::ModuleType(type)) - moduleOrder.begin());
+}
 lab::ModuleSettings currentModule() {
     return rack.track(track).modules[size_t(moduleSlot)];
 }
@@ -368,8 +462,10 @@ bool knobChoosesFromList(int display, int knob) const {
     const auto& current = shownTracks[size_t(track)].modules[size_t(moduleSlot)];
     if (module == lab::DisplayModule::Tracks)
         return knob == 0 || knob == 3;
-    if (module == lab::DisplayModule::ModuleChoice)
+    if (module == lab::DisplayModule::ModuleChoice || module == lab::DisplayModule::SynthChoice)
         return true;
+    if (module == lab::DisplayModule::SynthEdit)
+        return lab::synthKnobStep(shownTracks[size_t(track)].synth, synthKnobAt(display, knob)) > .011;
     if (module == lab::DisplayModule::Chain || surface.displays[size_t(display)].page != MotionPage)
         return (module == lab::DisplayModule::Chain || module == lab::DisplayModule::ModuleEdit) &&
                lab::moduleKnobStep(current.type, current.model,
@@ -402,6 +498,11 @@ bool trackKnob(int display, int knob, double& ratio) const {
         ratio = knobValue(current, page, shown);
         return !knobName(current, page, shown).empty();
     }
+    if (module == lab::DisplayModule::SynthEdit) {
+        const int at = synthKnobAt(display, knob);
+        ratio = settings.synth.knobs[size_t(at)];
+        return !lab::synthKnobName(settings.synth, at).empty();
+    }
     ratio = .5;
     return knob == 0;
 }
@@ -433,6 +534,8 @@ void turnTrackKnob(int display, int knob, int delta) {
         turnModuleKnob(0, knob, delta);
     else if (module == lab::DisplayModule::ModuleEdit)
         turnModuleKnob(surface.displays[size_t(display)].page, display * 4 + knob, delta);
+    else if (module == lab::DisplayModule::SynthEdit)
+        turnSynthKnob(synthKnobAt(display, knob), delta);
     else {
         surface.focusDisplay(display);
         turnTrackPage(delta);
@@ -459,6 +562,8 @@ void setTrackKnob(int display, int knob, double ratio) {
         setModuleKnob(0, knob, ratio);
     else if (module == lab::DisplayModule::ModuleEdit)
         setModuleKnob(surface.displays[size_t(display)].page, display * 4 + knob, ratio);
+    else if (module == lab::DisplayModule::SynthEdit)
+        setSynthKnob(synthKnobAt(display, knob), ratio);
     readTracks();
 }
 void stepTrackChoice(int delta) {
@@ -482,8 +587,17 @@ void turnTrackPage(int delta) {
         moduleSlot = std::clamp(moduleSlot + way, 0, lab::ModuleSlots - 1);
     else if (module == lab::DisplayModule::ModuleEdit)
         changeModel(way);
-    else if (surface.focusedDisplay == 0) {
-        choiceType = std::clamp(choiceType + way, 0, int(lab::ModuleType::Count) - 1);
+    else if (module == lab::DisplayModule::SynthEdit)
+        changeSound(way);
+    else if (module == lab::DisplayModule::SynthChoice) {
+        const auto& families = soundFamilies();
+        const int sound = shownTracks[size_t(track)].synth.sound, family = shownFamily();
+        if (surface.focusedDisplay == 0)
+            loadSound(families[size_t(std::clamp(family + way, 0, int(families.size()) - 1))].front());
+        else if (sound + way >= 0 && sound + way < lab::synthSoundCount())
+            loadSound(sound + way);
+    } else if (surface.focusedDisplay == 0) {
+        choiceType = int(moduleOrder[size_t(std::clamp(moduleRow(choiceType) + way, 0, int(moduleOrder.size()) - 1))]);
         choiceModel = 0;
     } else
         choiceModel =
@@ -505,7 +619,9 @@ void moveTrackPage(int dx, int dy) {
             surface.focusDisplay(0);
         else
             moduleSlot = std::clamp(moduleSlot + dx + dy * 3, 0, lab::ModuleSlots - 1);
-    } else if (module == lab::DisplayModule::ModuleChoice) {
+    } else if (module == lab::DisplayModule::SynthEdit) {
+        showSynth(std::clamp(surface.displays[0].page + (dx + dy > 0 ? 1 : -1), 0, lab::SynthPages - 1));
+    } else if (module == lab::DisplayModule::ModuleChoice || module == lab::DisplayModule::SynthChoice) {
         if (dx)
             surface.focusDisplay(dx > 0 ? 1 : 0);
         else
@@ -535,6 +651,10 @@ void pushTrackPage() {
         showModuleEdit();
     else if (module == lab::DisplayModule::ModuleEdit)
         showModuleEdit(surface.displays[0].page ? 0 : MotionPage);
+    else if (module == lab::DisplayModule::SynthEdit)
+        showSoundChoice();
+    else if (module == lab::DisplayModule::SynthChoice)
+        leaveSoundChoice(true);
     else if (surface.focusedDisplay == 0 && choiceType != 0)
         surface.focusDisplay(1);
     else
@@ -559,6 +679,11 @@ std::wstring trackSoftLabel(int display, int soft) const {
                     ? Labels{L"PISTES", L"< MODÈLE", L"MODÈLE >",
                              settings.modules[size_t(moduleSlot)].on ? L"COUPER" : L"ACTIVER"}
                     : Labels{L"< MODULE", L"MODULE >", L"RÉGLAGES", L"MOUVEMENT"})[size_t(soft)];
+    if (module == lab::DisplayModule::SynthEdit)
+        return (display == 0 ? Labels{L"PISTES", L"< SON", L"SON >", surface.shift ? L"D'ORIGINE" : L"CHOISIR"}
+                             : Labels{L"SON", L"OSCILLAT.", L"ENVELOPPE", L"CHAÎNE"})[size_t(soft)];
+    if (module == lab::DisplayModule::SynthChoice)
+        return (display == 0 ? Labels{L"ANNULER", L"", L"", L""} : Labels{L"", L"", L"", L"GARDER"})[size_t(soft)];
     if (module == lab::DisplayModule::ModuleChoice)
         return (display == 0 ? Labels{L"RETOUR", L"", L"", L""} : Labels{L"", L"", L"", L"CHARGER"})[size_t(soft)];
     const auto& strip = shownTracks[size_t(display * 4 + soft)];
@@ -572,6 +697,8 @@ bool trackSoftLit(int display, int soft) const {
                (soft == 3 && surface.shift && allTracks);
     if (module == lab::DisplayModule::ModuleEdit && display == 1)
         return soft == 2 + surface.displays[1].page;
+    if (module == lab::DisplayModule::SynthEdit)
+        return display == 1 && soft == surface.displays[1].page;
     if (module == lab::DisplayModule::TrackLevels) {
         const auto& strip = shownTracks[size_t(display * 4 + soft)];
         return strip.used && (surface.shift ? strip.solo : strip.mute);
@@ -639,6 +766,27 @@ void pushTrackSoft(int display, int soft) {
             nextUsedSlot(soft == 0 ? -1 : 1);
         else
             showModuleEdit(soft == 3 ? MotionPage : 0);
+        return;
+    }
+    if (module == lab::DisplayModule::SynthEdit) {
+        if (display == 1) {
+            if (soft == 3)
+                showTracks(1);
+            else
+                showSynth(soft);
+        } else if (soft == 0)
+            showTracks();
+        else if (soft < 3)
+            changeSound(soft == 1 ? -1 : 1);
+        else if (surface.shift)
+            loadSound(shownTracks[size_t(track)].synth.sound);
+        else
+            showSoundChoice();
+        return;
+    }
+    if (module == lab::DisplayModule::SynthChoice) {
+        if ((display == 0 && soft == 0) || (display == 1 && soft == 3))
+            leaveSoundChoice(display == 1);
         return;
     }
     if (module == lab::DisplayModule::ModuleChoice) {
@@ -714,7 +862,9 @@ void paintTracksPage(HDC dc, Box box, bool focused) {
         for (const auto& module : settings.modules)
             modules += module.type != lab::ModuleType::None;
         text(dc, {b.x + 37, b.y + 24, 150, 17},
-             wide(lab::instrumentName(settings.instrument)) + (modules ? L" · " + number(modules) + L" mod." : L""),
+             wide(settings.instrument == lab::Instrument::Modular ? lab::synthSoundName(settings.synth.sound)
+                                                                  : lab::instrumentName(settings.instrument)) +
+                 (modules && settings.instrument != lab::Instrument::Modular ? L" · " + number(modules) + L" mod." : L""),
              12, muted);
         const bool queued = state.queued >= 0 && state.queued != state.sequence;
         text(dc, {b.x + 188, b.y + 5, 62, 20},
@@ -749,8 +899,11 @@ void paintChainPage(HDC dc, Box box, bool focused) {
             fill(dc, {b.x + 8, b.y + 6, b.w - 16, 3}, color);
             text(dc, {b.x + 8, b.y + 12, b.w - 16, 22},
                  slot < 0 ? wide(lab::instrumentName(settings.instrument)) : L"Sortie", 14, ink, FW_BOLD);
-            text(dc, {b.x + 8, b.y + 34, b.w - 16, 18}, slot < 0 ? L"Instrument" : levelText(settings.level), 12,
-                 muted);
+            text(dc, {b.x + 8, b.y + 34, b.w - 16, 18},
+                 slot >= 0      ? levelText(settings.level)
+                 : synthTrack() ? wide(lab::synthSoundName(settings.synth.sound))
+                                : L"Instrument",
+                 12, muted);
             continue;
         }
         if (empty) {
@@ -778,23 +931,24 @@ void paintChainPage(HDC dc, Box box, bool focused) {
         paintKnobCell(dc, {box.x + 12 + knob * 133, box.y + 188, 127, 94}, current, 0, knob);
 }
 void paintKnobCell(HDC dc, Box b, const lab::ModuleSettings& module, int page, int knob) {
-    const auto name = knobName(module, page, knob);
+    const int physical = surface.displays[1].module == lab::DisplayModule::Chain ? knob + 4 : knob;
+    paintKnob(dc, b, knobName(module, page, knob), knobText(module, page, knob), knobValue(module, page, knob),
+              module.on, touchedKnob == physical,
+              page != MotionPage && module.wave != lab::MotionWave::Off && module.target == knob, module.depth);
+}
+void paintKnob(HDC dc, Box b, const std::wstring& name, const std::wstring& shown, double value, bool on, bool touched,
+               bool moving = false, double depth = 0.) {
     if (name.empty())
         return;
-    const int physical = surface.displays[1].module == lab::DisplayModule::Chain ? knob + 4 : knob;
-    const bool touched = touchedKnob == physical;
-    const bool moving = page != MotionPage && module.wave != lab::MotionWave::Off && module.target == knob;
     round(dc, b, touched ? metalRaised : rowDark, touched ? accent : line);
     text(dc, {b.x + 6, b.y + 6, b.w - 12, 18}, name, 12, touched || moving ? accent : muted, FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    text(dc, {b.x + 4, b.y + b.h / 2 - 14, b.w - 8, 30}, knobText(module, page, knob), touched ? 21 : 17, ink, FW_BOLD,
+    text(dc, {b.x + 4, b.y + b.h / 2 - 14, b.w - 8, 30}, shown, shown.size() > 12 ? 13 : touched ? 21 : 17, ink, FW_BOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     const Box bar{b.x + 10, b.y + b.h - 15, b.w - 20, 6};
-    const double value = knobValue(module, page, knob);
-    paintBar(dc, bar, value, module.on ? accent : steel);
+    paintBar(dc, bar, value, on ? accent : steel);
     if (moving) { // the range covered by the movement
-        const double low = std::clamp(value - std::abs(module.depth), 0., 1.),
-                     high = std::clamp(value + std::abs(module.depth), 0., 1.);
+        const double low = std::clamp(value - std::abs(depth), 0., 1.), high = std::clamp(value + std::abs(depth), 0., 1.);
         fill(dc, {bar.x + int(bar.w * low), bar.y + 8, std::max(2, int(bar.w * (high - low))), 2}, carmine);
     }
 }
@@ -881,20 +1035,21 @@ Box choiceBox(int display, int row) const {
     const auto box = surfaceDisplayBox(display);
     if (display == 1)
         return {box.x + 12, box.y + 43 + row * 49, box.w - 24, 44};
-    // Two columns: character, treatment. The empty entry is under the first one.
-    if (row == 0)
-        return {box.x + 12, box.y + 236, 258, 40};
-    if (row <= 2)
-        return {box.x + 12, box.y + 72 + (row - 1) * 48, 258, 42};
-    return {box.x + 282, box.y + 72 + (row - 3) * 48, 258, 42};
+    // Two columns: character, treatment. The empty entry is under the second one.
+    const int treatments = moduleRow(int(lab::ModuleType::Eq));
+    if (moduleOrder[size_t(row)] == lab::ModuleType::None)
+        return {box.x + 282, box.y + 68 + 6 * 31, 258, 28};
+    return row < treatments ? Box{box.x + 12, box.y + 68 + row * 31, 258, 28}
+                            : Box{box.x + 282, box.y + 68 + (row - treatments) * 31, 258, 28};
 }
 void paintModuleChoicePage(HDC dc, int display, Box box, bool focused) {
     if (display == 0) {
         paintPageTitle(dc, box, L"MODULE POUR " + number(track + 1) + L"." + number(moduleSlot + 1), focused, 400);
         text(dc, {box.x + 14, box.y + 44, 240, 24}, L"CARACTÈRE", 13, carmine, FW_BOLD);
         text(dc, {box.x + 284, box.y + 44, 240, 24}, L"TRAITEMENT", 13, RGB(92, 150, 240), FW_BOLD);
-        for (int type = 0; type < int(lab::ModuleType::Count); ++type) {
-            const auto b = choiceBox(0, type);
+        for (int row = 0; row < int(moduleOrder.size()); ++row) {
+            const int type = int(moduleOrder[size_t(row)]);
+            const auto b = choiceBox(0, row);
             const bool current = type == choiceType;
             round(dc, b, current ? accent : rowDark, current ? accent : line);
             text(dc, {b.x + 14, b.y, b.w - 28, b.h}, type ? wide(lab::moduleTypeName(lab::ModuleType(type))) : L"Vider l'emplacement",
@@ -914,6 +1069,69 @@ void paintModuleChoicePage(HDC dc, int display, Box box, bool focused) {
         text(dc, {b.x + 250, b.y, b.w - 264, b.h}, wide(lab::moduleModelOrigin(type, model)), 12,
              strong ? darkInk : muted, FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
+}
+Box synthTabBox(int page) const {
+    const auto box = surfaceDisplayBox(0);
+    return {box.x + 12 + page * 178, box.y + 44, 172, 34};
+}
+void paintSynthPage(HDC dc, int display, Box box, bool focused) {
+    const auto& synth = shownTracks[size_t(track)].synth;
+    const int page = surface.displays[size_t(display)].page;
+    if (display == 0) {
+        paintPageTitle(dc, box, number(track + 1) + L"  MODULAR · " + wide(lab::synthSoundName(synth.sound)), focused,
+                       520);
+        for (int i = 0; i < lab::SynthPages; ++i) {
+            const auto b = synthTabBox(i);
+            round(dc, b, i == page ? accent : rowDark, i == page ? accent : line);
+            text(dc, b, wide(lab::synthPageName(i)), 13, i == page ? darkInk : ink, FW_SEMIBOLD,
+                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        text(dc, {box.x + 14, box.y + 84, box.w - 28, 24}, wide(lab::synthSoundText(synth.sound)), 12, muted);
+    } else {
+        paintPageTitle(dc, box, wide(lab::synthSoundFamily(synth.sound)), focused, 260);
+        text(dc, {box.x + 300, box.y + 6, 238, 26},
+             L"Son " + number(synth.sound + 1) + L" / " + number(lab::synthSoundCount()), 12, muted, FW_NORMAL,
+             DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        const int voices = shownStatusOfTracks[size_t(track)].voices;
+        text(dc, {box.x + 14, box.y + 58, 60, 28}, L"VOIX", 12, muted, FW_SEMIBOLD);
+        for (int i = 0; i < lab::SynthVoices; ++i)
+            fill(dc, {box.x + 72 + i * 78, box.y + 66, 70, 12}, i < voices ? trackColor(track) : recess);
+    }
+    for (int knob = 0; knob < 4; ++knob) {
+        const int at = synthKnobAt(display, knob);
+        paintKnob(dc, {box.x + 12 + knob * 133, box.y + 116, 127, 166}, wide(lab::synthKnobName(synth, at)),
+                  wide(lab::synthKnobText(synth, at)), synth.knobs[size_t(at)], true, touchedKnob == display * 4 + knob);
+    }
+}
+Box soundBox(int display, int row) const {
+    const auto box = surfaceDisplayBox(display);
+    return {box.x + 12, box.y + 43 + row * 40, box.w - 24, 36};
+}
+void paintSoundChoicePage(HDC dc, int display, Box box, bool focused) {
+    const auto& synth = shownTracks[size_t(track)].synth;
+    const auto& families = soundFamilies();
+    const int family = shownFamily();
+    const auto row = [&](int index, bool current, const std::wstring& name, const std::wstring& note) {
+        const auto b = soundBox(display, index);
+        const bool strong = current && focused;
+        round(dc, b, strong ? accent : current ? metalRaised : rowDark, current ? accent : line);
+        text(dc, {b.x + 14, b.y, 260, b.h}, name, 15, strong ? darkInk : ink, FW_SEMIBOLD);
+        text(dc, {b.x + 280, b.y, b.w - 294, b.h}, note, 12, strong ? darkInk : muted, FW_NORMAL,
+             DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    };
+    if (display == 0) {
+        paintPageTitle(dc, box, L"SONS DE MODULAR", focused, 400);
+        for (int i = 0; i < int(families.size()); ++i)
+            row(i, i == family, wide(lab::synthSoundFamily(families[size_t(i)].front())),
+                number(int(families[size_t(i)].size())) + L" sons");
+        text(dc, {box.x + 14, box.y + 250, box.w - 28, 28}, wide(lab::synthSoundText(synth.sound)), 12, muted);
+        return;
+    }
+    paintPageTitle(dc, box, wide(lab::synthSoundFamily(synth.sound)), focused, 400);
+    const auto& sounds = families[size_t(family)];
+    for (int i = 0; i < int(sounds.size()); ++i)
+        row(i, sounds[size_t(i)] == synth.sound, wide(lab::synthSoundName(sounds[size_t(i)])),
+            number(sounds[size_t(i)] + 1));
 }
 Box levelStripBox(int index) const {
     const auto box = surfaceDisplayBox(index / 4);
@@ -971,6 +1189,12 @@ void paintTrackDisplay(HDC dc, int display) {
         case lab::DisplayModule::ModuleChoice:
             paintModuleChoicePage(dc, display, box, focused);
             break;
+        case lab::DisplayModule::SynthEdit:
+            paintSynthPage(dc, display, box, focused);
+            break;
+        case lab::DisplayModule::SynthChoice:
+            paintSoundChoicePage(dc, display, box, focused);
+            break;
         default:
             paintTrackLevelsPage(dc, display, box, focused);
             break;
@@ -1014,11 +1238,26 @@ bool clickTrackDisplay(int x, int y, bool right, int display) {
                     choiceModel = row;
                     confirmModuleChoice();
                 } else {
-                    choiceType = row;
+                    choiceType = int(moduleOrder[size_t(row)]);
                     choiceModel = 0;
-                    if (row == 0)
+                    if (choiceType == 0)
                         confirmModuleChoice();
                 }
+                break;
+            }
+    } else if (module == lab::DisplayModule::SynthEdit) {
+        for (int page = 0; display == 0 && page < lab::SynthPages; ++page)
+            if (synthTabBox(page).contains(x, y)) {
+                showSynth(page);
+                break;
+            }
+    } else if (module == lab::DisplayModule::SynthChoice) {
+        const auto& families = soundFamilies();
+        const auto& sounds = families[size_t(shownFamily())];
+        for (int row = 0; row < int(display ? sounds.size() : families.size()); ++row)
+            if (soundBox(display, row).contains(x, y)) {
+                surface.focusDisplay(display);
+                loadSound(display ? sounds[size_t(row)] : families[size_t(row)].front());
                 break;
             }
     } else if (module == lab::DisplayModule::ModuleEdit && display == 0) {

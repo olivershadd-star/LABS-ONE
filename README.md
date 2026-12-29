@@ -1,4 +1,4 @@
-# LABS ONE 0.10.0
+# LABS ONE 0.11.0
 
 Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version d'essai.
 
@@ -11,7 +11,7 @@ Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version 
 
 [Toutes les versions](https://github.com/olivershadd-star/LABS-ONE/releases) · [Mode d'emploi](LABS-ONE.md)
 
-![LABS ONE sur Windows, projet de démo ouvert](docs/LABS-ONE-0.10.png)
+![LABS ONE sur Windows, projet de démo ouvert](docs/LABS-ONE-0.11.png)
 
 ## Installer sur Windows
 
@@ -29,17 +29,17 @@ Il faut l'image développeur de Native Instruments sur une clé USB. Le système
 
 La version Maschine+ a été essayée avec une surface simulée, pas encore sur une vraie machine.
 
-![Les deux écrans de Maschine+](docs/LABS-ONE-0.10-ecrans.png)
+![Les deux écrans de Maschine+](docs/LABS-ONE-0.11-ecrans.png)
 
 ## Ce qu'il y a dedans
 
 - **8 pistes**, chacune avec ses blocs A à H et sa voie de mixage.
-- **2 instruments** : Drum Kit et Sampler.
-- **6 modules, 19 modèles** : Filtre, Disto, EQ, Delay, Reverb, Chorus, repris de MODULAR, MORPHOR, RMC7, KICK et ANKS FX SUITE.
+- **3 instruments** : Drum Kit, Sampler et **MODULAR** (30 sons de départ, 14 types d'oscillateurs).
+- **11 modules, 26 modèles** : Filtre, Disto, Double corps, Granulaire, Ring mod, Bitcrusher, FM, EQ, Delay, Reverb, Chorus, repris de MODULAR, MORPHOR, RMC7, KICK et ANKS FX SUITE.
 - **Le séquenceur de KICK** : patterns jusqu'à 100 mesures, probabilités, répétitions, Song.
-- **Une jauge de processeur**, au total et par piste.
+- **Les pistes réparties sur les cœurs** du processeur, quatre au maximum, avec une jauge au total et par piste.
 
-Les anciens projets LABS ONE et KICK s'ouvrent. [Ce qui change depuis la 0.9](NOTES-DE-VERSION.md)
+Les anciens projets LABS ONE et KICK s'ouvrent. [Ce qui change dans cette version](NOTES-DE-VERSION.md)
 
 ## Attribution / Paternité
 

@@ -399,7 +399,9 @@ enum class DisplayModule {
     Chain,
     ModuleChoice,
     ModuleEdit,
-    TrackLevels
+    TrackLevels,
+    SynthEdit,
+    SynthChoice
 };
 
 // A display is only a view onto the shared engine state. Two bindings can show

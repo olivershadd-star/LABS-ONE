@@ -21,6 +21,7 @@ enum class Unit {
     Decibels,
     Seconds,
     Number,
+    Semitones,
     Choice
 };
 using Choices = std::vector<const char*>;
@@ -42,6 +43,8 @@ const Choices noteNames = {"1/32", "1/16 T", "1/16", "1/8 T",  "1/16 .", "1/8",
 constexpr std::array<double, 13> noteQuarters = {.125, 1. / 6., .25,     1. / 3., .375, .5, 2. / 3.,
                                                  .75,  1.,      4. / 3., 1.5,     2.,   4.};
 const Choices filterModes = {"PASSE-BAS", "PASSE-HAUT", "PASSE-BANDE", "COUPE-BANDE"};
+const Choices ringShapes = {"SINUS", "TRIANGLE", "CARRÉ"};
+const Choices noYes = {"NON", "OUI"};
 const Choices driveShapes = {"DOUX", "DUR", "REPLI"};
 const Choices surgeShapes = {"DOUX", "DUR", "ASYMÉTR.", "SINUS", "REPLI", "REDRESSÉ", "FUZZ", "TCHEBY."};
 
@@ -71,6 +74,16 @@ Knob mix(double value) {
     return percent("MÉLANGE", value);
 }
 
+std::array<Knob, ModuleKnobs> grainKnobs(double size, double density, double back, double scatter) {
+    return {seconds("TAILLE", .01, .25, size),
+            Knob{"DENSITÉ", 1, 64, atReal(1, 64, density, true), Unit::Number, true},
+            percent("RECUL", back),
+            percent("DISPERSION", scatter),
+            Knob{"HAUTEUR", -24, 24, .5, Unit::Semitones},
+            choice("À L'ENVERS", noYes, 0),
+            choice("GELER", noYes, 0),
+            mix(.5)};
+}
 const std::vector<Model>& models(ModuleType type) {
     static const Knob none;
     static const auto morphor = [](const char* name, Knob extra) {
@@ -143,6 +156,34 @@ const std::vector<Model>& models(ModuleType type) {
             {"Stéréo", "KICK, Airwindows StereoChorus",
              {percent("VITESSE", .35), percent("PROFOND.", .35), none, none, none, none, none, mix(1)}},
         },
+        {
+            {"Double corps", "MODULAR",
+             {hertz("NOTE", 27.5, 880, 110), seconds("DÉCLIN", .05, 8, .8), percent("BRILLANCE", .6),
+              percent("POSITION", .4), Knob{"ÉCART", -12, 12, .5 + 7. / 24., Unit::Semitones},
+              percent("CORPS 1 > 2", .5), choice("IMPAIR", noYes, 0), mix(.5)}},
+        },
+        {
+            {"Nuage", "MODULAR", grainKnobs(.09, 20, .2, .35)},
+            {"Direct", "MODULAR", grainKnobs(.06, 24, 0, .1)},
+            {"Synchro", "MODULAR", grainKnobs(.08, 16, .25, 0)},
+        },
+        {
+            {"Ring mod", "MODULAR",
+             {hertz("FRÉQUENCE", .5, 4000, 180), choice("FORME", ringShapes, 0), percent("RING > AM", 0),
+              hertz("COULEUR", 300, 18000, 18000), hertz("VITESSE", .02, 20, .3), percent("PROFOND.", 0), none,
+              mix(.7)}},
+        },
+        {
+            {"Bitcrusher", "MODULAR",
+             {Knob{"BITS", 2, 16, .3, Unit::Number}, Knob{"RÉDUCTION", 1, 64, .4, Unit::Number, true},
+              decibels("ENTRÉE", -12, 24, 0), percent("INSTABLE", 0), percent("DITHER", 0), none, none, mix(1)}},
+        },
+        {
+            {"FM", "MODULAR",
+             {hertz("PORTEUSE", 27.5, 1760, 110), Knob{"RAPPORT", .25, 16, .5, Unit::Number, true},
+              Knob{"INTENSITÉ", 0, 12, .2, Unit::Number}, percent("RETOUR", 0), decibels("ENTRÉE", -24, 24, 0),
+              hertz("FILTRE ENTR.", 60, 18000, 18000), none, mix(.6)}},
+        },
     }};
     return table[size_t(std::clamp(int(type), 0, int(ModuleType::Count) - 1))];
 }
@@ -160,6 +201,8 @@ double real(const Knob& knob, double value) {
     value = std::clamp(value, 0., 1.);
     if (knob.unit == Unit::Choice)
         return std::round(value * knob.high);
+    if (knob.unit == Unit::Semitones)
+        return std::round(knob.low + (knob.high - knob.low) * value);
     return knob.exponential ? knob.low * std::pow(knob.high / knob.low, value)
                             : knob.low + (knob.high - knob.low) * value;
 }
@@ -309,6 +352,7 @@ private:
         anks::RackParameters p;
         p.mix = 1.;
         p.modernDsp = true;
+        double hz = 110.;
         switch (type) {
             case ModuleType::Filter:
                 p.type = anks::Module::Filter;
@@ -363,6 +407,57 @@ private:
                 p.delaySpread = v[4] * .5;
                 p.delaySaturation = v[5];
                 break;
+            case ModuleType::Body:
+                p.type = anks::Module::Resonator;
+                hz = v[0];
+                p.balance = v[5];
+                for (size_t b = 0; b < 2; ++b) {
+                    p.body[b].decay = v[1] * (b ? 1.18 : 1.);
+                    p.body[b].brightness = .05 + .95 * v[2];
+                    p.body[b].position = .02 + .46 * v[3];
+                    p.body[b].detune = b ? 100. * v[4] : 0.;
+                    p.body[b].odd = v[6] > .5;
+                }
+                break;
+            case ModuleType::Granular:
+                p.type = anks::Module::Granular;
+                p.grainMode = std::array<int, 3>{2, 1, 3}[size_t(model)];
+                p.grainSize = v[0];
+                p.density = v[1];
+                p.position = v[2];
+                p.scatter = v[3];
+                p.pitch = v[4];
+                p.grainReverse = v[5] > .5;
+                p.grainFreeze = v[6] > .5;
+                break;
+            case ModuleType::RingMod:
+                p.type = anks::Module::RingMod;
+                p.fxFrequency = v[0];
+                p.ringShape = int(v[1]);
+                p.ringOffset = v[2];
+                p.color = v[3];
+                p.motionRate = v[4];
+                p.motionDepth = v[5];
+                break;
+            case ModuleType::Crusher:
+                p.type = anks::Module::BitCrusher;
+                p.fxBits = v[0];
+                p.fxHold = v[1];
+                p.crushDrive = v[2];
+                p.crushJitter = v[3];
+                p.crushDither = v[4];
+                break;
+            case ModuleType::Fm:
+                p.type = anks::Module::Fm;
+                p.inputConnected = true;
+                hz = v[0];
+                p.genRatio = v[1];
+                p.genIndex = v[2];
+                p.genFeedback = v[3] * .95;
+                p.genSustain = 1.;
+                p.fmInputGain = v[4];
+                p.fmInputTone = v[5];
+                break;
             default:
                 p.type = anks::Module::Chorus;
                 p.rate = v[0];
@@ -373,7 +468,8 @@ private:
                 p.chorusFeedback = v[5];
                 break;
         }
-        rack->configure(p, 110., clock.tempo, clock.quarters, first);
+        rack->setGate(true);
+        rack->configure(p, hz, clock.tempo, clock.quarters, first);
         first = false;
         for (int n = 0; n < Block; ++n) {
             const auto y = rack->next({double(audio[n * 2]), double(audio[n * 2 + 1])});
@@ -596,12 +692,14 @@ private:
 
 const char* moduleTypeName(ModuleType type) {
     static const std::array<const char*, size_t(ModuleType::Count)> names = {"Vide", "Filtre", "Disto", "EQ",
-                                                                             "Delay", "Reverb", "Chorus"};
+                                                                             "Delay", "Reverb", "Chorus",
+                                                                             "Double corps", "Granulaire",
+                                                                             "Ring mod", "Bitcrusher", "FM"};
     return names[size_t(std::clamp(int(type), 0, int(ModuleType::Count) - 1))];
 }
 ModuleFamily moduleFamily(ModuleType type) {
-    return type == ModuleType::Filter || type == ModuleType::Drive ? ModuleFamily::Character
-                                                                   : ModuleFamily::Treatment;
+    return type >= ModuleType::Eq && type <= ModuleType::Chorus ? ModuleFamily::Treatment
+                                                                : ModuleFamily::Character;
 }
 int moduleModelCount(ModuleType type) {
     return int(models(type).size());
@@ -633,6 +731,9 @@ std::string moduleKnobText(ModuleType type, int model, int knob, double value) {
         case Unit::Bipolar:
             std::snprintf(text, sizeof text, "%+.0f %%", shown / found->high * 100.);
             break;
+        case Unit::Semitones:
+            std::snprintf(text, sizeof text, "%+.0f", shown);
+            break;
         case Unit::Hertz:
             if (shown >= 1000.)
                 std::snprintf(text, sizeof text, "%.1f kHz", shown / 1000.);
@@ -660,7 +761,9 @@ double moduleKnobDefault(ModuleType type, int model, int knob) {
 }
 double moduleKnobStep(ModuleType type, int model, int knob) {
     const auto* found = findKnob(type, model, knob);
-    return found && found->unit == Unit::Choice ? 1. / found->high : .01;
+    return found && (found->unit == Unit::Choice || found->unit == Unit::Semitones)
+               ? 1. / (found->high - found->low)
+               : .01;
 }
 const char* motionWaveName(MotionWave wave) {
     static const std::array<const char*, size_t(MotionWave::Count)> names = {

@@ -19,13 +19,17 @@ double cost(Clock::time_point since) {
 } // namespace
 
 const char* instrumentName(Instrument instrument) {
-    static const std::array<const char*, size_t(Instrument::Count)> names = {"Drum Kit", "Sampler"};
+    static const std::array<const char*, size_t(Instrument::Count)> names = {"Drum Kit", "Sampler",
+                                                                                    "MODULAR"};
     return names[size_t(std::clamp(int(instrument), 0, int(Instrument::Count) - 1))];
 }
 
 struct Rack::Strip {
     TrackSettings settings;
     std::array<std::unique_ptr<ModuleDsp>, ModuleSlots> modules;
+    std::unique_ptr<SynthDsp> synth;
+    std::array<SynthNote, MaxSynthNotes> notes;
+    std::array<float, Block * 2> audio{};
     double left = -1., right = -1.; // gains at the end of the last block
     double engineCost = 0., load = 0.;
     float peak = 0.f;
@@ -33,10 +37,11 @@ struct Rack::Strip {
     void rebuild() {
         for (int slot = 0; slot < ModuleSlots; ++slot)
             modules[size_t(slot)] = makeModuleDsp(settings.modules[size_t(slot)]);
+        synth = settings.instrument == Instrument::Modular ? makeSynthDsp() : nullptr;
     }
 };
 
-Rack::Rack() {
+Rack::Rack() : workers(std::make_unique<Workers>(Workers::available())) {
     for (auto& strip : strips)
         strip = std::make_unique<Strip>();
     engines[0] = std::make_unique<Engine>();
@@ -61,12 +66,16 @@ int Rack::addTrack(Instrument instrument, std::string& error) {
     }
     auto created = std::make_unique<Engine>();
     created->follow(engines[0].get());
-    if (instrument == Instrument::Sampler)
+    if (playsNotes(instrument))
         created->setSamplerDefaults();
+    created->setSynth(instrument == Instrument::Modular);
     auto strip = std::make_unique<Strip>();
     strip->settings.used = true;
     strip->settings.instrument = instrument;
     strip->settings.name = instrumentName(instrument);
+    if (instrument == Instrument::Modular)
+        strip->settings.synth = makeSynth(0);
+    strip->rebuild();
     std::lock_guard<std::mutex> lock(mutex);
     engines[size_t(track)].swap(created);
     strips[size_t(track)].swap(strip);
@@ -85,13 +94,37 @@ bool Rack::removeTrack(int track) {
 void Rack::setInstrument(int track, Instrument instrument) {
     if (track < 0 || track >= Tracks || !engines[size_t(track)])
         return;
-    if (instrument == Instrument::Sampler)
+    if (playsNotes(instrument))
         engines[size_t(track)]->setSamplerDefaults();
+    engines[size_t(track)]->setSynth(instrument == Instrument::Modular);
+    auto synth = instrument == Instrument::Modular ? makeSynthDsp() : nullptr;
+    const auto first = makeSynth(0);
     std::lock_guard<std::mutex> lock(mutex);
+    strips[size_t(track)]->synth.swap(synth);
     auto& settings = strips[size_t(track)]->settings;
+    if (instrument == Instrument::Modular && settings.instrument != instrument)
+        settings.synth = first;
     if (settings.name == instrumentName(settings.instrument))
         settings.name = instrumentName(instrument);
     settings.instrument = instrument;
+}
+void Rack::setSynth(int track, const SynthSettings& next) {
+    if (track < 0 || track >= Tracks || next.sound < 0 || next.sound >= synthSoundCount())
+        return;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto& synth = strips[size_t(track)]->settings.synth;
+    synth = next;
+    for (auto& knob : synth.knobs)
+        knob = std::isfinite(knob) ? std::clamp(knob, 0., 1.) : 0.;
+}
+void Rack::setHelpers(int count) {
+    auto next = std::make_unique<Workers>(std::clamp(count, 0, Tracks - 1));
+    std::lock_guard<std::mutex> lock(mutex);
+    workers.swap(next);
+}
+int Rack::helpers() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return workers->threads();
 }
 void Rack::setName(int track, const std::string& name) {
     if (track < 0 || track >= Tracks || name.empty() || name.size() > 128)
@@ -191,6 +224,7 @@ void Rack::reset() {
             engines[size_t(track)].swap(oldEngines[size_t(track)]);
         strips.swap(oldStrips);
     }
+    engines[0]->setSynth(false);
     engines[0]->resetProject();
 }
 
@@ -218,11 +252,12 @@ std::array<TrackStatus, Tracks> Rack::status() {
     for (int track = 0; track < Tracks; ++track) {
         result[size_t(track)].peak = strips[size_t(track)]->peak;
         result[size_t(track)].permille = int(std::lround(strips[size_t(track)]->load * 1000.));
+        result[size_t(track)].voices = strips[size_t(track)]->synth ? strips[size_t(track)]->synth->voices() : 0;
     }
     return result;
 }
 
-// Audio thread, with the conductor locked.
+// Audio thread or one of its helpers, with the conductor and the tracks locked.
 void Rack::processStrip(int track, float* audio, const ModuleClock& clock, bool audible) {
     auto& strip = *strips[size_t(track)];
     const auto& settings = strip.settings;
@@ -249,6 +284,18 @@ void Rack::processStrip(int track, float* audio, const ModuleClock& clock, bool 
     strip.right = right;
     strip.peak = std::max(peak, strip.peak * .9f);
 }
+// What the tracks share during one block.
+struct Rack::Round {
+    Rack& rack;
+    const MixContext& context;
+    ModuleClock clock;
+    float* bus;
+    double quarters = 0.;
+    bool moved = false;
+    int count = 0;
+    std::array<int, Tracks> tracks{};
+    std::array<bool, Tracks> audible{};
+};
 void Rack::mix(float* bus, const MixContext& context) {
     std::lock_guard<std::mutex> lock(mutex);
     const double framesPerQuarter = Rate * 60. / context.tempo;
@@ -278,27 +325,50 @@ void Rack::mix(float* bus, const MixContext& context) {
     bool anySolo = false;
     for (const auto& strip : strips)
         anySolo = anySolo || (strip->settings.used && strip->settings.solo);
-    const ModuleClock clock{context.tempo, context.quarters, context.playing};
-    std::array<float, Block * 2> audio;
+    Round round{*this, context, {context.tempo, context.quarters, context.playing}, bus};
+    round.quarters = context.quarters - origin;
+    round.moved = discontinuity || songMoves;
     for (int track = 0; track < Tracks; ++track) {
-        auto& strip = *strips[size_t(track)];
-        if (!strip.settings.used)
+        if (!strips[size_t(track)]->settings.used || !engines[size_t(track)])
             continue;
-        const auto start = Clock::now();
-        const bool audible = !strip.settings.mute && (!anySolo || strip.settings.solo);
-        if (track == 0)
-            processStrip(0, bus, clock, audible);
-        else if (engines[size_t(track)]) {
-            auto& engine = *engines[size_t(track)];
-            engine.followHost(context.tempo, context.playing, context.quarters - origin,
-                              discontinuity || songMoves);
-            engine.renderFollower(audio.data());
-            processStrip(track, audio.data(), clock, audible);
-            for (int i = 0; i < Block * 2; ++i)
-                bus[i] += audio[size_t(i)];
-        }
-        strip.load += .02 * (cost(start) - strip.load);
+        round.audible[size_t(track)] =
+            !strips[size_t(track)]->settings.mute && (!anySolo || strips[size_t(track)]->settings.solo);
+        round.tracks[size_t(round.count++)] = track;
     }
+    // The heaviest track first: the cores end together.
+    std::sort(round.tracks.begin(), round.tracks.begin() + round.count, [&](int a, int b) {
+        return strips[size_t(a)]->load > strips[size_t(b)]->load;
+    });
+    workers->run(
+        round.count,
+        [](void* data, int index) {
+            const auto& all = *static_cast<const Round*>(data);
+            all.rack.renderTrack(all.tracks[size_t(index)], all);
+        },
+        &round);
+    // Always added in the same order: the sum does not depend on the cores.
+    for (int track = 1; track < Tracks; ++track)
+        if (strips[size_t(track)]->settings.used && engines[size_t(track)])
+            for (int i = 0; i < Block * 2; ++i)
+                bus[i] += strips[size_t(track)]->audio[size_t(i)];
+}
+void Rack::renderTrack(int track, const Round& round) {
+    const auto start = Clock::now();
+    auto& strip = *strips[size_t(track)];
+    float* audio = track ? strip.audio.data() : round.bus;
+    const SynthNote* notes = round.context.notes;
+    int noteCount = round.context.noteCount;
+    if (track) {
+        auto& engine = *engines[size_t(track)];
+        engine.followHost(round.context.tempo, round.context.playing, round.quarters, round.moved);
+        engine.renderFollower(audio);
+        notes = strip.notes.data();
+        noteCount = strip.synth ? engine.readSynthNotes(strip.notes.data()) : 0;
+    }
+    if (strip.synth)
+        strip.synth->render(audio, strip.settings.synth, round.clock, notes, noteCount);
+    processStrip(track, audio, round.clock, round.audible[size_t(track)]);
+    strip.load += .02 * (cost(start) - strip.load);
 }
 void Rack::stopped() {
     std::vector<Engine*> followers;
@@ -351,7 +421,7 @@ bool Rack::save(const std::string& path, std::string& error) {
     int count = 0;
     for (const auto& track : tracks)
         count += track.used;
-    file << std::setprecision(17) << "LABSONE 1\nTRACKS " << count << '\n';
+    file << std::setprecision(17) << "LABSONE 2\nTRACKS " << count << '\n';
     for (int index = 0; index < Tracks; ++index) {
         const auto& track = tracks[size_t(index)];
         if (!track.used)
@@ -365,6 +435,12 @@ bool Rack::save(const std::string& path, std::string& error) {
                 file << ' ' << knob;
             file << ' ' << module.level << ' ' << int(module.wave) << ' ' << module.rate << ' ' << module.depth
                  << ' ' << module.target << '\n';
+        }
+        if (track.instrument == Instrument::Modular) {
+            file << "SYNTH " << track.synth.sound << ' ' << SynthKnobs;
+            for (double knob : track.synth.knobs)
+                file << ' ' << knob;
+            file << '\n';
         }
         std::ostringstream content;
         if (!engines[size_t(index)]->save(content, error, folder))
@@ -413,7 +489,7 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
         error = "Ce fichier n'est pas un projet LABS ONE.";
         return false;
     }
-    if (version > 1) {
+    if (version > 2) {
         error = "Ce projet vient d'une version plus récente de LABS ONE.";
         return false;
     }
@@ -456,6 +532,17 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
                 return false;
             module.wave = MotionWave(wave);
         }
+        if (track.instrument == Instrument::Modular) {
+            int sound = 0, knobs = 0;
+            if (!(file >> tag >> sound >> knobs) || tag != "SYNTH" || sound < 0 || sound >= synthSoundCount() ||
+                knobs < 0 || knobs > SynthKnobs)
+                return false;
+            track.synth = makeSynth(sound);
+            for (int i = 0; i < knobs; ++i)
+                if (!(file >> track.synth.knobs[size_t(i)]) ||
+                    !(track.synth.knobs[size_t(i)] >= 0. && track.synth.knobs[size_t(i)] <= 1.))
+                    return false;
+        }
         size_t length = 0;
         if (!(file >> tag >> length) || tag != "ENGINE" || file.get() != '\n')
             return false;
@@ -472,6 +559,7 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
             if (!created->open(stream, error, sampleRoot, folder))
                 return false;
             created->follow(engines[0].get());
+            created->setSynth(track.instrument == Instrument::Modular);
             newEngines[size_t(index)] = std::move(created);
         }
         newStrips[size_t(index)]->settings = track;
@@ -483,6 +571,7 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
     std::istringstream stream(conductorText);
     if (!engines[0]->open(stream, error, sampleRoot, folder))
         return false;
+    engines[0]->setSynth(newStrips[0]->settings.instrument == Instrument::Modular);
     error.clear();
     std::lock_guard<std::mutex> lock(mutex);
     for (int track = 1; track < Tracks; ++track)
@@ -635,14 +724,15 @@ bool Rack::openLegacy(const std::string& path, const std::string& text, std::str
         }
         if (!tonePads.empty() || !lanes.empty())
             warnings.push_back(
-                "Les synthés Modular et MS1 de ce projet ne sont pas encore dans LABS ONE 0.10. Leurs notes "
-                "sont gardées sur des pistes Sampler, sans son tant que tu n'y mets pas de sample.");
+                "Les synthés de ce projet ont changé de moteur : leurs notes sont jouées par des pistes MODULAR, "
+                "avec un son de départ. BROWSER en choisit un autre.");
         warnings.push_back("Ton ancien fichier n'est pas modifié. Enregistre pour créer un nouveau projet.");
     }
     engines[0]->stop();
     std::istringstream stream(content);
     if (!engines[0]->open(stream, error, sampleRoot, folder))
         return false;
+    engines[0]->setSynth(false);
     // The conductor is loaded: the other tracks are replaced.
     std::array<std::unique_ptr<Engine>, Tracks> oldEngines;
     std::array<std::unique_ptr<Strip>, Tracks> newStrips;
@@ -661,7 +751,7 @@ bool Rack::openLegacy(const std::string& path, const std::string& text, std::str
     const auto before = engines[0]->snapshot();
     for (const auto& lane : lanes) {
         std::string problem;
-        const int track = addTrack(Instrument::Sampler, problem);
+        const int track = addTrack(Instrument::Modular, problem);
         if (track < 0) {
             warnings.push_back("Plus de huit pistes : « " + lane.name + " » n'a pas été reprise.");
             continue;

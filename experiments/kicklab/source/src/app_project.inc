@@ -277,7 +277,7 @@ bool openProjectPath(const std::filesystem::path& path, std::vector<std::string>
     trackViews = {};
     readTracks();
     for (int index = 0; index < lab::Tracks; ++index)
-        if (shownTracks[size_t(index)].instrument == lab::Instrument::Sampler)
+        if (lab::playsNotes(shownTracks[size_t(index)].instrument))
             trackViews[size_t(index)].padMode = 1;
     resetProjectUi();
     importedProject = imported ? path : std::filesystem::path{};

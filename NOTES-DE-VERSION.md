@@ -1,14 +1,14 @@
-**LABS ONE devient une groovebox à pistes, pour Windows et pour Maschine+.** Version d'essai.
+**Le synthé MODULAR arrive dans les pistes.** Version d'essai, pour Windows et pour Maschine+.
 
-- **Jusqu'à 8 pistes.** Chacune a un instrument, six emplacements de modules, ses blocs A à H et sa voie de mixage.
-- **2 instruments** : Drum Kit et Sampler.
-- **6 modules, 19 modèles** : Filtre, Disto, EQ, Delay, Reverb, Chorus, repris de MODULAR, MORPHOR, RMC7, KICK et ANKS FX SUITE. Chacun a un mouvement (LFO ou enveloppe) calé sur le tempo.
-- **Moteur et séquenceur du KICK final** : patterns jusqu'à 100 mesures, Song, 200 inserts.
-- **Jauge de processeur**, au total et par piste.
-- **Maschine+** : écrans, pads, boutons, encodeurs, bande tactile et lumières. Essayé avec une surface simulée, pas encore sur une vraie machine.
+- **Instrument MODULAR** : ses 30 sons, 14 types d'oscillateurs, 24 réglages, six notes à la fois. BROWSER ouvre les sons, le son choisi s'entend tout de suite sur les pads.
+- **5 nouveaux modules** : Double corps, Granulaire, Ring mod, Bitcrusher et FM. Il y en a onze, avec 26 modèles.
+- **Les pistes se partagent les cœurs du processeur**, quatre au maximum.
+- **Les notes des synthés d'un projet 0.9 s'entendent de nouveau**, sur des pistes MODULAR avec un son de départ. Les réglages de l'ancien synthé ne sont pas repris.
+- **Projet de démo refait**, avec deux pistes MODULAR.
 
-**À savoir avant de passer de la 0.9**
+**À savoir**
 
-- Les synthés Modular et MS1 n'y sont pas encore : ils reviennent dans les versions suivantes. Un ancien projet s'ouvre, ses notes de synthé sont gardées sur des pistes Sampler sans son, et l'ancien fichier n'est pas modifié.
-- Le piano roll, l'arpégiateur à 16 pas et l'export en pistes séparées de la 0.9 ne sont pas dans le KICK final, donc pas dans cette version.
-- La 0.9.0 reste téléchargeable dans la liste des versions.
+- Les projets de la 0.10 s'ouvrent tels quels. Un projet enregistré avec la 0.11 ne s'ouvre pas dans la 0.10.
+- La version Maschine+ a été essayée avec une surface simulée, pas encore sur une vraie machine. La jauge CPU dira combien de pistes elle tient.
+- Le piano roll, l'arpégiateur à 16 pas et l'export en pistes séparées de la 0.9 ne sont pas revenus.
+- Les versions précédentes restent téléchargeables dans la liste des versions.

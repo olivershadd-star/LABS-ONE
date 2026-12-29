@@ -37,7 +37,7 @@ void smokeTestTracks() {
     const auto slot = fixture.chainTileBox(2);
     fixture.click(slot.x + 5, slot.y + 5, false);
     check(fixture.surface.displays[0].module == Module::ModuleChoice, "an empty slot opens the modules");
-    const auto delay = fixture.choiceBox(0, int(lab::ModuleType::Delay));
+    const auto delay = fixture.choiceBox(0, fixture.moduleRow(int(lab::ModuleType::Delay)));
     fixture.click(delay.x + 5, delay.y + 5, false);
     const auto tape = fixture.choiceBox(1, 1);
     fixture.click(tape.x + 5, tape.y + 5, false);
@@ -62,13 +62,49 @@ void smokeTestTracks() {
     fixture.chooseTrack(1);
     check(fixture.engine().snapshot().playing, "one transport for all tracks");
     fixture.dispatch({lab::SurfaceAction::Stop});
+    // A MODULAR track: sounds, knobs, notes.
+    fixture.addTrack(lab::Instrument::Modular);
+    check(fixture.track == 2 && fixture.padMode == 1 && fixture.surface.displays[1].module == Module::SynthEdit,
+          "a new MODULAR track opens its sound");
+    fixture.dispatch({lab::SurfaceAction::QLinkTurn, 0, 5, 0});
+    check(!(fixture.rack.track(2).synth == lab::makeSynth(0)), "P1 changes the sound");
+    fixture.showSurfaceBrowser(0);
+    check(fixture.surface.displays[0].module == Module::SynthChoice, "BROWSER opens the sounds");
+    const auto sound = fixture.soundBox(1, 4);
+    fixture.click(sound.x + 5, sound.y + 5, false);
+    check(fixture.rack.track(2).synth.sound == 4, "a sound is loaded at once");
+    const auto family = fixture.soundBox(0, 2);
+    fixture.click(family.x + 5, family.y + 5, false);
+    check(fixture.rack.track(2).synth.sound == 12, "a family shows its first sound");
+    fixture.activateSurfaceSoft(1, 3);
+    check(fixture.surface.displays[0].module == Module::SynthEdit && fixture.rack.track(2).synth.sound == 12, "GARDER");
+    fixture.showSoundChoice();
+    fixture.loadSound(20);
+    fixture.activateSurfaceSoft(0, 0);
+    check(fixture.rack.track(2).synth.sound == 12, "ANNULER gives the sound back");
+    fixture.activateSurfaceSoft(1, 1);
+    fixture.dispatch({lab::SurfaceAction::QLinkTurn, 0, -1, 0});
+    check(fixture.surface.displays[0].page == 1 &&
+              lab::synthKnobText(fixture.rack.track(2).synth, lab::SynthPageKnobs) !=
+                  lab::synthKnobText(lab::makeSynth(12), lab::SynthPageKnobs),
+          "the page of the oscillators changes the oscillator");
+    LiveKeys key;
+    fixture.play(5, 100, &key);
+    for (int block = 0; block < 4; ++block) {
+        std::array<float, lab::Block * 2> sink;
+        fixture.rack.render(sink.data());
+    }
+    check(fixture.rack.status()[2].voices == 1, "a pad plays the synth");
+    fixture.endLiveMelody(key);
+    fixture.chooseTrack(1);
     const auto path = base / L"smoke-tracks.labsone";
     check(fixture.rack.save(path.u8string(), error), "save");
     fixture.newProject();
     std::vector<std::string> warnings;
     check(fixture.openProjectPath(path, warnings, error), "open");
     check(fixture.track == 0 && fixture.rack.track(1).mute &&
-              fixture.rack.track(1).modules[2].type == lab::ModuleType::Delay,
+              fixture.rack.track(1).modules[2].type == lab::ModuleType::Delay &&
+              fixture.rack.track(2).instrument == lab::Instrument::Modular && fixture.rack.track(2).synth.sound == 12,
           "the project comes back");
     fixture.chooseTrack(1);
     check(fixture.padMode == 1 && fixture.engine().snapshot().durations[0] > 0., "the sampler comes back");

@@ -681,7 +681,7 @@ private:
         const auto focused = app.surface.displays[size_t(app.surface.focusedDisplay)].module;
         const auto trackLight = colourOf(App::trackColor(app.track));
         on(Target::Channel, a == M::Tracks);
-        on(Target::Plugin, a == M::ModuleEdit || a == M::ModuleChoice);
+        on(Target::Plugin, a == M::ModuleEdit || a == M::ModuleChoice || a == M::SynthEdit || a == M::SynthChoice);
         on(Target::Mixer, a == M::TrackLevels || a == M::Mixer || a == M::PadMixer);
         on(Target::Browser, focused == M::Browser);
         on(Target::Ideas, focused == M::Song);
@@ -746,7 +746,7 @@ private:
             } else if (app.padMode == 1 || app.padMode == 2) {
                 const bool root = app.padMode == 1 && (app.engine().performanceNote(pad) - sequence.rootNote) % 12 == 0;
                 value = led(root ? White : trackLight, now < app.flashed[size_t(pad)] ? Bright : Dim);
-            } else if (!snapshot.paths[size_t(pad)].empty() ||
+            } else if (app.synthTrack() || !snapshot.paths[size_t(pad)].empty() ||
                        snapshot.programs[snapshot.program].type == lab::ProgramType::Midi)
                 value = led(colourOf(programPadColor(snapshot.edits[size_t(pad)].color)),
                             snapshot.active[size_t(pad)] || now < app.flashed[size_t(pad)] ? Bright : Dim);

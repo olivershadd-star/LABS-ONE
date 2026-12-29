@@ -652,7 +652,7 @@ public:
     bool padsPlayDirectly() {
         using M = lab::DisplayModule;
         const auto module = surface.displays[surface.focusedDisplay].module;
-        if (tab != 0 || padMode != 0 || selectLatch || soloLatch || muteLatch || surface.shift)
+        if (synthTrack() || tab != 0 || padMode != 0 || selectLatch || soloLatch || muteLatch || surface.shift)
             return false;
         for (const auto used : {M::NextSequence, M::Song, M::EditOperations, M::Events, M::ColorEditor, M::ListEdit,
                                 M::PadMute, M::PadMixer, M::TrackMute})
@@ -695,7 +695,7 @@ public:
         }
         velocity = inputVelocity(velocity);
         const auto& program = snapshot.programs[snapshot.program];
-        if (program.type == lab::ProgramType::Midi) {
+        if (program.type == lab::ProgramType::Midi || synthTrack()) {
             selectPad(p);
             LiveKeys tap;
             auto& target = held ? *held : tap;

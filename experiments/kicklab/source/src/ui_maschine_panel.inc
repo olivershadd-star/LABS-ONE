@@ -733,10 +733,10 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
                                : chordPad ? chordPitches(chord)
                                : notes    ? L"PAD " + padName(sequence.sourcePad)
                                           : L"PAD " + padName(p);
-            if (colorMode.type == lab::ProgramType::Midi && !steps && !notes && !editingPadMix &&
+            if ((colorMode.type == lab::ProgramType::Midi || synthTrack()) && !steps && !notes && !editingPadMix &&
                 !editingPads) {
                 title = noteName(colorMode.midiFirstNote + p);
-                sub = L"MIDI · CANAL " + number(colorMode.midiChannel);
+                sub = synthTrack() ? L"MODULAR" : L"MIDI · CANAL " + number(colorMode.midiChannel);
             }
             if (clips && !steps && !editingPads && !editingPadMix && !snapshot.paths[p].empty()) {
                 if (snapshot.queuedClips[p])

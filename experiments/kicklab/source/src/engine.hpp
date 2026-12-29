@@ -761,6 +761,11 @@ struct Snapshot {
 };
 double customQLinkValue(const Snapshot& snapshot, int index);
 struct ProjectFile;
+// A note for the synth of a track. Velocity 0 releases it; note -1 stops all.
+struct SynthNote {
+    int frame = 0, note = -1, velocity = 0;
+};
+constexpr int MaxSynthNotes = 512;
 // What the conductor (track 1 of LABS ONE) tells the other tracks for one block.
 struct MixContext {
     bool playing = false, songPlaying = false;
@@ -769,6 +774,8 @@ struct MixContext {
     int transitionFrame = -1; // a new pattern of the conductor starts at this frame
     int sequence = 0;
     bool restarted = false; // the conductor went back to its first step at once
+    const SynthNote* notes = nullptr; // of the synth of the conductor
+    int noteCount = 0;
 };
 // Receives the stereo bus of the conductor before the master stage.
 class MixHook {
@@ -801,6 +808,9 @@ public:
     double patternQuarters();
     void jumpToSequence(int sequence); // at once, and shows its block
     void setSamplerDefaults();
+    // The notes of the sequencer, the pads and the keyboard go to a synth.
+    void setSynth(bool synth);
+    int readSynthNotes(SynthNote* notes); // MaxSynthNotes at most
     // Reads the notes of a LABS ONE 0.x synth lane. Unreadable notes are skipped.
     bool addMelodyNote(int sequence, int step, int note, const StepEvent& event);
     void setPatternSettings(int sequence, int bars, int swing);

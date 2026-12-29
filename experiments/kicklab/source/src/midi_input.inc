@@ -696,6 +696,8 @@ void dispatchMidiCommand(int target, bool pressed) {
             if (pressed) {
                 if (surface.shift)
                     showSurfacePrograms(surface.focusedDisplay);
+                else if (synthTrack() && surface.displays[0].module != lab::DisplayModule::SynthEdit)
+                    showSynth();
                 else
                     showModuleEdit();
             }

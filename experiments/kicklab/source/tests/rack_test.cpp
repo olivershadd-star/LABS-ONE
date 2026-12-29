@@ -59,9 +59,10 @@ static void testModules() {
                 auto test = settings;
                 if (round < 2 * ModuleKnobs)
                     test.knobs[size_t(round / 2)] = round % 2;
-                else if (round == 2 * ModuleKnobs)
-                    test.knobs.fill(1.);
-                else if (round == 2 * ModuleKnobs + 1) {
+                else if (round == 2 * ModuleKnobs) {
+                    for (int knob = 0; knob < ModuleKnobs; ++knob) // an empty memory once frozen stays silent
+                        test.knobs[size_t(knob)] = test.type == ModuleType::Granular && knob == 6 ? 0. : 1.;
+                } else if (round == 2 * ModuleKnobs + 1) {
                     test.wave = MotionWave::Random;
                     test.depth = 1.;
                     test.rate = 1.;
@@ -209,6 +210,162 @@ static void testPolymeterAndSong(const fs::path& kit) {
     fs::remove(fs::u8path(path));
 }
 
+static double loudness(const std::vector<float>& audio) {
+    double sum = 0;
+    for (float x : audio)
+        sum += double(x) * x;
+    return 10. * std::log10(sum / double(audio.size()) + 1e-12);
+}
+static void testSynth(bool details) {
+    CHECK(synthSoundCount() == 30);
+    // Every sound: heard, bounded, silent after its release; every knob at both ends.
+    for (int sound = 0; sound < synthSoundCount(); ++sound) {
+        const auto start = makeSynth(sound);
+        CHECK(synthSoundName(sound)[0] && synthSoundFamily(sound)[0] && synthSoundText(sound)[0]);
+        std::string line;
+        for (int round = -1; round < 2 * SynthKnobs; ++round) {
+            auto settings = start;
+            if (round >= 0) {
+                if (synthKnobName(settings, round / 2).empty())
+                    continue;
+                setSynthKnob(settings, round / 2, round % 2);
+                CHECK(!synthKnobText(settings, round / 2).empty());
+            }
+            auto synth = makeSynthDsp();
+            ModuleClock clock{128., 0., true};
+            const int note = sound < 6 ? 36 : 60;
+            const SynthNote on{0, note, 110}, off{100, note, 0};
+            std::vector<float> all(size_t(Block * 2 * 190));
+            for (int block = 0; block < 190; ++block) {
+                float* out = all.data() + size_t(block) * Block * 2;
+                synth->render(out, settings, clock, block == 0 ? &on : &off, block == 0 || block == 94);
+                clock.quarters += Block * clock.tempo / (Rate * 60.);
+            }
+            const float peak = peakOf(all);
+            CHECK(peak < 4.1f);
+            if (round < 0) {
+                const double level = loudness({all.begin(), all.begin() + Rate / 2});
+                if (peak < .03f || peak > 1.6f) {
+                    std::printf("ÉCHEC son %s : crête %.3f\n", synthSoundName(sound), peak);
+                    ++failures;
+                }
+                if (details)
+                    std::printf("  %2d %-22s crête %.2f  niveau %.1f dB\n", sound + 1, synthSoundName(sound), peak,
+                                level);
+                std::vector<float> rest(size_t(Block * 2), 0.f);
+                int blocks = 0;
+                for (; synth->voices() && blocks < 40 * Rate / Block; ++blocks) {
+                    std::fill(rest.begin(), rest.end(), 0.f);
+                    synth->render(rest.data(), settings, clock, nullptr, 0);
+                }
+                CHECK(!synth->voices()); // costs nothing once silent
+            }
+        }
+    }
+    // Twenty notes at once stay within six voices, and stop.
+    auto synth = makeSynthDsp();
+    auto settings = makeSynth(12);
+    std::vector<SynthNote> chord;
+    for (int i = 0; i < 20; ++i)
+        chord.push_back({i * 10, 40 + i, 127});
+    std::array<float, Block * 2> audio{};
+    synth->render(audio.data(), settings, {}, chord.data(), 20);
+    CHECK(synth->voices() == SynthVoices);
+    // Another oscillator brings its own knobs.
+    const auto name = synthKnobName(settings, SynthPageKnobs + 1);
+    setSynthKnob(settings, SynthPageKnobs, 1. / 13.);
+    CHECK(synthKnobText(settings, SynthPageKnobs) == "Table d'onde");
+    CHECK(synthKnobName(settings, SynthPageKnobs + 1) == "TABLE" && name != "TABLE");
+}
+static void testSynthTrack(const fs::path& output) {
+    std::string error;
+    std::vector<std::string> warnings;
+    bool imported = true;
+    auto rack = std::make_unique<Rack>();
+    rack->conductor().setTempo(120.);
+    CHECK(rack->addTrack(Instrument::Modular, error) == 1);
+    auto& engine = rack->engine(1);
+    // Two short notes and a long one, then a note that is struck four times.
+    StepEvent event;
+    CHECK(engine.addMelodyNote(0, 0, 40, event));
+    event.length = 4;
+    CHECK(engine.addMelodyNote(0, 8, 40, event));
+    rack->conductor().setPlaying(true);
+    std::vector<float> bar = play(*rack, 2 * Rate / Block);
+    const auto window = [&](double from, double to) {
+        return peakOf({bar.begin() + long(from * Rate) * 2, bar.begin() + long(to * Rate) * 2});
+    };
+    CHECK(window(0., .12) > .02f);
+    CHECK(window(.8, .99) < .002f);  // released at the end of its step
+    CHECK(window(1.3, 1.45) > .02f); // still held by its length
+    CHECK(window(1.9, 1.99) < .002f);
+    rack->conductor().stop();
+    play(*rack, 400);
+    CHECK(rack->status()[1].voices == 0);
+    // Live notes, the pads and note repeat, transport stopped.
+    const auto live = engine.pressMelody(0, 52, 48, 100, 0, false);
+    play(*rack, 40);
+    CHECK(rack->status()[1].voices == 1);
+    engine.releaseMelody(live);
+    play(*rack, 300);
+    CHECK(rack->status()[1].voices == 0);
+    engine.triggerVelocity(3, 0, 100);
+    play(*rack, 10);
+    CHECK(rack->status()[1].voices == 1);
+    engine.release(3);
+    play(*rack, 300);
+    CHECK(rack->status()[1].voices == 0);
+    // The conductor can be a synth too.
+    rack->setInstrument(0, Instrument::Modular);
+    auto sound = makeSynth(11);
+    setSynthKnob(sound, 0, .9);
+    rack->setSynth(0, sound);
+    CHECK(rack->conductor().addMelodyNote(0, 0, 60, {}));
+    rack->setMute(1, true);
+    rack->conductor().setPlaying(true);
+    CHECK(peakOf(play(*rack, 200)) > .02f);
+    const auto path = (output / "synth.labsone").u8string(), wav = (output / "synth.wav").u8string();
+    CHECK(rack->conductor().exportCurrentPatternWav(wav, error));
+    CHECK(rack->save(path, error));
+    auto copy = std::make_unique<Rack>();
+    CHECK(copy->open(path, error, warnings, imported) && !imported);
+    CHECK(copy->track(0).instrument == Instrument::Modular && copy->track(0).synth == rack->track(0).synth);
+    CHECK(copy->track(1).instrument == Instrument::Modular);
+    copy->conductor().setPlaying(true);
+    CHECK(peakOf(play(*copy, 200)) > .02f);
+    copy->reset();
+    CHECK(copy->track(0).instrument == Instrument::DrumKit);
+}
+// One core or four: the same samples.
+static void testCores(const fs::path& kit) {
+    std::string error;
+    std::array<std::vector<float>, 2> sound;
+    for (int round = 0; round < 2; ++round) {
+        auto rack = std::make_unique<Rack>();
+        rack->setHelpers(round * 3);
+        CHECK(rack->helpers() == round * 3);
+        for (int track = 0; track < Tracks; ++track) {
+            if (track)
+                CHECK(rack->addTrack(Instrument(track % 3), error) == track);
+            for (int slot = 0; slot < 3; ++slot)
+                rack->setModule(track, slot, ModuleType(1 + (track * 3 + slot) % (int(ModuleType::Count) - 1)), 0, error);
+            if (track % 3 != 2)
+                CHECK(loadPad(rack->engine(track), kit, 0, "01-Kick.wav"));
+            for (int step = track % 3; step < 16; step += 3)
+                rack->engine(track).addMelodyNote(0, step, 40 + track, {});
+        }
+        rack->conductor().setTempo(141.);
+        rack->conductor().setPlaying(true);
+        sound[size_t(round)] = play(*rack, 1500);
+    }
+    float worst = 0;
+    for (size_t i = 0; i < sound[0].size(); ++i)
+        worst = std::max(worst, std::abs(sound[0][i] - sound[1][i]));
+    std::printf("un coeur ou quatre : écart max %.8f pour une crête de %.3f\n", worst, peakOf(sound[0]));
+    CHECK(peakOf(sound[0]) > .05f);
+    CHECK(worst < 1e-4f);
+}
+
 static void testProject(const fs::path& output, const fs::path& kit) {
     std::string error;
     std::vector<std::string> warnings;
@@ -288,11 +445,18 @@ static void testOldProject(const fs::path& project) {
             std::printf("ancien projet : piste %d « %s »\n", ++tracks, track.name.c_str());
     rack->conductor().setPlaying(true);
     CHECK(peakOf(play(*rack, 400)) > .05f);
+    if (tracks > 1) {
+        CHECK(rack->track(1).instrument == Instrument::Modular);
+        rack->setMute(0, true);
+        play(*rack, 20);
+        CHECK(peakOf(play(*rack, 800)) > .01f); // the old synth lanes are heard
+    }
 }
 
 // The interface changes everything while the sound runs.
 static void testLive(const fs::path& output, const fs::path& kit) {
     auto rack = std::make_unique<Rack>();
+    rack->setHelpers(3);
     loadPad(rack->conductor(), kit, 0, "01-Kick.wav");
     for (int step = 0; step < 16; step += 2)
         rack->conductor().toggle(0, step);
@@ -313,11 +477,15 @@ static void testLive(const fs::path& output, const fs::path& kit) {
     const auto path = (output / "direct.labsone").u8string();
     auto snapshot = std::make_unique<Snapshot>();
     for (int round = 0; round < 40; ++round) {
-        const int track = rack->addTrack(round % 2 ? Instrument::Sampler : Instrument::DrumKit, error);
+        const int track = rack->addTrack(Instrument(round % 3), error);
         CHECK(track > 0);
-        loadPad(rack->engine(track), kit, 0, "09-Rim.wav");
+        if (round % 3 != 2)
+            loadPad(rack->engine(track), kit, 0, "09-Rim.wav");
         rack->engine(track).triggerVelocity(0, 0, 100);
-        rack->setModule(track, round % ModuleSlots, ModuleType(1 + round % 6), 0, error);
+        rack->setSynth(track, makeSynth(round % 30));
+        if (round % 7 == 3)
+            rack->setInstrument(track, Instrument(round % 2 + 1));
+        rack->setModule(track, round % ModuleSlots, ModuleType(1 + round % (int(ModuleType::Count) - 1)), 0, error);
         rack->moveModule(track, 0, 1 + round % 5);
         rack->setGroupAll(round % 8);
         rack->engine(track).snapshotInto(*snapshot);
@@ -356,11 +524,26 @@ static void measure(const fs::path& kit) {
     std::printf("mémoire audio : %u blocs sur 16384\n", audioPoolUsed());
     CHECK(audioPoolUsed() < 12000);
     rack->conductor().setPlaying(true);
-    play(*rack, 400);
-    const auto start = std::chrono::steady_clock::now();
-    play(*rack, 1875);
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::printf("8 pistes, 32 modules : %.1f %% d'un coeur de cette machine\n", seconds * 10.);
+    const auto time = [&](const char* what) {
+        for (int helpers : {0, 1, 3}) {
+            rack->setHelpers(helpers);
+            play(*rack, 400);
+            const auto start = std::chrono::steady_clock::now();
+            play(*rack, 1875);
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            std::printf("%s, %d coeur(s) : %.1f %% du temps\n", what, helpers + 1, seconds * 10.);
+        }
+    };
+    time("8 pistes, 32 modules");
+    for (int track = 0; track < Tracks; ++track) {
+        rack->setInstrument(track, Instrument::Modular);
+        rack->setSynth(track, makeSynth(track * 4));
+        for (int step = 0; step < 16; step += 2)
+            for (int voice = 0; voice < 3; ++voice)
+                rack->engine(track).addMelodyNote(0, step, 40 + voice * 5, {});
+    }
+    time("8 pistes MODULAR en accords, 32 modules");
     for (int type = 1; type < int(ModuleType::Count); ++type)
         for (int model = 0; model < moduleModelCount(ModuleType(type)); ++model) {
             const auto settings = makeModule(ModuleType(type), model);
@@ -395,6 +578,9 @@ static int run(int count, char** arguments) {
     testModules();
     testSync(kit);
     testPolymeterAndSong(kit);
+    testSynth(count < 5);
+    testSynthTrack(output);
+    testCores(kit);
     testProject(output, kit);
     fs::create_directories(output / "ancien");
     fs::copy_file(fs::u8path(arguments[3]), output / "ancien" / "ancien.kicklab");
