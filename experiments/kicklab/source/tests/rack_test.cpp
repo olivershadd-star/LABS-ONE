@@ -386,6 +386,11 @@ int main(int count, char** arguments) {
     const fs::path output = fs::u8path(arguments[1]), kit = fs::u8path(arguments[2]);
     fs::remove_all(output);
     fs::create_directories(output);
+    // "direct" runs only the test for a thread checker; "court" skips the measurements.
+    if (count > 4 && std::string(arguments[4]) == "direct") {
+        testLive(output, kit);
+        return failures ? 1 : 0;
+    }
     testModules();
     testSync(kit);
     testPolymeterAndSong(kit);

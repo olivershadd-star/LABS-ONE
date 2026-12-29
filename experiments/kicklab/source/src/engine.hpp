@@ -393,7 +393,7 @@ public:
             return;
         if (!data)
             data = std::make_shared<std::vector<Point>>();
-        else if (!data.unique())
+        else if (!data.use_count() == 1)
             data = std::make_shared<std::vector<Point>>(*data);
         auto point = lowerBound(*data, step);
         if (point != data->end() && point->step == step) {
