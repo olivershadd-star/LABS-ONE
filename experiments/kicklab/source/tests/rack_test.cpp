@@ -453,6 +453,32 @@ static void testOldProject(const fs::path& project) {
     }
 }
 
+// The demo of the ZIP, as it is in this checkout, then with Windows line endings.
+static void testDemo(const fs::path& folder) {
+    std::string error;
+    std::vector<std::string> warnings;
+    bool imported = true;
+    std::ifstream in(folder / "LABS-ONE-Demo.labsone", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    CHECK(text.rfind("LABSONE 2\n", 0) == 0);
+    std::string windows;
+    for (char c : text)
+        windows += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    std::ofstream(folder / "windows.labsone", std::ios::binary) << windows;
+    for (const char* name : {"LABS-ONE-Demo.labsone", "windows.labsone"}) {
+        auto rack = std::make_unique<Rack>();
+        const bool opened = rack->open((folder / name).u8string(), error, warnings, imported);
+        CHECK(opened && !imported && warnings.empty());
+        if (!opened) {
+            std::printf("%s : %s\n", name, error.c_str());
+            continue;
+        }
+        CHECK(rack->track(3).used && rack->conductor().snapshot().durations[0] > 0.);
+        rack->conductor().setPlaying(true);
+        CHECK(peakOf(play(*rack, 400)) > .1f);
+    }
+}
+
 // The interface changes everything while the sound runs.
 static void testLive(const fs::path& output, const fs::path& kit) {
     auto rack = std::make_unique<Rack>();
@@ -586,6 +612,11 @@ static int run(int count, char** arguments) {
     fs::copy_file(fs::u8path(arguments[3]), output / "ancien" / "ancien.kicklab");
     fs::copy(kit, output / "ancien" / "demo-kit");
     testOldProject(output / "ancien" / "ancien.kicklab");
+    fs::create_directories(output / "demo");
+    fs::copy_file(fs::u8path(arguments[3]).parent_path().parent_path() / "LABS-ONE-Demo.labsone",
+                  output / "demo" / "LABS-ONE-Demo.labsone");
+    fs::copy(kit, output / "demo" / "demo-kit");
+    testDemo(output / "demo");
     testLive(output, kit);
     if (count < 5)
         measure(kit);

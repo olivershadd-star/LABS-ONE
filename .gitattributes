@@ -1,5 +1,9 @@
 # Preserve the exact bytes used by the provenance manifest on Windows too.
 upstream/** -text
 
+# Projects count their bytes: Windows must not change their line endings.
+*.labsone -text
+*.kicklab -text
+
 # PDF manuals are binary release artifacts.
 *.pdf binary

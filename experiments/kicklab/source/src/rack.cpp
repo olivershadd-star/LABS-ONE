@@ -477,6 +477,9 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
             return false;
         }
     }
+    // A tool rewrote the line endings: a project never holds this character itself.
+    if (const auto line = text.find('\n'); line != std::string::npos && line > 0 && text[line - 1] == '\r')
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     if (text.rfind("KICKLAB", 0) == 0) {
         imported = true;
         return openLegacy(path, text, error, warnings, sampleRoot);

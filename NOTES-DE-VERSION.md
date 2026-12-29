@@ -6,6 +6,8 @@
 - **Les notes des synthés d'un projet 0.9 s'entendent de nouveau**, sur des pistes MODULAR avec un son de départ. Les réglages de l'ancien synthé ne sont pas repris.
 - **Projet de démo refait**, avec deux pistes MODULAR.
 
+**Corrigé en 0.11.1** : le projet de démo du ZIP Windows ne s'ouvrait pas (« Projet LABS ONE incomplet »), en 0.10.0 comme en 0.11.0.
+
 **À savoir**
 
 - Les projets de la 0.10 s'ouvrent tels quels. Un projet enregistré avec la 0.11 ne s'ouvre pas dans la 0.10.

@@ -1,4 +1,4 @@
-LABS ONE 0.11.0 pour Maschine+ : version d'essai
+LABS ONE 0.11.1 pour Maschine+ : version d'essai
 
 Pour l'image developpeur de NI sur cle USB. Le systeme interne de la machine
 n'est pas touche : sans la cle, la Maschine+ redemarre comme avant.

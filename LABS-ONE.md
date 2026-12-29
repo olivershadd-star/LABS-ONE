@@ -1,4 +1,4 @@
-# Mode d'emploi de LABS ONE 0.11.0
+# Mode d'emploi de LABS ONE 0.11.1
 
 LABS ONE est une groovebox. Tu montes un morceau avec des **pistes** ; chaque piste a un **instrument**, une **chaîne de modules** et une voie de mixage. La même application tourne sur Windows et sur Maschine+.
 
