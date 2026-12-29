@@ -7,11 +7,11 @@ Box ribbonSceneBox(int scene) const {
 }
 
 void setRibbonPosition(double position) {
-    if (!engine.setBlockSlidePosition(position)) {
-        auto slide = engine.snapshot().blockSlide;
+    if (!engine().setBlockSlidePosition(position)) {
+        auto slide = engine().snapshot().blockSlide;
         slide.enabled = true;
         slide.position = position;
-        if (!engine.configureBlockSlide(slide))
+        if (!engine().configureBlockSlide(slide))
             return;
     }
     markProjectDirty();
@@ -22,7 +22,7 @@ void moveRibbon(int x) {
     setRibbonPosition(std::clamp(double(x - box.x) / box.w, 0., 1.));
 }
 void captureRibbonScene(int scene) {
-    if (engine.capturePerformanceScene(scene)) {
+    if (engine().capturePerformanceScene(scene)) {
         status = scene ? L"Scène B du ruban mémorisée." : L"Scène A du ruban mémorisée.";
         markProjectDirty();
         paintSnapshotDirty = true;
@@ -38,7 +38,7 @@ void ribbonMenu(int endpoint = -1) {
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
-    const auto previous = engine.snapshot().blockSlide;
+    const auto previous = engine().snapshot().blockSlide;
     if (endpoint >= 0) {
         for (int block = 0; block < lab::Groups; ++block) {
             const auto flags = block == previous.blocks[1 - endpoint] ? MF_GRAYED
@@ -60,7 +60,7 @@ void ribbonMenu(int endpoint = -1) {
     if (endpoint >= 0 && choice >= 1 && choice <= lab::Groups) {
         auto slide = previous;
         slide.blocks[endpoint] = int(choice) - 1;
-        if (engine.configureBlockSlide(slide))
+        if (engine().configureBlockSlide(slide))
             markProjectDirty();
     } else if (choice == 11)
         learnSlide();
@@ -71,7 +71,7 @@ void ribbonMenu(int endpoint = -1) {
     } else if (choice == 13) {
         auto slide = previous;
         slide.enabled = !slide.enabled;
-        if (engine.configureBlockSlide(slide))
+        if (engine().configureBlockSlide(slide))
             markProjectDirty();
     }
 }
@@ -125,13 +125,13 @@ bool clickRibbon(int x, int y, bool right) {
 void paintRibbon(HDC dc, const lab::Snapshot& snapshot) {
     const auto box = ribbonBox();
     const auto& slide = snapshot.blockSlide;
-    round(dc, box, RGB(14, 24, 34));
+    round(dc, box, RGB(26, 26, 29));
     constexpr int segments = 24;
     for (int i = 0; i < segments; ++i) {
         const int start = box.x + 4 + i * (box.w - 8) / segments;
         const int end = box.x + 4 + (i + 1) * (box.w - 8) / segments;
         fill(dc, {start, box.y + 3, end - start - 2, box.h - 6},
-             (i + 1.) / segments <= slide.position ? dimColor(accent, .55) : RGB(33, 50, 61));
+             (i + 1.) / segments <= slide.position ? dimColor(accent, .55) : RGB(50, 50, 53));
     }
     const auto fillText =
         ribbonLearn ? L"MIDI LEARN" : number(int(std::lround(slide.position * 100.))) + L" %";

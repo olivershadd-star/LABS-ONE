@@ -84,7 +84,7 @@ std::wstring futureCommandLabel(int index) const {
     static const std::array<std::wstring, 18> pad = {
         L"COPY",     L"PASTE",    L"ERASE",    L"UNDO",     L"COPY KIT", L"PASTE KIT",
         L"LOAD KIT", L"SAVE KIT", L"BROWSER",  L"PROGRAMS", L"PAD EDIT", L"LAYERS",
-        L"FX",       L"PAD MIX",  L"AUDITION", L"MUTE PAD", L"KICK",     L"MENU"};
+        L"FX",       L"PAD MIX",  L"AUDITION", L"MUTE PAD", L"PADS",     L"MENU"};
     static const std::array<std::wstring, 18> pattern = {
         L"COPY",    L"PASTE",      L"DUP PAT",  L"ERASE",    L"PREV PAT", L"NEXT PAT",
         L"QUEUE",   L"SELECT NOW", L"LENGTH 1", L"LENGTH 2", L"LENGTH 3", L"LENGTH 4",
@@ -92,7 +92,7 @@ std::wstring futureCommandLabel(int index) const {
     static const std::array<std::wstring, 18> mixer = {
         L"LEVEL",    L"PAN",         L"BANK 1",   L"BANK 2", L"TRACK −",   L"TRACK +",
         L"UNITY",    L"PAN C",       L"MUTE",     L"SOLO",   L"TRACK MIX", L"PAD MIX",
-        L"RESET PK", L"MASTER 0 dB", L"PAD EDIT", L"FX",     L"KICK",      L"MENU"};
+        L"RESET PK", L"MASTER 0 dB", L"PAD EDIT", L"FX",     L"PADS",      L"MENU"};
     index = std::clamp(index, 0, 17);
     switch (futureContext()) {
         case FutureContext::Step:
@@ -171,6 +171,8 @@ void activateFutureCommand(int index) {
 }
 
 bool maschineClick(int x, int y, bool right) {
+    if (clickTrackColumn(x, y, right))
+        return true;
     if (clickRibbon(x, y, right))
         return true;
     for (int display = 0; display < 2; ++display)
@@ -185,7 +187,10 @@ bool maschineClick(int x, int y, bool right) {
         return true;
     for (int group = 0; group < 8; ++group)
         if (groupBox(group).contains(x, y)) {
-            selectGroupBlock(group);
+            if (surface.shift)
+                chooseTrack(group);
+            else
+                selectGroupBlock(group);
             return true;
         }
     if (clickMaschineMode(x, y))
@@ -216,7 +221,7 @@ bool maschineClick(int x, int y, bool right) {
         if (y < box.y + 94)
             openLpdPage(6);
         else if (y >= box.y + 112 && y < box.y + 147) {
-            engine.setVolume(std::clamp((x - (box.x + 12)) / double(box.w - 24), 0., 1.));
+            engine().setVolume(std::clamp((x - (box.x + 12)) / double(box.w - 24), 0., 1.));
             markProjectDirty();
         }
         return true;
@@ -238,10 +243,10 @@ bool clickMaschineShortcut(int x, int y, bool right) {
                     showSurfaceSong(surface.focusedDisplay);
                     break;
                 case 3:
-                    if (right || surface.shift)
+                    if (right)
                         showSurfacePadMixer(0);
                     else
-                        showSurfaceMixer(0);
+                        openMixer();
                     break;
                 case 4:
                     showSurfaceBrowser(surface.focusedDisplay);
@@ -283,7 +288,7 @@ bool clickMaschineUtilityButton(int x, int y) {
                 showSurfaceHome();
             else if (column == 1) {
                 sequencerView = false;
-                status = L"Vue KICK — matrice de pads active.";
+                status = L"Les seize pads sont affichés.";
             } else
                 showSequencerView();
             return true;
@@ -334,7 +339,7 @@ bool clickMaschineSideCommand(int x, int y, bool right) {
                     showSurfaceLoopPoints();
                 else {
                     showSurfaceNextSequence(surface.focusedDisplay);
-                    status = L"Pattern / Clip — sélection des séquences KICK.";
+                    status = L"Pattern / Clip — sélection des séquences.";
                 }
             } else if (command == 3) {
                 if (right || surface.shift)
@@ -557,12 +562,12 @@ bool clickMaschineBrandPush(int x, int y, bool right) {
 
 void hardwareButton(HDC dc, Box box, const std::wstring& primary, const std::wstring& shifted = L"",
                     bool on = false, bool available = true) {
-    round(dc, box, on ? accent : themeButtons, on ? accent : (available ? line : RGB(35, 41, 51)));
+    round(dc, box, on ? accent : themeButtons, on ? accent : (available ? line : RGB(44, 44, 47)));
     text(dc, {box.x + 6, box.y + 3, box.w - 12, shifted.empty() ? box.h - 6 : 17}, primary, 10,
          on ? bg : (available ? ink : muted), FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (!shifted.empty())
-        text(dc, {box.x + 6, box.y + 19, box.w - 12, box.h - 21}, shifted, 8, on ? RGB(24, 55, 51) : muted,
+        text(dc, {box.x + 6, box.y + 19, box.w - 12, box.h - 21}, shifted, 8, on ? goldShade : muted,
              FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 }
 
@@ -590,7 +595,7 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
     }
 
     hardwareButton(dc, utilityButtonBox(0), L"MENU", L"A + B", false, true);
-    hardwareButton(dc, utilityButtonBox(1), L"KICK", L"Pads", !sequencerView, true);
+    hardwareButton(dc, utilityButtonBox(1), L"PADS", L"4 × 4", !sequencerView, true);
     hardwareButton(dc, utilityButtonBox(2), L"SÉQ", L"16 × 16", sequencerView, true);
 
     static const std::array<std::pair<const wchar_t*, const wchar_t*>, 5> smallButtons = {
@@ -697,9 +702,9 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
             const bool hot = now < flashed[p] || active || (steps && playVisible && snapshot.step == p) ||
                              (editingEvents && p == eventStep) || (editingPadMix && p == selected) ||
                              (editingPads && (p == editSourcePad || p == editDestinationPad));
-            const COLORREF color = editingPadMix && snapshot.edits[p].mute  ? RGB(225, 92, 78)
-                                   : editingPads && p == editDestinationPad ? RGB(241, 148, 88)
-                                   : steps                                  ? RGB(241, 184, 88)
+            const COLORREF color = editingPadMix && snapshot.edits[p].mute  ? carmine
+                                   : editingPads && p == editDestinationPad ? gold
+                                   : steps                                  ? gold
                                            : programPadColor(snapshot.edits[p].color);
             COLORREF face = dimColor(themePads, .28);
             const auto& colorMode = snapshot.programs[snapshot.program];
@@ -718,7 +723,7 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
             std::wstring title = editingPadMix ? wide(snapshot.names[p])
                                  : steps       ? L"STEP " + number(p + 1)
                                  : chordPad    ? chordName(chord)
-                                 : notes       ? noteName(engine.performanceNote(p))
+                                 : notes       ? noteName(engine().performanceNote(p))
                                                : wide(snapshot.names[p]);
             std::wstring sub = editingPads     ? (p == editSourcePad        ? L"SOURCE"
                                                   : p == editDestinationPad ? L"DESTINATION"
@@ -744,7 +749,7 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
             text(dc, {box.x + 8, box.y + 7, box.w - 16, 25}, title, 12, hot || editingColors ? bg : ink,
                  FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             text(dc, {box.x + 8, box.y + 52, box.w - 16, 18}, sub, 9,
-                 hot || editingColors ? RGB(40, 46, 50) : muted, FW_NORMAL,
+                 hot || editingColors ? RGB(48, 48, 51) : muted, FW_NORMAL,
                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
 
@@ -771,8 +776,8 @@ void paintMaschineControls(HDC dc, const lab::Snapshot& snapshot) {
 void paintBackdrop(HDC dc) {
     // Quiet organic/cybernetic texture: thin traces only, kept behind every
     // control so readability remains identical on low-contrast displays.
-    HPEN blue = CreatePen(PS_SOLID, 1, RGB(15, 42, 58));
-    HPEN red = CreatePen(PS_SOLID, 1, RGB(56, 22, 30));
+    HPEN blue = CreatePen(PS_SOLID, 1, RGB(39, 39, 42));
+    HPEN red = CreatePen(PS_SOLID, 1, carmineShade);
     auto old = SelectObject(dc, blue);
     for (int y = 408; y < 890; y += 48) {
         MoveToEx(dc, 270, y, nullptr);
@@ -792,16 +797,14 @@ void paintBackdrop(HDC dc) {
 
 void paintBrandPanel(HDC dc, const lab::Snapshot& snapshot) {
     const auto identity = brandHomeBox(), controls = brandControlBox(), master = brandMasterBox();
-    round(dc, identity, RGB(11, 17, 27), RGB(42, 69, 88));
-    fill(dc, {identity.x + 8, identity.y + 7, identity.w - 16, 2}, accent);
-    text(dc, {identity.x + 8, identity.y + 12, identity.w - 16, 52}, L"KICK", 36, ink, FW_BOLD,
+    round(dc, identity, RGB(20, 20, 23), RGB(66, 66, 69));
+    paintLogo(dc, identity.x + (identity.w - 53) / 2, identity.y + 12, 37);
+    text(dc, {identity.x + 8, identity.y + 54, identity.w - 16, 28}, L"LABS ONE", 22, ink, FW_BOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    text(dc, {identity.x + 8, identity.y + 62, identity.w - 16, 18}, L"ANKS Labs", 12, accent, FW_SEMIBOLD,
-         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    text(dc, {identity.x + 8, identity.y + 82, identity.w - 16, 14}, LABS_VERSION, 9, muted, FW_NORMAL,
-         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    text(dc, {identity.x + 8, identity.y + 83, identity.w - 16, 18}, L"ANKS LABS  /  " LABS_VERSION, 11, muted,
+         FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
-    round(dc, controls, RGB(11, 17, 27), RGB(42, 69, 88));
+    round(dc, controls, RGB(20, 20, 23), RGB(66, 66, 69));
     for (int macro = 0; macro < 8; ++macro) {
         const auto box = brandMacroBox(macro);
         const bool assigned = lpdPageValue(snapshot, lpdPage, macro) >= 0.;
@@ -813,11 +816,11 @@ void paintBrandPanel(HDC dc, const lab::Snapshot& snapshot) {
         const auto box = brandPushBox(buttonIndex);
         round(dc, box, buttonIndex == snapshot.group ? accent : themeButtons, line);
         text(dc, box, std::wstring(1, wchar_t(L'A' + buttonIndex)), 9,
-             buttonIndex == snapshot.group ? RGB(8, 18, 22) : muted, FW_BOLD,
+             buttonIndex == snapshot.group ? RGB(19, 19, 22) : muted, FW_BOLD,
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    round(dc, master, RGB(11, 17, 27), RGB(42, 69, 88));
+    round(dc, master, RGB(20, 20, 23), RGB(66, 66, 69));
     text(dc, {master.x + 8, master.y + 18, master.w - 16, 24}, L"MASTER", 13, ink, FW_BOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     text(dc, {master.x + 8, master.y + 50, master.w - 16, 28}, L"●", 24, accent, FW_NORMAL,

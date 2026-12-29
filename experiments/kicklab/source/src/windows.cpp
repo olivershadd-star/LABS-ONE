@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <utility>
 #include "engine.hpp"
+#include "rack.hpp"
 #include "audio_queue.hpp"
 #include "control_surface.hpp"
 #include "sample_library.hpp"
@@ -58,8 +59,14 @@ struct Box {
     bool contains(int a, int b) const { return a >= x && a < x + w && b >= y && b < y + h; }
     RECT rect() const { return {x, y, x + w, y + h}; }
 };
-constexpr COLORREF bg = RGB(14, 17, 23), panel = RGB(23, 28, 37), muted = RGB(144, 158, 178),
-                   ink = RGB(233, 239, 248), accent = RGB(76, 217, 184), line = RGB(43, 53, 68);
+// Black and metal greys. Yellow is the selection or the activity, carmine the
+// recording and the alerts.
+constexpr COLORREF bg = RGB(13, 13, 14), screen = RGB(19, 19, 21), recess = RGB(23, 23, 25),
+                   panel = RGB(27, 27, 30), rowDark = RGB(33, 33, 36), metalRaised = RGB(53, 53, 57),
+                   line = RGB(71, 71, 76), steel = RGB(96, 96, 101), ink = RGB(242, 241, 239),
+                   muted = RGB(169, 168, 166), darkInk = RGB(22, 20, 16), accent = RGB(250, 214, 44),
+                   gold = RGB(222, 178, 60), goldShade = RGB(61, 53, 30), carmine = RGB(218, 73, 98),
+                   carmineShade = RGB(66, 30, 39), logoRed = RGB(227, 61, 73);
 constexpr int DesignWidth = 1600, DesignHeight = 900;
 COLORREF padColor(int i) {
     constexpr COLORREF colors[] = {RGB(255, 133, 103), RGB(241, 184, 88), RGB(76, 217, 184),
@@ -130,7 +137,7 @@ struct BrowserState {
 
 class AudioOutput {
 public:
-    explicit AudioOutput(lab::Engine& e, lab::HostedEditor* editor) : engine(e), host(editor) {}
+    explicit AudioOutput(lab::Rack& r, lab::HostedEditor* editor) : engine(r), host(editor) {}
     ~AudioOutput() {
         if (!host)
             stop();
@@ -163,7 +170,7 @@ public:
     }
 
 private:
-    lab::Engine& engine;
+    lab::Rack& engine;
     lab::HostedEditor* host;
     std::thread thread;
     std::atomic<bool> alive{false};
@@ -186,7 +193,7 @@ private:
         constexpr int Frames = lab::Block * 2, Buffers = 4;
 #else
         // The Linux output goes directly to ALSA and needs a shorter queue.
-        constexpr int Frames = lab::Block, Buffers = 3;
+        constexpr int Frames = lab::Block, Buffers = 2;
 #endif
         WAVEFORMATEX fmt{};
         fmt.wFormatTag = WAVE_FORMAT_PCM;
@@ -318,12 +325,14 @@ public:
         int pad = -1, slot = -1, parameter = -1;
         double value = .5;
     };
-    std::unique_ptr<lab::Engine> engineOwner;
-    lab::Engine& engine;
+    lab::Rack rack;
+    // The engine of the track shown on the displays.
+    lab::Engine& engine() { return rack.engine(track); }
+    lab::Engine& engine() const { return const_cast<lab::Rack&>(rack).engine(track); }
     lab::HostedEditor* host = nullptr;
     uint64_t hostRevision = 0;
     lab::SurfaceState surface;
-    AudioOutput audio{engine, host};
+    AudioOutput audio{rack, host};
     HWND window{};
     std::filesystem::path base, library, kitLibrary, midiProfile, portableMidiProfile, midiDeviceSettings,
         midiProfileSource, currentProject, importedProject, appearanceDirectory, appearanceSettings,
@@ -422,7 +431,7 @@ public:
     std::shared_ptr<const lab::Engine::EditContents> editClipboard, editUndo;
     std::wstring editClipboardName;
     lab::EditTarget editUndoTarget;
-    COLORREF themeBackground = bg, themeButtons = RGB(28, 34, 45), themePads = RGB(132, 161, 250);
+    COLORREF themeBackground = bg, themeButtons = RGB(43, 43, 47), themePads = RGB(150, 150, 156);
     ULONG_PTR gdiplusToken = 0;
     Gdiplus::Image* wallpaperImage = nullptr;
     HBITMAP scaledWallpaper{};
@@ -431,8 +440,7 @@ public:
     std::unique_ptr<lab::Snapshot> paintSnapshot = std::make_unique<lab::Snapshot>();
     bool paintSnapshotDirty = true;
     explicit App(lab::HostedEditor* editor = nullptr)
-        : engineOwner(editor ? nullptr : std::make_unique<lab::Engine>()),
-          engine(editor ? editor->editorEngine() : *engineOwner), host(editor) {
+        : host(editor) {
         Gdiplus::GdiplusStartupInput startup;
         Gdiplus::GdiplusStartup(&gdiplusToken, &startup, nullptr);
         wchar_t path[32768];
@@ -445,15 +453,26 @@ public:
         portableMidiProfile = base / L"profiles" / L"MaschinePlus.kickmidi";
         lpdProfile = base / L"profiles" / L"LPD8.kickmidi";
         appearanceDirectory = base / L"appearance";
-        appearanceSettings = appearanceDirectory / L"KickLab.kicktheme";
+        appearanceSettings = appearanceDirectory / L"LabsOne.kicktheme";
         wchar_t local[32768];
         DWORD localSize = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
         const auto settingsRoot = localSize && localSize < 32768
-                                      ? std::filesystem::path(std::wstring(local, localSize)) / L"KICKLab"
+                                      ? std::filesystem::path(std::wstring(local, localSize)) / L"LABS ONE"
                                       : base;
         midiProfile = settingsRoot / L"profiles" / L"MaschinePlus.kickmidi";
         lpdBackupProfile = midiProfile.parent_path() / L"LPD8.kickmidi";
         midiDeviceSettings = settingsRoot / L"midi-device.txt";
+        if (localSize && localSize < 32768) {
+            // First start: take over the MIDI settings learned in KICK, which keeps its own.
+            std::error_code ignored;
+            const auto old = std::filesystem::path(std::wstring(local, localSize)) / L"KICKLab";
+            if (!std::filesystem::exists(settingsRoot, ignored) && std::filesystem::exists(old, ignored)) {
+                std::filesystem::create_directories(settingsRoot / L"profiles", ignored);
+                std::filesystem::copy_file(old / L"midi-device.txt", midiDeviceSettings, ignored);
+                for (const auto* name : {L"MaschinePlus.kickmidi", L"LPD8.kickmidi"})
+                    std::filesystem::copy_file(old / L"profiles" / name, settingsRoot / L"profiles" / name, ignored);
+            }
+        }
         for (auto& binding : midiQlinks)
             binding.mode = lab::MidiCcMode::Auto;
         defaultMaschineSoft.fill(-1);
@@ -507,7 +526,7 @@ public:
             DragAcceptFiles(h, TRUE);
             return;
         }
-        const int loaded = lab::loadDemoKit(engine, base / L"demo-kit");
+        const int loaded = lab::loadDemoKit(engine(), base / L"demo-kit");
         if (smoke) {
             std::error_code ec;
             const auto folder = library / L"DoubleClick";
@@ -525,6 +544,8 @@ public:
             status += (midiProfileLoaded ? L" · Profil MIDI chargé, entrée MIDI déconnectée."
                                          : L" · Aucun profil MIDI chargé.");
         autoConnectMidiOutput();
+        if (!smoke)
+            showTracks();
         updateProjectTitle();
         SetTimer(h, 1, 16, nullptr);
         DragAcceptFiles(h, TRUE);
@@ -541,14 +562,15 @@ public:
     void restartPattern() {
         if (!allowTransport())
             return;
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = rack.conductor().snapshot();
         if (snapshot.songPlaying) {
-            engine.playSong();
+            engine().playSong();
             status = L"Song relancé depuis le début.";
             return;
         }
-        engine.selectSequence(snapshot.sequence);
-        engine.setPlaying(true);
+        // Every track starts again with the conductor.
+        rack.conductor().selectSequence(snapshot.sequence);
+        engine().setPlaying(true);
         status = L"Pattern relancé depuis la première mesure.";
     }
 
@@ -558,15 +580,15 @@ public:
         surface.selectPad(p);
         selected = surface.selectedPad;
         stepTrack = selected;
-        engine.selectTrack(selected);
+        engine().selectTrack(selected);
         selectPadWorkspaceTarget();
     }
     std::wstring recordQuantizeName() const { return L"1/" + number(recordQuantize); }
     void toggleRecord() {
         recordArmed = !recordArmed;
-        engine.setRecordArmed(recordArmed);
+        engine().setRecordArmed(recordArmed);
         if (!recordArmed)
-            engine.finishMelodyRecording();
+            engine().finishMelodyRecording();
         status = recordArmed ? L"REC armé · quantification " + recordQuantizeName() +
                                    L" · lance PLAY puis joue les pads."
                              : L"REC désarmé.";
@@ -578,29 +600,29 @@ public:
     int inputVelocity(int velocity) const { return fixedVelocity ? fixedVelocity : velocity; }
     bool melodicPadMode() const { return padMode == 1 || padMode == 2; }
     void syncRepeatMode(bool melodic) {
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         if (snapshot.noteRepeat && snapshot.arpeggiator != melodic)
-            engine.setNoteRepeat(true, melodic);
+            engine().setNoteRepeat(true, melodic);
     }
     bool endLiveMelody(LiveKeys& held) {
         const bool released = bool(held);
         if (held.repeatPad >= 0)
-            engine.setRepeatVoice(std::exchange(held.repeatPad, -1), 0, false);
+            engine().setRepeatVoice(std::exchange(held.repeatPad, -1), 0, false);
         if (held.arpGeneration) {
-            engine.releaseArpeggioNotes(held.arpeggio, held.arpGeneration);
+            engine().releaseArpeggioNotes(held.arpeggio, held.arpGeneration);
             held.arpGeneration = 0;
         }
         for (auto& note : held.notes) {
             if (!note)
                 continue;
-            if (engine.releaseMelody(std::exchange(note, lab::LiveMelodyNote{})))
+            if (engine().releaseMelody(std::exchange(note, lab::LiveMelodyNote{})))
                 markProjectDirty();
         }
         return released;
     }
     void startLiveMelody(LiveKeys& held, int pad, const lab::MelodyNotes& notes, int rootNote, int velocity) {
         endLiveMelody(held);
-        held.notes = engine.pressMelodyNotes(pad, notes, rootNote, velocity, recordQuantize, recordArmed);
+        held.notes = engine().pressMelodyNotes(pad, notes, rootNote, velocity, recordQuantize, recordArmed);
         if (std::any_of(held.notes.begin(), held.notes.end(),
                         [](const auto& key) { return key.sequence >= 0; }))
             markProjectDirty();
@@ -608,8 +630,8 @@ public:
     void startLiveArpeggio(LiveKeys& held, int pad, const lab::MelodyNotes& notes, int velocity) {
         endLiveMelody(held);
         held.arpeggio = notes;
-        held.arpGeneration = engine.holdArpeggioNotes(pad, notes, velocity);
-        if (recordArmed && engine.recordHit(pad, notes.front(), recordQuantize, velocity))
+        held.arpGeneration = engine().holdArpeggioNotes(pad, notes, velocity);
+        if (recordArmed && engine().recordHit(pad, notes.front(), recordQuantize, velocity))
             markProjectDirty();
     }
     void startPadMelody(LiveKeys& held, const lab::Snapshot& snapshot, const lab::MelodyNotes& notes,
@@ -624,12 +646,28 @@ public:
         } else
             startLiveMelody(held, sequence.melodySourceTrack(), notes, sequence.rootNote, velocity);
     }
+    // Set while the panel thread of Maschine+ has already triggered the pad.
+    bool padAlreadySounds = false;
+    // The pads only play drum sounds now: no page, latch or mode uses them.
+    bool padsPlayDirectly() {
+        using M = lab::DisplayModule;
+        const auto module = surface.displays[surface.focusedDisplay].module;
+        if (tab != 0 || padMode != 0 || selectLatch || soloLatch || muteLatch || surface.shift)
+            return false;
+        for (const auto used : {M::NextSequence, M::Song, M::EditOperations, M::Events, M::ColorEditor, M::ListEdit,
+                                M::PadMute, M::PadMixer, M::TrackMute})
+            if (module == used)
+                return false;
+        const auto snapshot = engine().snapshot();
+        return !snapshot.noteRepeat && snapshot.sequences[snapshot.sequence].mode == lab::PerformanceMode::Drum &&
+               snapshot.programs[snapshot.program].type == lab::ProgramType::Drum;
+    }
     void play(int p, int velocity = 127, LiveKeys* held = nullptr) {
         p = std::clamp(p, 0, lab::Pads - 1);
         const auto module = surface.displays[surface.focusedDisplay].module;
-        auto snapshot = engine.snapshot();
+        auto snapshot = engine().snapshot();
         if (module == lab::DisplayModule::NextSequence) {
-            engine.queueSequence(p);
+            engine().queueSequence(p);
             status = snapshot.playing ? L"Next Sequence en attente : " + number(p + 1)
                                       : L"Séquence sélectionnée : " + number(p + 1);
             flashed[p] = GetTickCount64() + 180;
@@ -647,7 +685,7 @@ public:
             sequence.mode != lab::PerformanceMode::Drum) {
             stepTrack = p;
             const auto notes = padMode == 2 ? lab::chordForPad(sequence, p)
-                                            : lab::MelodyNotes{engine.performanceNote(p), -1, -1, -1};
+                                            : lab::MelodyNotes{engine().performanceNote(p), -1, -1, -1};
             LiveKeys tap;
             startPadMelody(held ? *held : tap, snapshot, notes, velocity);
             if (!held)
@@ -662,11 +700,11 @@ public:
             LiveKeys tap;
             auto& target = held ? *held : tap;
             endLiveMelody(target);
-            target.notes = engine.pressMelodyNotes(p, {program.midiFirstNote + p, -1, -1, -1}, 0, velocity,
+            target.notes = engine().pressMelodyNotes(p, {program.midiFirstNote + p, -1, -1, -1}, 0, velocity,
                                                    recordQuantize, false);
             if (!held)
                 endLiveMelody(tap);
-            if (recordArmed && engine.recordHit(p, -1, recordQuantize, velocity))
+            if (recordArmed && engine().recordHit(p, -1, recordQuantize, velocity))
                 markProjectDirty();
             flashed[p] = GetTickCount64() + 130;
             return;
@@ -677,17 +715,18 @@ public:
             if (held) {
                 endLiveMelody(*held);
                 held->repeatPad = p;
-                engine.setRepeatVoice(p, 0, true, velocity);
+                engine().setRepeatVoice(p, 0, true, velocity);
             } else
-                engine.triggerVelocity(p, 0, velocity);
-            if (recordArmed && engine.recordHit(p, -1, recordQuantize, velocity))
+                engine().triggerVelocity(p, 0, velocity);
+            if (recordArmed && engine().recordHit(p, -1, recordQuantize, velocity))
                 markProjectDirty();
             flashed[p] = GetTickCount64() + 180;
             return;
         }
         selectPad(p);
-        engine.triggerVelocity(selected, 0, velocity);
-        if (recordArmed && engine.recordHit(selected, -1, recordQuantize, velocity))
+        if (!padAlreadySounds)
+            engine().triggerVelocity(selected, 0, velocity);
+        if (recordArmed && engine().recordHit(selected, -1, recordQuantize, velocity))
             markProjectDirty();
         flashed[selected] = GetTickCount64() + 130;
     }
@@ -695,15 +734,15 @@ public:
         const auto module = surface.displays[surface.focusedDisplay].module;
         if (module == lab::DisplayModule::NextSequence || module == lab::DisplayModule::Song)
             return;
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         if (snapshot.arpeggiator)
             return; // The original pitches were released by endLiveMelody.
         if (snapshot.noteRepeat)
-            engine.setRepeatVoice(p, 0, false);
+            engine().setRepeatVoice(p, 0, false);
         else if (snapshot.sequences[snapshot.sequence].mode != lab::PerformanceMode::Drum)
-            engine.releasePerformancePad(p);
+            engine().releasePerformancePad(p);
         else
-            engine.release(p);
+            engine().release(p);
     }
     void dispatch(const lab::SurfaceEvent& event, LiveKeys* mouseInput = nullptr) {
         LiveKeys* held = nullptr;
@@ -717,9 +756,9 @@ public:
             event.index < lab::SurfacePads) {
             if (event.pressed) {
                 selectPad(event.index);
-                engine.triggerVelocity(event.index, 0, inputVelocity(event.value > 0 ? event.value : 127));
+                engine().triggerVelocity(event.index, 0, inputVelocity(event.value > 0 ? event.value : 127));
             } else {
-                engine.release(event.index);
+                engine().release(event.index);
             }
             return;
         }
@@ -763,7 +802,7 @@ public:
                     } else if (padMode == 3) {
                         if (event.pressed && (selectLatch || surface.shift)) {
                             selectTrack(event.index);
-                            const auto snapshot = engine.snapshot();
+                            const auto snapshot = engine().snapshot();
                             if (snapshot.sequences[snapshot.sequence].mode == lab::PerformanceMode::Drum)
                                 selectPad(event.index);
                             if (selectLatch)
@@ -785,7 +824,7 @@ public:
                     const auto snapshot = workspaceSnapshot();
                     if (snapshot.sequences[snapshot.sequence].mode == lab::PerformanceMode::Drum)
                         selectPad(event.index);
-                    engine.toggle(event.index, event.value, snapshot.sequence, snapshot.viewBar);
+                    engine().toggle(event.index, event.value, snapshot.sequence, snapshot.viewBar);
                     markProjectDirty();
                 }
                 break;
@@ -796,8 +835,8 @@ public:
                 break;
             case lab::SurfaceAction::PlayPause: {
                 if (allowTransport()) {
-                    auto s = engine.snapshot();
-                    engine.setPlaying(!s.playing);
+                    auto s = engine().snapshot();
+                    engine().setPlaying(!s.playing);
                 }
                 break;
             }
@@ -805,18 +844,18 @@ public:
                 if (!allowTransport())
                     break;
                 stopBrowserPreview();
-                engine.stop();
+                engine().stop();
                 recordArmed = false;
-                engine.setRecordArmed(false);
-                const auto capture = engine.loopCaptureInfo().state;
+                engine().setRecordArmed(false);
+                const auto capture = engine().loopCaptureInfo().state;
                 if (capture == lab::LoopCaptureState::Armed || capture == lab::LoopCaptureState::Recording)
-                    engine.cancelLoopCapture();
+                    engine().cancelLoopCapture();
                 if (waveInput.recording())
                     waveInput.stop(window);
                 break;
             }
             case lab::SurfaceAction::TempoDelta:
-                engine.setPlaybackTempo(engine.snapshot().playbackTempo() + event.value);
+                engine().setPlaybackTempo(engine().snapshot().playbackTempo() + event.value);
                 markProjectDirty();
                 break;
             case lab::SurfaceAction::CenterTurn:
@@ -907,7 +946,7 @@ public:
             if ((sequencerView || (padMode == 3 && surface.focusedDisplay == 0 &&
                                    surface.displays[0].module == lab::DisplayModule::Sequencer)) &&
                 (key == VK_LEFT || key == VK_RIGHT)) {
-                const auto snapshot = engine.snapshot();
+                const auto snapshot = engine().snapshot();
                 const int bar = std::clamp(snapshot.viewBar + (key == VK_RIGHT ? 1 : -1), 0,
                                            snapshot.sequences[snapshot.sequence].bars - 1);
                 selectStepBar(bar);
@@ -942,7 +981,7 @@ public:
                 dispatch({lab::SurfaceAction::PlayPause});
             else if (key == VK_ESCAPE) {
                 tab = 0;
-                status = L"Retour à la surface principale KICK.";
+                status = L"Retour à la surface principale.";
             } else
                 for (int p = 0; p < 16; ++p)
                     if (key == WPARAM(keys[p])) {
@@ -954,6 +993,7 @@ public:
     }
     Box padBox(int p) const { return {778 + (p % 4) * 116, 466 + (3 - p / 4) * 92, 108, 84}; }
 #include "editor_ui.inc"
+#include "ui_tracks.inc"
 #include "surface_ui.inc"
 #include "workspace_ui.inc"
 #include "lpd_pages.inc"
@@ -961,13 +1001,12 @@ public:
 #include "library_ui.inc"
     void click(int x, int y, bool right) {
         if (brandHomeBox().contains(x, y)) {
-            tab = 0;
-            showSurfaceHome();
+            showTracks();
             return;
         }
         if (tab == 1 && Box{1414, 16, 158, 34}.contains(x, y)) {
             tab = 0;
-            status = L"Retour à la surface principale KICK.";
+            status = L"Retour à la surface principale.";
             return;
         }
         if (tab == 1) {
@@ -983,7 +1022,7 @@ public:
         if (tab == 0)
             surfaceBrowserDoubleClick(x, y);
     }
-    static constexpr int InteractionSmokeSteps = 48;
+    static constexpr int InteractionSmokeSteps = 49;
 
     void fill(HDC dc, Box b, COLORREF c) {
         auto r = b.rect();
@@ -1060,64 +1099,33 @@ public:
         SetMapMode(dc, MM_ANISOTROPIC);
         SetWindowExtEx(dc, DesignWidth, DesignHeight, nullptr);
         SetViewportExtEx(dc, width, height, nullptr);
-        if (paintSnapshotDirty || !engine.refreshRuntimeSnapshot(*paintSnapshot)) {
+        if (paintSnapshotDirty || !engine().refreshRuntimeSnapshot(*paintSnapshot)) {
             if (tab == 0 && editBlock >= 0)
-                engine.snapshotInto(*paintSnapshot, editBlock, editMeasure);
+                engine().snapshotInto(*paintSnapshot, editBlock, editMeasure);
             else
-                engine.snapshotInto(*paintSnapshot);
+                engine().snapshotInto(*paintSnapshot);
             paintSnapshotDirty = false;
         }
         const auto& s = *paintSnapshot;
         padGroup = editBlock >= 0 ? editBlock : s.group;
         if (tab == 1) {
-            button(dc, {1414, 16, 158, 34}, L"Retour KICK", true);
+            button(dc, {1414, 16, 158, 34}, L"RETOUR", true);
             const int editorDc = SaveDC(dc);
             SetWindowOrgEx(dc, -EditorOffsetX, 0, nullptr);
             paintEditor(dc, s);
             RestoreDC(dc, editorDc);
             return;
         }
-        paintBackdrop(dc);
         paintSurface(dc, s);
         paintMaschineControls(dc, s);
+        paintTrackColumn(dc);
+        text(dc, {460, 852, 930, 26}, status, 13, muted, FW_NORMAL);
         unsigned error = audio.error.load();
         if (error) {
             text(dc, {1384, 542, 172, 72}, L"Audio indisponible — ouvre MASTER et choisis une autre sortie.",
-                 9, RGB(255, 133, 103), FW_SEMIBOLD, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
+                 9, carmine, FW_SEMIBOLD, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
         }
     }
-    void paintInfo(HDC dc) {
-        round(dc, {28, 108, 1144, 594}, panel);
-        text(dc, {52, 129, 1080, 40}, L"Un premier accès au code. Pas encore la groovebox complète.", 25, ink,
-             FW_SEMIBOLD);
-        text(dc, {52, 184, 1080, 30}, L"CE QUI VIENT DU DÉPÔT MUSIC TRIBE", 13, accent, FW_SEMIBOLD);
-        text(dc, {52, 221, 1080, 28},
-             L"AudIO::Design → 16 lecteurs AudioPlayback → AudIO::Bus → sortie stéréo", 20, ink, FW_SEMIBOLD);
-        text(dc, {52, 258, 1080, 27},
-             L"AudIO, AudioFile et les effets Airwindows Lowpass / PurestDrive viennent de 0700-AAM.", 16,
-             muted);
-        text(dc, {52, 310, 1080, 28}, L"AJOUTS DE CE PROTOTYPE", 13, accent, FW_SEMIBOLD);
-        text(dc, {52, 344, 1080, 28},
-             L"Interface Windows, éditeur de sample, séquenceur simple, MIDI et sortie WinMM.", 16, ink);
-        text(dc, {52, 377, 1080, 28},
-             L"Kit de sons de démonstration créé pour ce prototype. Aucun sample d’usine Behringer.", 16,
-             muted);
-        text(dc, {52, 426, 1080, 28}, L"CE QUI RESTE À PORTER", 13, RGB(241, 184, 88), FW_SEMIBOLD);
-        text(dc, {52, 460, 1080, 28},
-             L"L’interface JUCE KICK, ses programmes avancés et sa banque complète d’effets.", 16, ink);
-        text(dc, {52, 493, 1080, 28},
-             L"Ce programme autonome n’est pas un VST3 et n’émule pas le firmware de la machine.", 16, muted);
-        text(dc, {52, 542, 1080, 28},
-             L"Pour chipoter : source/src/engine.cpp et windows.cpp. Détails dans LIRE-MOI.html.", 16, ink);
-        text(dc, {52, 574, 1080, 28}, L"Sources sous AGPL-3.0-or-later. Prototype indépendant, non officiel.",
-             14, muted);
-        button(dc, {52, 624, 250, 42}, L"Ouvrir les sources");
-        button(dc, {322, 624, 250, 42}, L"Voir le dépôt d’origine");
-        text(dc, {28, 725, 1144, 40},
-             L"Raccourcis : espace = lecture/pause · Échap = arrêt · clic droit sur un pad = charger un WAV",
-             14, muted);
-    }
-
     // Code de la façade, rangé par thème (voir AGENTS.md à la racine du dépôt).
 #include "app_smoke_tests.inc"
 #include "midi_lpd8.inc"
@@ -1211,11 +1219,11 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 }
             }
             if (app->stepFollow && app->padMode == 3) {
-                const auto snapshot = app->engine.snapshot();
+                const auto snapshot = app->engine().snapshot();
                 if (snapshot.playing && (app->editBlock < 0 || app->editBlock == snapshot.sequence)) {
                     app->editMeasure = snapshot.playBar;
                     if (snapshot.viewBar != snapshot.playBar) {
-                        app->engine.setViewBar(snapshot.playBar);
+                        app->engine().setViewBar(snapshot.playBar);
                         app->paintSnapshotDirty = true;
                     }
                 }
@@ -1487,13 +1495,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
         c.style = CS_DBLCLKS;
         c.hInstance = instance;
         c.lpfnWndProc = procedure;
-        c.lpszClassName = L"KickLabWindow";
+        c.lpszClassName = L"LabsOneWindow";
         c.hCursor = LoadCursor(nullptr, IDC_ARROW);
         c.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
         RegisterClassW(&c);
         RECT r{0, 0, DesignWidth, DesignHeight};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-        HWND h = CreateWindowExW(0, c.lpszClassName, L"KICK Lab " LABS_VERSION, WS_OVERLAPPEDWINDOW,
+        HWND h = CreateWindowExW(0, c.lpszClassName, L"LABS ONE " LABS_VERSION, WS_OVERLAPPEDWINDOW,
                                  CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr,
                                  nullptr, instance, &app);
         if (!h)
@@ -1508,7 +1516,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
         }
         return result < 0 ? 1 : static_cast<int>(m.wParam);
     } catch (const std::exception& e) {
-        MessageBoxW(nullptr, wide(e.what()).c_str(), L"KICK Lab", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, wide(e.what()).c_str(), L"LABS ONE", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

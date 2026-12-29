@@ -64,44 +64,44 @@ Box surfaceTempoPageBox(int display) const {
 }
 
 void setBarTimingRatio(int knob, double ratio) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     if (knob == 0) {
         selectStepBar(int(std::lround(ratio * (sequence.bars - 1))));
         return;
     }
     if (knob == 1)
-        engine.setBarTempo(snapshot.viewBar, std::round((40. + ratio * 200.) * 10.) / 10.);
+        engine().setBarTempo(snapshot.viewBar, std::round((40. + ratio * 200.) * 10.) / 10.);
     if (knob == 2)
-        engine.setTimeSignature(int(std::lround(ratio * (lab::TimeSignatures.size() - 1))));
+        engine().setTimeSignature(int(std::lround(ratio * (lab::TimeSignatures.size() - 1))));
     if (knob == 3)
-        engine.setBarTempo(snapshot.viewBar,
+        engine().setBarTempo(snapshot.viewBar,
                            ratio >= .5 ? snapshot.tempoAtBar(snapshot.sequence, snapshot.viewBar) : 0.);
     markProjectDirty();
 }
 
 void turnBarTiming(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     if (knob == 0) {
         selectStepBar(snapshot.viewBar + delta);
         return;
     }
     if (knob == 1)
-        engine.setBarTempo(
+        engine().setBarTempo(
             snapshot.viewBar,
             std::clamp(snapshot.tempoAtBar(snapshot.sequence, snapshot.viewBar) + delta, 40., 240.));
     if (knob == 2)
-        engine.setTimeSignature(
+        engine().setTimeSignature(
             std::clamp(sequence.signature + delta, 0, int(lab::TimeSignatures.size()) - 1));
     if (knob == 3)
-        engine.setBarTempo(snapshot.viewBar,
+        engine().setBarTempo(snapshot.viewBar,
                            delta > 0 ? snapshot.tempoAtBar(snapshot.sequence, snapshot.viewBar) : 0.);
     markProjectDirty();
 }
 
 void enterStepMode() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const bool fromKeyboard = melodicPadMode() && sequence.mode != lab::PerformanceMode::Drum;
     if (!fromKeyboard && padMode != 3)
@@ -111,7 +111,7 @@ void enterStepMode() {
     padMode = 3;
     for (int display = 0; display < 2; ++display)
         surface.bindDisplay(display, lab::DisplayModule::Sequencer, 0, 0, display);
-    const auto current = engine.snapshot();
+    const auto current = engine().snapshot();
     const auto mode = current.sequences[current.sequence].mode;
     if (current.sequences[current.sequence].mode != sequence.mode)
         markProjectDirty();
@@ -128,8 +128,8 @@ void selectStepBar(int bar) {
     bar = std::clamp(bar, 0, maximum);
     editMeasure = bar;
     stepEditScope = lab::EditScope::Bar;
-    if (engine.snapshot().sequence == snapshot.sequence)
-        engine.setViewBar(bar);
+    if (engine().snapshot().sequence == snapshot.sequence)
+        engine().setViewBar(bar);
     paintSnapshotDirty = true;
     status = L"Step · mesure " + number(bar + 1) + L" / " + number(maximum + 1);
 }
@@ -145,7 +145,7 @@ void selectStepTrack(int track) {
 }
 
 void changeSequenceLength(int bars) {
-    engine.setSequenceBars(bars, selectedSequence());
+    engine().setSequenceBars(bars, selectedSequence());
     markProjectDirty();
     status = L"Longueur du pattern · " + number(std::clamp(bars, 1, lab::MaxBars)) + L" mesure(s).";
 }
@@ -163,7 +163,7 @@ void chooseSequenceBar(int bar, int length) {
 }
 
 void copyCurrentBar() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     copiedBarSequence = snapshot.sequence;
     copiedBar = snapshot.viewBar;
     status = L"Mesure " + number(copiedBar + 1) + L" du pattern " + number(copiedBarSequence + 1) +
@@ -171,9 +171,9 @@ void copyCurrentBar() {
 }
 
 void pasteCurrentBar() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (copiedBarSequence < 0 ||
-        !engine.copyBar(copiedBarSequence, copiedBar, snapshot.sequence, snapshot.viewBar)) {
+        !engine().copyBar(copiedBarSequence, copiedBar, snapshot.sequence, snapshot.viewBar)) {
         status = L"Aucune mesure valide à coller.";
         return;
     }
@@ -182,14 +182,14 @@ void pasteCurrentBar() {
 }
 
 void duplicateCurrentBar() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int destination = snapshot.viewBar + 1;
     if (destination >= lab::MaxBars) {
         status = L"La dernière mesure ne peut pas être dupliquée au-delà de " + number(lab::MaxBars) + L".";
         return;
     }
-    if (engine.copyBar(snapshot.sequence, snapshot.viewBar, snapshot.sequence, destination)) {
-        engine.setSequenceBars(std::max(snapshot.sequences[snapshot.sequence].bars, destination + 1));
+    if (engine().copyBar(snapshot.sequence, snapshot.viewBar, snapshot.sequence, destination)) {
+        engine().setSequenceBars(std::max(snapshot.sequences[snapshot.sequence].bars, destination + 1));
         selectStepBar(destination);
         markProjectDirty();
         status = L"Mesure dupliquée vers " + number(destination + 1) + L".";
@@ -197,8 +197,8 @@ void duplicateCurrentBar() {
 }
 
 void clearCurrentBar() {
-    const auto snapshot = engine.snapshot();
-    if (engine.clearBar(snapshot.sequence, snapshot.viewBar)) {
+    const auto snapshot = engine().snapshot();
+    if (engine().clearBar(snapshot.sequence, snapshot.viewBar)) {
         markProjectDirty();
         status = L"Mesure " + number(snapshot.viewBar + 1) + L" effacée sur les 16 pistes.";
     }
@@ -213,13 +213,13 @@ void showSurfaceNextSequence(int display) {
 
 void showSurfaceSong(int display) {
     surface.openSection(lab::DisplayModule::Song, lab::DisplayModule::Song, display);
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     songSelected = std::clamp(songSelected, 0, std::max(0, snapshot.songLength - 1));
     status = L"Song Editor — choisis une séquence avec les pads, règle Repeat puis ajoute-la.";
 }
 
 void showVariation() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     variationSource = snapshot.sequence;
     variationDestination = (variationSource + 1) % lab::Sequences;
     variationFills = 1;
@@ -233,7 +233,7 @@ void generateVariation() {
         status = L"VARIATION · choisis une destination différente de la source.";
         return;
     }
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (snapshot.sequences[variationSource].mode != lab::PerformanceMode::Drum) {
         status = L"VARIATION · sélectionne un pattern en mode Drum.";
         return;
@@ -243,7 +243,7 @@ void generateVariation() {
     if (MessageBoxW(window, message.c_str(), L"Créer une variation",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
         return;
-    if (!engine.createDrumVariation(variationSource, variationDestination, stepTrack, variationFills,
+    if (!engine().createDrumVariation(variationSource, variationDestination, stepTrack, variationFills,
                                     GetTickCount())) {
         status = L"VARIATION · destination en cours de lecture ou aucun contretemps libre sur la piste.";
         return;
@@ -274,7 +274,7 @@ double metronomeRatio(const lab::MetronomeSettings& settings, int knob) const {
 }
 
 void setMetronomeRatio(int knob, double ratio) {
-    auto settings = engine.snapshot().metronome;
+    auto settings = engine().snapshot().metronome;
     ratio = std::clamp(ratio, 0., 1.);
     if (knob == 0)
         settings.mode = lab::MetronomeMode(std::lround(3. * ratio));
@@ -284,7 +284,7 @@ void setMetronomeRatio(int knob, double ratio) {
         settings.level = ratio;
     else
         settings.countInBars = int(std::lround(2. * ratio));
-    engine.setMetronome(settings);
+    engine().setMetronome(settings);
     markProjectDirty();
 }
 
@@ -302,7 +302,7 @@ double loopPointRatio(const lab::Snapshot& snapshot, int knob) const {
 }
 
 void setLoopPoint(int control, int bar) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     bar = std::clamp(bar, 0, sequence.bars - 1);
     int first = sequence.firstPlaybackBar(), end = sequence.endPlaybackBar();
@@ -317,7 +317,7 @@ void setLoopPoint(int control, int bar) {
         return;
     } else
         return;
-    engine.setSequenceLoop(first, end);
+    engine().setSequenceLoop(first, end);
     markProjectDirty();
 }
 
@@ -327,7 +327,7 @@ void showSurfaceEvents(int display) {
     surface.bindDisplay(display, lab::DisplayModule::Events, stepTrack, eventStep);
     surface.focusDisplay(display);
     status =
-        L"Events KICK — choisis un step avec les pads, puis règle Velocity, Probability, Ratchet et Length avec P1–P4.";
+        L"Events — choisis un step avec les pads, puis règle Velocity, Probability, Ratchet et Length avec P1–P4.";
 }
 
 int surfaceEventPitch(const lab::Snapshot& snapshot, const lab::DisplayBinding& binding, int absolute) const {
@@ -392,7 +392,7 @@ void setSurfaceEventRatio(int display, int knob, double ratio) {
         event.timingOffset = int(std::lround((ratio - .5) * 100));
     else
         event.length = 1 + int(std::lround(ratio * 15));
-    engine.setStepEvent(track, absolute, event, melodic, note, snapshot.sequence);
+    engine().setStepEvent(track, absolute, event, melodic, note, snapshot.sequence);
     markProjectDirty();
 }
 
@@ -425,7 +425,7 @@ bool currentListEditItem(const lab::Snapshot& snapshot, ListEditItem& item) cons
 }
 
 void selectListEditEvent(bool melodic, int track, int step, int note = -1) {
-    const auto items = listEditItems(engine.snapshot());
+    const auto items = listEditItems(engine().snapshot());
     for (int index = 0; index < int(items.size()); ++index)
         if (items[index].melodic == melodic && items[index].track == track && items[index].step == step &&
             (!melodic || note < 0 || items[index].note == note)) {
@@ -436,7 +436,7 @@ void selectListEditEvent(bool melodic, int track, int step, int note = -1) {
 }
 
 void moveListEditSelection(int delta) {
-    const auto items = listEditItems(engine.snapshot());
+    const auto items = listEditItems(engine().snapshot());
     if (items.empty())
         listEditRow = 0;
     else
@@ -446,14 +446,14 @@ void moveListEditSelection(int delta) {
 void showSurfaceListEdit() {
     for (int display = 0; display < lab::SurfaceDisplays; ++display)
         surface.bindDisplay(display, lab::DisplayModule::ListEdit, 0, 0, display);
-    const auto items = listEditItems(engine.snapshot());
+    const auto items = listEditItems(engine().snapshot());
     listEditRow = std::clamp(listEditRow, 0, std::max(0, int(items.size()) - 1));
     surface.focusDisplay(0);
     status = L"List Edit · percussions et notes de la piste mélodique en édition.";
 }
 
 void selectListEditTrack(int track) {
-    const auto items = listEditItems(engine.snapshot());
+    const auto items = listEditItems(engine().snapshot());
     for (int index = 0; index < int(items.size()); ++index)
         if (!items[index].melodic && items[index].track == track) {
             listEditRow = index;
@@ -465,7 +465,7 @@ void selectListEditTrack(int track) {
 }
 
 void insertListEditEvent() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     ListEditItem current;
     const bool has = currentListEditItem(snapshot, current);
@@ -476,7 +476,7 @@ void insertListEditEvent() {
               start = has ? (current.step + 1) % total : snapshot.viewBar * lab::Steps + eventStep;
     for (int offset = 0; offset < total; ++offset) {
         const int step = (start + offset) % total;
-        if (engine.insertStepEvent(trackOrNote, step, melodic)) {
+        if (engine().insertStepEvent(trackOrNote, step, melodic)) {
             markProjectDirty();
             selectListEditEvent(melodic, melodic ? sequence.melodySourceTrack() : trackOrNote, step,
                                 melodic ? trackOrNote : -1);
@@ -488,15 +488,15 @@ void insertListEditEvent() {
 }
 
 void deleteListEditEvent() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     ListEditItem item;
     if (!currentListEditItem(snapshot, item)) {
         status = L"List Edit — aucun événement à supprimer.";
         return;
     }
-    if (engine.deleteStepEvent(item.track, item.step, item.melodic, item.note)) {
+    if (engine().deleteStepEvent(item.track, item.step, item.melodic, item.note)) {
         markProjectDirty();
-        const auto remaining = listEditItems(engine.snapshot());
+        const auto remaining = listEditItems(engine().snapshot());
         listEditRow = std::clamp(listEditRow, 0, std::max(0, int(remaining.size()) - 1));
         status = L"List Edit — événement supprimé.";
     }
@@ -528,7 +528,7 @@ double listEditRatio(const lab::Snapshot& snapshot, int display, int knob) const
 }
 
 void setListEditRatio(int display, int knob, double ratio) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     ListEditItem item;
     if (!currentListEditItem(snapshot, item))
         return;
@@ -550,7 +550,7 @@ void setListEditRatio(int display, int knob, double ratio) {
             knob == 1 ? std::clamp(int(std::lround(ratio * (item.melodic ? 127 : lab::Pads - 1))), 0,
                                    item.melodic ? 127 : lab::Pads - 1)
                       : (item.melodic ? item.note : item.track);
-        if (engine.moveStepEvent(item.track, item.step, destination, destinationStep, item.melodic,
+        if (engine().moveStepEvent(item.track, item.step, destination, destinationStep, item.melodic,
                                  item.note)) {
             markProjectDirty();
             selectListEditEvent(item.melodic, item.melodic ? item.track : destination, destinationStep,
@@ -568,14 +568,14 @@ void setListEditRatio(int display, int knob, double ratio) {
         event.probability = int(std::lround(ratio * 100));
     else
         event.ratchet = 1 + int(std::lround(ratio * 7));
-    engine.setStepEvent(item.track, item.step, event, item.melodic, item.note);
+    engine().setStepEvent(item.track, item.step, event, item.melodic, item.note);
     markProjectDirty();
 }
 
 void toggleStepFollow() {
     stepFollow = !stepFollow;
     if (stepFollow)
-        engine.setViewBar(engine.snapshot().playBar);
+        engine().setViewBar(engine().snapshot().playBar);
     status = stepFollow ? L"Follow actif · la mesure affichée suit le transport."
                         : L"Follow coupé · mesure d'édition fixe.";
 }
@@ -591,7 +591,7 @@ void setVariationKnob(int knob, double ratio) {
 }
 
 void setSongKnob(int knob, double ratio) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (knob == 0)
         songChoice = std::clamp(int(std::lround(ratio * 15)), 0, 15);
     else if (knob == 1)
@@ -608,18 +608,18 @@ void setTempoKnob(int knob, double ratio, lab::DisplayBinding& binding) {
         return;
     }
     if (knob == 0)
-        engine.setPlaybackTempo(40. + ratio * 200.);
+        engine().setPlaybackTempo(40. + ratio * 200.);
     else if (knob == 1)
-        engine.setPlaybackTempo(std::round((40. + ratio * 200.) * 10.) / 10.);
+        engine().setPlaybackTempo(std::round((40. + ratio * 200.) * 10.) / 10.);
     else if (knob == 2)
-        engine.setLocalTempoEnabled(ratio >= .5);
+        engine().setLocalTempoEnabled(ratio >= .5);
     if (knob < 3)
         markProjectDirty();
     return;
 }
 
 void setSequencerKnob(int display, int knob, double ratio) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (display == 0 && knob == 0)
         selectStepTrack(int(std::lround(ratio * 15)));
     else if (display == 0 && knob == 1)
@@ -633,24 +633,24 @@ void setSequencerKnob(int display, int knob, double ratio) {
 }
 
 void setNextSequenceKnob(int knob, double ratio) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (knob == 0)
-        engine.selectSequence(std::clamp(int(std::lround(ratio * 15)), 0, 15));
+        engine().selectSequence(std::clamp(int(std::lround(ratio * 15)), 0, 15));
     else if (knob == 1)
         changeSequenceLength(1 + int(std::lround(ratio * (lab::MaxBars - 1))));
     else if (knob == 2)
-        engine.setViewBar(
+        engine().setViewBar(
             std::clamp(int(std::lround(ratio * (snapshot.sequences[snapshot.sequence].bars - 1))), 0,
                        snapshot.sequences[snapshot.sequence].bars - 1));
     else
-        engine.setPerformanceMode(lab::PerformanceMode(std::clamp(int(std::lround(ratio * 3)), 0, 3)));
+        engine().setPerformanceMode(lab::PerformanceMode(std::clamp(int(std::lround(ratio * 3)), 0, 3)));
     if (knob != 2)
         markProjectDirty();
     return;
 }
 
 void turnLoopPointsKnob(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const int points[] = {sequence.firstPlaybackBar(), sequence.endPlaybackBar() - 1, snapshot.viewBar, 0};
     setLoopPoint(knob, points[knob] + delta);
@@ -658,7 +658,7 @@ void turnLoopPointsKnob(int knob, int delta) {
 }
 
 void turnMetronomeKnob(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const double step = std::array<double, 4>{1. / 3., .25, .01, .5}[knob];
     setMetronomeRatio(knob, metronomeRatio(snapshot.metronome, knob) + delta * step);
     return;
@@ -675,7 +675,7 @@ void turnVariationKnob(int knob, int delta) {
 }
 
 void turnSongKnob(int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (knob == 0)
         songChoice = std::clamp(songChoice + (delta > 0 ? 1 : -1), 0, 15);
     else if (knob == 1)
@@ -687,7 +687,7 @@ void turnSongKnob(int knob, int delta) {
 }
 
 void turnEventsKnob(int display, int knob, int delta, lab::DisplayBinding& binding) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto event = surfaceStepEvent(
         snapshot, binding.module == lab::DisplayModule::Events ? binding : stepEventBinding());
     const bool timing = binding.module == lab::DisplayModule::Events && binding.page == 1;
@@ -701,7 +701,7 @@ void turnEventsKnob(int display, int knob, int delta, lab::DisplayBinding& bindi
 }
 
 void turnListEditKnob(int display, int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     ListEditItem item;
     if (!currentListEditItem(snapshot, item))
         return;
@@ -726,16 +726,16 @@ void turnTempoKnob(int knob, int delta, lab::DisplayBinding& binding) {
         return;
     }
     if (knob == 2)
-        engine.setLocalTempoEnabled(delta > 0);
+        engine().setLocalTempoEnabled(delta > 0);
     else if (knob < 2)
-        engine.setPlaybackTempo(engine.snapshot().playbackTempo() + delta * (knob == 1 ? .1 : 1.));
+        engine().setPlaybackTempo(engine().snapshot().playbackTempo() + delta * (knob == 1 ? .1 : 1.));
     if (knob < 3)
         markProjectDirty();
     return;
 }
 
 void turnSequencerKnob(int display, int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (display == 0 && knob == 0)
         selectStepTrack(stepTrack + (delta > 0 ? 1 : -1));
     else if (display == 0 && knob == 1)
@@ -748,16 +748,16 @@ void turnSequencerKnob(int display, int knob, int delta) {
 }
 
 void turnNextSequenceKnob(int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     if (knob == 0)
-        engine.selectSequence(snapshot.sequence + (delta > 0 ? 1 : -1));
+        engine().selectSequence(snapshot.sequence + (delta > 0 ? 1 : -1));
     else if (knob == 1)
         changeSequenceLength(sequence.bars + delta);
     else if (knob == 2)
-        engine.setViewBar(snapshot.viewBar + (delta > 0 ? 1 : -1));
+        engine().setViewBar(snapshot.viewBar + (delta > 0 ? 1 : -1));
     else
-        engine.setPerformanceMode(
+        engine().setPerformanceMode(
             lab::PerformanceMode(std::clamp(int(sequence.mode) + (delta > 0 ? 1 : -1), 0, 3)));
     if (knob != 2)
         markProjectDirty();
@@ -818,23 +818,23 @@ void turnEventsMenu(int delta) {
 
 void turnSequencerMenu(int delta) {
     if (surface.focusedDisplay == 0)
-        selectStepBar(engine.snapshot().viewBar + delta);
+        selectStepBar(engine().snapshot().viewBar + delta);
     else
         eventStep = std::clamp(eventStep + delta, 0, lab::Steps - 1);
     return;
 }
 
 void activateSongMenu() {
-    engine.addSongStep(songChoice, songRepeats);
+    engine().addSongStep(songChoice, songRepeats);
     markProjectDirty();
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     songSelected = std::max(0, snapshot.songLength - 1);
     return;
 }
 
 void activateListEditMenu() {
     ListEditItem item;
-    if (currentListEditItem(engine.snapshot(), item))
+    if (currentListEditItem(engine().snapshot(), item))
         status = L"List Edit — " + listEditTimeText(item.step) + L" · " +
                  (item.melodic ? L"Note " + noteName(item.note) : L"Pad " + padName(item.track));
     return;
@@ -853,15 +853,15 @@ bool clickSequencerDisplay(int x, int y, bool right, int& display) {
 
 bool clickTempoDisplay(bool right, lab::DisplayBinding& binding) {
     if (!right) {
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         const auto& sequence = snapshot.sequences[snapshot.sequence];
         if (binding.page == 1)
-            engine.setBarTempo(snapshot.viewBar,
+            engine().setBarTempo(snapshot.viewBar,
                                sequence.barTempos[snapshot.viewBar] > 0
                                    ? 0.
                                    : snapshot.tempoAtBar(snapshot.sequence, snapshot.viewBar));
         else
-            engine.setLocalTempoEnabled(sequence.localTempo == 0);
+            engine().setLocalTempoEnabled(sequence.localTempo == 0);
         markProjectDirty();
     }
     return true;
@@ -869,7 +869,7 @@ bool clickTempoDisplay(bool right, lab::DisplayBinding& binding) {
 
 bool clickListEditDisplay(int x, int y, int& display) {
     if (display == 0) {
-        const auto items = listEditItems(engine.snapshot());
+        const auto items = listEditItems(engine().snapshot());
         const int first = std::clamp(listEditRow - 2, 0, std::max(0, int(items.size()) - 5));
         for (int row = 0; row < 5; ++row)
             if (surfaceBrowserFileBox(display, row).contains(x, y) && first + row < int(items.size())) {
@@ -881,19 +881,19 @@ bool clickListEditDisplay(int x, int y, int& display) {
 }
 
 bool clickSongDisplay(int x, int y, int& display) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (surfaceSongActionBox(display, 0).contains(x, y)) {
-        engine.addSongStep(songChoice, songRepeats);
+        engine().addSongStep(songChoice, songRepeats);
         markProjectDirty();
-        snapshot = engine.snapshot();
+        snapshot = engine().snapshot();
         songSelected = std::max(0, snapshot.songLength - 1);
         status = L"Song : séquence " + number(songChoice + 1) + L" ajoutée ×" + number(songRepeats) + L".";
         return true;
     }
     if (surfaceSongActionBox(display, 1).contains(x, y)) {
-        engine.deleteSongStep(songSelected);
+        engine().deleteSongStep(songSelected);
         markProjectDirty();
-        snapshot = engine.snapshot();
+        snapshot = engine().snapshot();
         songSelected = std::clamp(songSelected, 0, std::max(0, snapshot.songLength - 1));
         return true;
     }
@@ -901,13 +901,13 @@ bool clickSongDisplay(int x, int y, int& display) {
         if (!allowTransport())
             return true;
         if (snapshot.songPlaying || snapshot.playing)
-            engine.stop();
+            engine().stop();
         else
-            engine.playSong();
+            engine().playSong();
         return true;
     }
     if (surfaceSongActionBox(display, 3).contains(x, y)) {
-        engine.clearSong();
+        engine().clearSong();
         markProjectDirty();
         songSelected = 0;
         return true;
@@ -973,14 +973,14 @@ bool sequencerGridClick(int x, int y, bool right) {
                 if (melodic) {
                     const int note = lab::sequencerNote(sequence, pad);
                     if (sequence.editMelody().melodyEvent(absolute, note))
-                        engine.deleteStepEvent(sequence.melodySourceTrack(), absolute, true, note);
-                    else if (!engine.insertStepEvent(note, absolute, true)) {
+                        engine().deleteStepEvent(sequence.melodySourceTrack(), absolute, true, note);
+                    else if (!engine().insertStepEvent(note, absolute, true)) {
                         status = L"Ce pas contient déjà huit notes.";
                         return true;
                     }
                     stepTrack = pad;
                 } else {
-                    engine.toggle(pad, step, snapshot.sequence, bar);
+                    engine().toggle(pad, step, snapshot.sequence, bar);
                     selectPad(pad);
                 }
                 stepEditScope = lab::EditScope::Note;
@@ -1012,7 +1012,7 @@ void activateStepCommand(int index, lab::Snapshot& snapshot) {
     else if (index == 6) {
         stepFollow = !stepFollow;
         if (stepFollow)
-            engine.setViewBar(snapshot.playBar);
+            engine().setViewBar(snapshot.playBar);
         status = stepFollow ? L"FOLLOW actif." : L"FOLLOW coupé : édition fixe.";
     } else if (index == 7)
         showSequencerView();
@@ -1051,24 +1051,24 @@ void activatePatternCommand(int index, lab::Snapshot& snapshot) {
     else if (index == 4) {
         const int target = std::max(0, snapshot.sequence - 1);
         if (snapshot.playing)
-            engine.queueSequence(target);
+            engine().queueSequence(target);
         else
-            engine.selectSequence(target);
+            engine().selectSequence(target);
     } else if (index == 5) {
         const int target = std::min(lab::Sequences - 1, snapshot.sequence + 1);
         if (snapshot.playing)
-            engine.queueSequence(target);
+            engine().queueSequence(target);
         else
-            engine.selectSequence(target);
+            engine().selectSequence(target);
     } else if (index == 6) {
-        engine.queueSequence((snapshot.sequence + 1) % lab::Sequences);
+        engine().queueSequence((snapshot.sequence + 1) % lab::Sequences);
     } else if (index == 7) {
         if (snapshot.queuedSequence >= 0)
-            engine.selectSequence(snapshot.queuedSequence);
+            engine().selectSequence(snapshot.queuedSequence);
         else
             status = L"Aucun pattern en attente à sélectionner.";
     } else if (index >= 8 && index <= 11) {
-        engine.setSequenceBars(index - 7);
+        engine().setSequenceBars(index - 7);
         markProjectDirty();
     } else if (index == 12)
         showSurfacePrograms(surface.focusedDisplay);
@@ -1076,7 +1076,7 @@ void activatePatternCommand(int index, lab::Snapshot& snapshot) {
         copiedKitProgram = snapshot.program;
         status = L"Kit / Program " + number(copiedKitProgram + 1) + L" copié.";
     } else if (index == 14) {
-        engine.clearPattern();
+        engine().clearPattern();
         markProjectDirty();
         status = L"Nouveau pattern vide ; kit conservé.";
     } else if (index == 15)
@@ -1102,8 +1102,8 @@ void paintSequencerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, B
     text(dc, {box.x + 350, box.y + 9, 176, 24},
          snapshot.playing ? L"PLAY " + number(snapshot.playBar + 1) + L" / " + number(sequence.bars)
                           : L"STOP",
-         9, snapshot.playing ? RGB(241, 184, 88) : muted, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+         9, snapshot.playing ? gold : muted, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     if (display == 0) {
         const std::array<std::wstring, 4> names = {L"Piste", L"Mesure édition", L"Longueur pattern",
                                                    L"Grille REC"};
@@ -1115,7 +1115,7 @@ void paintSequencerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, B
             number(sequence.bars) + L" mesure(s)", recordQuantizeName()};
         for (int row = 0; row < 4; ++row) {
             const int y = box.y + 48 + row * 55;
-            fill(dc, {box.x + 14, y, box.w - 28, 46}, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, {box.x + 14, y, box.w - 28, 46}, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
             text(dc, {box.x + 24, y, 42, 46}, L"P" + number(row + 1), 10, accent, FW_SEMIBOLD);
             text(dc, {box.x + 68, y, 160, 46}, names[row], 10, muted);
             text(dc, {box.x + 226, y, 200, 46}, values[row], 11, ink, FW_SEMIBOLD,
@@ -1138,8 +1138,8 @@ void paintSequencerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, B
             const bool play =
                 snapshot.playing && snapshot.playBar == snapshot.viewBar && snapshot.step == step;
             round(dc, cell,
-                  event  ? RGB(241, 184, 88)
-                  : play ? RGB(55, 83, 92)
+                  event  ? gold
+                  : play ? RGB(79, 79, 82)
                          : panel,
                   step == eventStep ? accent
                   : play            ? ink
@@ -1164,7 +1164,7 @@ void paintNextSequenceDisplay(HDC dc, int display, const lab::Snapshot& snapshot
     text(dc, {box.x + 14, box.y + 9, 360, 24},
          L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  NEXT SEQUENCE", 12,
          focused ? accent : muted, FW_SEMIBOLD);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const std::array<std::wstring, 4> labels = {L"Séquence", L"Longueur", L"Mesure édition",
                                                 L"Vue séquenceur"};
     const std::array<std::wstring, 4> values = {
@@ -1172,7 +1172,7 @@ void paintNextSequenceDisplay(HDC dc, int display, const lab::Snapshot& snapshot
         number(snapshot.viewBar + 1) + L" / " + number(sequence.bars), performanceModeName(sequence.mode)};
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 48 + knob * 55;
-        fill(dc, {box.x + 14, y, box.w - 28, 46}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 46}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 46}, L"P" + number(display * 4 + knob + 1), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 144, 46}, labels[knob], 10, muted);
         text(dc, {box.x + 210, y, 216, 46}, values[knob], 11, ink, FW_SEMIBOLD,
@@ -1181,7 +1181,7 @@ void paintNextSequenceDisplay(HDC dc, int display, const lab::Snapshot& snapshot
     text(dc, {box.x + 14, box.y + 268, box.w - 28, 18},
          snapshot.queuedSequence >= 0 ? L"En attente : Sequence " + number(snapshot.queuedSequence + 1)
                                       : L"Pads 1–16 : sélectionner / mettre en attente",
-         9, snapshot.queuedSequence >= 0 ? RGB(241, 184, 88) : muted, FW_SEMIBOLD,
+         9, snapshot.queuedSequence >= 0 ? gold : muted, FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     return;
 }
@@ -1192,7 +1192,7 @@ void paintSongDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& b
          FW_SEMIBOLD);
     text(dc, {box.x + 330, box.y + 9, 96, 24}, number(snapshot.songLength) + L" étapes", 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     button(dc, surfaceSongActionBox(display, 0), L"Ajouter");
     button(dc, surfaceSongActionBox(display, 1), L"Supprimer");
     button(dc, surfaceSongActionBox(display, 2), snapshot.songPlaying ? L"Stop" : L"Lire",
@@ -1207,7 +1207,7 @@ void paintSongDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& b
         if (selectedRow)
             round(dc, b, accent, accent);
         else
-            fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         std::wstring value =
             index < snapshot.songLength
                 ? number(index + 1) + L"   SEQ " + number(snapshot.song[index].sequence + 1) + L"   × " +
@@ -1228,7 +1228,7 @@ void paintTempoDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& 
     text(dc, {box.x + 14, box.y + 9, 360, 24},
          L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  TEMPO", 12, focused ? accent : muted,
          FW_SEMIBOLD);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const int bar = snapshot.viewBar;
     if (binding.page == 1) {
@@ -1269,7 +1269,7 @@ void paintListEditDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
              FW_SEMIBOLD);
         text(dc, {box.x + 308, box.y + 9, 132, 24}, number(int(items.size())) + L" EVENT(S)", 9, muted,
              FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
         const int first = std::clamp(selectedRow - 2, 0, std::max(0, int(items.size()) - 5));
         for (int row = 0; row < 5; ++row) {
             const int index = first + row;
@@ -1278,7 +1278,7 @@ void paintListEditDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
             if (chosen)
                 round(dc, b, accent, accent);
             else
-                fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+                fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
             std::wstring line;
             if (index < int(items.size())) {
                 const auto& item = items[index];
@@ -1305,7 +1305,7 @@ void paintListEditDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
     text(dc, {box.x + 308, box.y + 9, 132, 24},
          has ? number(selectedRow + 1) + L" / " + number(int(items.size())) : L"AUCUN", 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     if (!has) {
         text(dc, {box.x + 20, box.y + 80, box.w - 40, 100}, L"Aucun événement dans ce pattern", 18, muted,
              FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
@@ -1319,7 +1319,7 @@ void paintListEditDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
         L"×" + number(item.event.ratchet)};
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 52 + knob * 51;
-        fill(dc, {box.x + 14, y, box.w - 28, 43}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 43}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 43}, L"P" + number(5 + knob), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 220, 43}, names[knob], 11, ink);
         text(dc, {box.x + 300, y, 126, 43}, values[knob], 11, accent, FW_SEMIBOLD,
@@ -1343,7 +1343,7 @@ void paintEventsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
     text(dc, {box.x + 14, box.y + 9, 300, 24},
          L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  EVENTS  ·  STEP " + number(step + 1), 12,
          focused ? accent : muted, FW_SEMIBOLD);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     std::wstring eventTitle = present ? L"EVENT ACTIF · " : L"EVENT VIDE · ";
     eventTitle += melodic ? L"PISTE " + number(sequence.melodySourceTrack() + 1) + L" · NOTE " +
                                 noteName(surfaceEventPitch(snapshot, binding, absolute))
@@ -1359,7 +1359,7 @@ void paintEventsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
         timing ? offset : number(event.length) + L" step" + (event.length > 1 ? L"s" : L"")};
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 94 + knob * 45;
-        fill(dc, {box.x + 14, y, box.w - 28, 38}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 38}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 38}, L"P" + number(display * 4 + knob + 1), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 220, 38}, names[knob], 11, ink);
         text(dc, {box.x + 300, y, 126, 38}, values[knob], 10, accent, FW_SEMIBOLD,
@@ -1370,9 +1370,9 @@ void paintEventsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
 
 void activateLoopPointsSoft(int soft) {
     if (soft < 2)
-        setLoopPoint(soft, engine.snapshot().viewBar);
+        setLoopPoint(soft, engine().snapshot().viewBar);
     else if (soft == 2) {
-        engine.setSequenceLoop(0, 0);
+        engine().setSequenceLoop(0, 0);
         markProjectDirty();
     } else
         showSequencerView();
@@ -1414,7 +1414,7 @@ void activateTempoSoft(int display, int soft) {
             turnBarTiming(3, -1);
     } else {
         const std::array<int, 3> changes{-10, -1, 1};
-        engine.setPlaybackTempo(engine.snapshot().playbackTempo() + changes[soft]);
+        engine().setPlaybackTempo(engine().snapshot().playbackTempo() + changes[soft]);
         markProjectDirty();
     }
     return;
@@ -1422,7 +1422,7 @@ void activateTempoSoft(int display, int soft) {
 
 void activateSequencerSoft(int display, int soft) {
     if (display == 0) {
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         const int bars = snapshot.sequences[snapshot.sequence].bars;
         if (!surface.shift && bars <= lab::LegacyBars)
             selectStepBar(soft);
@@ -1441,7 +1441,7 @@ void activateSequencerSoft(int display, int soft) {
     else {
         stepFollow = !stepFollow;
         if (stepFollow)
-            engine.setViewBar(engine.snapshot().playBar);
+            engine().setViewBar(engine().snapshot().playBar);
         status = stepFollow ? L"Step FOLLOW actif — la page suit maintenant le transport."
                             : L"Step FOLLOW coupé — la mesure d'édition reste fixe.";
     }
@@ -1453,13 +1453,13 @@ void paintSequencerGrid(HDC dc, const lab::Snapshot& snapshot) {
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const int bar = snapshot.viewBar;
     const bool melodic = sequence.mode != lab::PerformanceMode::Drum;
-    round(dc, panelBox, panel, RGB(42, 69, 88));
+    round(dc, panelBox, panel, RGB(66, 66, 69));
     const std::wstring pattern = snapshot.sequence < 8 ? std::wstring(1, wchar_t(L'A' + snapshot.sequence))
                                                        : number(snapshot.sequence + 1);
     std::wstring title = L"SEQ " + pattern + L" · " + (melodic ? L"KEYBOARD" : L"DRUM");
     if (recordArmed)
         title += L" · REC " + recordQuantizeName();
-    text(dc, {788, 476, 144, 28}, title, 9, recordArmed ? RGB(255, 95, 90) : ink, FW_SEMIBOLD,
+    text(dc, {788, 476, 144, 28}, title, 9, recordArmed ? carmine : ink, FW_SEMIBOLD,
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     button(dc, sequencerPreviousBarBox(), L"<");
     button(dc, sequencerBarLabelBox(), number(bar + 1) + L"/" + number(sequence.bars));
@@ -1474,8 +1474,8 @@ void paintSequencerGrid(HDC dc, const lab::Snapshot& snapshot) {
         const auto labelBox = sequencerRowLabelBox(row);
         const bool selectedRow = pad == stepTrack;
         if (selectedRow)
-            round(dc, {labelBox.x - 3, labelBox.y - 1, 438, labelBox.h + 2}, RGB(31, 50, 60),
-                  RGB(45, 74, 88));
+            round(dc, {labelBox.x - 3, labelBox.y - 1, 438, labelBox.h + 2}, RGB(49, 49, 52),
+                  RGB(70, 70, 73));
         const auto color = melodic ? accent : programPadColor(snapshot.edits[pad].color);
         text(dc, labelBox, melodic ? noteName(note) : number(pad + 1) + L" " + wide(snapshot.names[pad]), 8,
              color, FW_SEMIBOLD, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -1486,11 +1486,11 @@ void paintSequencerGrid(HDC dc, const lab::Snapshot& snapshot) {
             const auto cell = sequencerCellBox(row, step);
             COLORREF face =
                 active ? color
-                       : ((step / sequence.meter().stepsPerBeat()) % 2 ? RGB(38, 46, 59) : RGB(29, 36, 47));
+                       : ((step / sequence.meter().stepsPerBeat()) % 2 ? RGB(49, 49, 52) : RGB(39, 39, 42));
             if (playVisible && snapshot.step == step && !active)
-                face = RGB(58, 76, 84);
+                face = RGB(75, 75, 78);
             round(dc, cell, face,
-                  playVisible && snapshot.step == step ? ink : (active ? color : RGB(45, 54, 67)));
+                  playVisible && snapshot.step == step ? ink : (active ? color : RGB(56, 56, 59)));
         }
     }
 }
@@ -1513,7 +1513,7 @@ void tapTempo() {
     for (int i = 0; i < count; ++i)
         sum += tempoTapIntervals[i];
     const double bpm = std::round(600000. * count / sum) / 10.;
-    engine.setPlaybackTempo(bpm);
+    engine().setPlaybackTempo(bpm);
     markProjectDirty();
     status = L"TAP · tempo réglé sur " + number(int(std::lround(bpm))) + L" BPM.";
 }

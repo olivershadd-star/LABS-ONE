@@ -19,11 +19,11 @@ Box surfaceEditPadBox(int pad) const {
 }
 
 void showSurfaceKeygroups() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!snapshot.programs[snapshot.program].keyZones)
         return;
     if (snapshot.sequences[snapshot.sequence].mode == lab::PerformanceMode::Drum) {
-        engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
+        engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
         markProjectDirty();
     }
     padMode = 1;
@@ -48,7 +48,7 @@ double keyZoneRatio(const lab::Snapshot& snapshot, int knob) const {
 }
 
 void setKeyZoneRatio(int knob, double ratio) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!snapshot.programs[snapshot.program].keyZones)
         return;
     ratio = std::clamp(ratio, 0., 1.);
@@ -64,7 +64,7 @@ void setKeyZoneRatio(int knob, double ratio) {
         zone.low = std::min(note, zone.high);
     else
         zone.high = std::max(note, zone.low);
-    if (engine.setKeyZone(selected, zone))
+    if (engine().setKeyZone(selected, zone))
         markProjectDirty();
 }
 
@@ -73,7 +73,7 @@ void loadSurfaceLayer(int pad, int layer) {
     if (source.empty())
         return;
     std::string error;
-    if (engine.loadLayer(pad, layer, utf8(source), error)) {
+    if (engine().loadLayer(pad, layer, utf8(source), error)) {
         markProjectDirty();
         status = L"Couche " + number(layer + 1) + L" chargée : " +
                  std::filesystem::path(source).filename().wstring();
@@ -82,7 +82,7 @@ void loadSurfaceLayer(int pad, int layer) {
 }
 
 void showSurfaceProgram(int display, bool editPad = false) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!editPad && snapshot.programs[snapshot.program].keyZones) {
         showSurfaceKeygroups();
         return;
@@ -110,26 +110,26 @@ void showSurfaceProgram(int display, bool editPad = false) {
 }
 
 void showSurfaceColorEditor() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     colorSelection = snapshot.edits[std::clamp(selected, 0, lab::Pads - 1)].color;
     for (int display = 0; display < lab::SurfaceDisplays; ++display)
         surface.bindDisplay(display, lab::DisplayModule::ColorEditor, 0, 0, display);
     surface.focusDisplay(0);
     status =
-        L"Color Editor KICK — choisis une couleur puis un pad ; les modes Empty, Pad Off et Pad On appartiennent au Program actif.";
+        L"Color Editor — choisis une couleur puis un pad ; les modes Empty, Pad Off et Pad On appartiennent au Program actif.";
 }
 
 void applySurfaceColor(int pad) {
     pad = std::clamp(pad, 0, lab::Pads - 1);
     selectPad(pad);
-    engine.setProgramPadColor(pad, colorSelection, colorAllPads);
+    engine().setProgramPadColor(pad, colorSelection, colorAllPads);
     markProjectDirty();
     status = colorAllPads ? L"Color Editor — couleur appliquée aux seize pads."
                           : L"Color Editor — couleur appliquée au pad " + padName(pad) + L".";
 }
 
 void showSurfaceEditOperations() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     editSourcePad = std::clamp(selected, 0, lab::Pads - 1);
     editDestinationPad = editSourcePad < lab::Pads - 1 ? editSourcePad + 1 : 0;
     editPadRole = 0;
@@ -142,7 +142,7 @@ void showSurfaceEditOperations() {
         surface.bindDisplay(display, lab::DisplayModule::EditOperations, 0, 0, display);
     surface.focusDisplay(0);
     status =
-        L"Édition KICK — écran A : Copy/Delete Pad · écran B : Erase Notes par séquence, piste et plage.";
+        L"Édition — écran A : Copy/Delete Pad · écran B : Erase Notes par séquence, piste et plage.";
 }
 
 void toggleEditOperations() {
@@ -162,7 +162,7 @@ void toggleDuplicate() {
         duplicateSourceSequence = -1;
         status = L"Copie de pattern annulée.";
     } else {
-        duplicateSourceSequence = engine.snapshot().sequence;
+        duplicateSourceSequence = engine().snapshot().sequence;
         status = L"Duplicate · choisis le bloc de destination A–H.";
     }
 }
@@ -201,7 +201,7 @@ double editOperationRatio(const lab::Snapshot& snapshot, int display, int knob) 
 
 void setEditOperationRatio(int display, int knob, double ratio) {
     ratio = std::clamp(ratio, 0., 1.);
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (display == 0) {
         if (knob == 0)
             editSourcePad = std::clamp(int(std::lround(ratio * (lab::Pads - 1))), 0, lab::Pads - 1);
@@ -231,17 +231,17 @@ void copyEditPad() {
         status = L"Copy Pad — la source et la destination sont identiques.";
         return;
     }
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!snapshot.paths[editDestinationPad].empty()) {
         const auto question = L"Le pad " + padName(editDestinationPad) +
                               L" contient déjà un son.\n\nLe remplacer par une copie complète du pad " +
                               padName(editSourcePad) + L" ?";
-        if (MessageBoxW(window, question.c_str(), L"Copy Pad KICK", MB_YESNO | MB_ICONWARNING) != IDYES)
+        if (MessageBoxW(window, question.c_str(), L"Copy Pad", MB_YESNO | MB_ICONWARNING) != IDYES)
             return;
     }
     std::string error;
-    if (!engine.copyProgramPad(editSourcePad, editDestinationPad, error)) {
-        MessageBoxW(window, wide(error).c_str(), L"Copy Pad KICK", MB_OK | MB_ICONINFORMATION);
+    if (!engine().copyProgramPad(editSourcePad, editDestinationPad, error)) {
+        MessageBoxW(window, wide(error).c_str(), L"Copy Pad", MB_OK | MB_ICONINFORMATION);
         return;
     }
     markProjectDirty();
@@ -254,9 +254,9 @@ void deleteEditPad() {
     const int pad = editPadRole ? editDestinationPad : editSourcePad;
     const auto question = L"Supprimer le contenu et les réglages du pad " + padName(pad) +
                           L" ?\n\nLes steps du pattern ne seront pas modifiés.";
-    if (MessageBoxW(window, question.c_str(), L"Delete Pad KICK", MB_YESNO | MB_ICONWARNING) != IDYES)
+    if (MessageBoxW(window, question.c_str(), L"Delete Pad", MB_YESNO | MB_ICONWARNING) != IDYES)
         return;
-    if (engine.deleteProgramPad(pad)) {
+    if (engine().deleteProgramPad(pad)) {
         markProjectDirty();
         status = L"Delete Pad — pad " + padName(pad) + L" vidé ; les patterns sont conservés.";
     } else
@@ -265,16 +265,16 @@ void deleteEditPad() {
 }
 
 void eraseEditNotes() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[eraseSequence];
     const bool melodic = sequence.mode != lab::PerformanceMode::Drum;
     std::wstring scope = L"Séquence " + number(eraseSequence + 1) + L" · " +
                          (melodic ? L"notes mélodiques" : L"piste " + number(eraseTrack + 1)) + L"\nPlage " +
                          listEditTimeText(eraseStartStep) + L" à " + listEditTimeText(eraseEndStep) +
                          L"\n\nEffacer ces notes ?";
-    if (MessageBoxW(window, scope.c_str(), L"Erase Notes KICK", MB_YESNO | MB_ICONWARNING) != IDYES)
+    if (MessageBoxW(window, scope.c_str(), L"Erase Notes", MB_YESNO | MB_ICONWARNING) != IDYES)
         return;
-    const int erased = engine.eraseNotes(eraseSequence, eraseTrack, eraseStartStep, eraseEndStep);
+    const int erased = engine().eraseNotes(eraseSequence, eraseTrack, eraseStartStep, eraseEndStep);
     if (erased)
         markProjectDirty();
     status =
@@ -303,7 +303,7 @@ double surfaceColorRatio(const lab::Snapshot& snapshot, int display, int knob) c
 
 void setSurfaceColorRatio(int display, int knob, double ratio) {
     ratio = std::clamp(ratio, 0., 1.);
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     auto info = snapshot.programs[snapshot.program];
     if (display == 0) {
         if (knob == 0) {
@@ -333,7 +333,7 @@ void setSurfaceColorRatio(int display, int knob, double ratio) {
         } else
             return;
     }
-    engine.setProgramColorModes(info.emptyPadColor, info.padOffColor, info.padOnColor);
+    engine().setProgramColorModes(info.emptyPadColor, info.padOffColor, info.padOnColor);
     markProjectDirty();
 }
 
@@ -446,7 +446,7 @@ void setSurfaceProgramRatio(int display, int knob, double ratio) {
             edit.warp = ratio >= .5;
         else {
             if (knob == 2 && clips) {
-                engine.setClipLaunchDivision(ClipLaunchDivisions[int(std::lround(ratio * 3))]);
+                engine().setClipLaunchDivision(ClipLaunchDivisions[int(std::lround(ratio * 3))]);
                 markProjectDirty();
             }
             return;
@@ -468,11 +468,11 @@ void setSurfaceProgramRatio(int display, int knob, double ratio) {
         if (knob == 0)
             binding.slot = std::clamp(int(std::lround(ratio * (lab::PadLayers - 1))), 0, lab::PadLayers - 1);
         else if (knob == 1)
-            engine.setLayerVelocityRange(pad, layer, 1 + int(std::lround(ratio * 126)), item.velocityEnd);
+            engine().setLayerVelocityRange(pad, layer, 1 + int(std::lround(ratio * 126)), item.velocityEnd);
         else if (knob == 2)
-            engine.setLayerVelocityRange(pad, layer, item.velocityStart, 1 + int(std::lround(ratio * 126)));
+            engine().setLayerVelocityRange(pad, layer, item.velocityStart, 1 + int(std::lround(ratio * 126)));
         else
-            engine.setLayerReverse(pad, layer, ratio >= .5);
+            engine().setLayerReverse(pad, layer, ratio >= .5);
         markProjectDirty();
         return;
     } else if (binding.page == 5) {
@@ -513,7 +513,7 @@ void setSurfaceProgramRatio(int display, int knob, double ratio) {
         else
             edit.filterDepth = ratio * 2. - 1.;
     }
-    engine.setEdit(pad, edit, workspaceProgram());
+    engine().setEdit(pad, edit, workspaceProgram());
     markProjectDirty();
 }
 
@@ -665,14 +665,14 @@ std::wstring surfaceProgramParameterValue(const lab::PadEdit& edit, int page, in
 }
 
 void turnKeygroupsKnob(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const double step = knob == 0 ? 1. / (lab::Pads - 1) : 1. / 127.;
     setKeyZoneRatio(knob, keyZoneRatio(snapshot, knob) + delta * step);
     return;
 }
 
 void turnColorEditorKnob(int display, int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     double step = 1.;
     if (display == 0 && knob == 0)
         step = 1. / (lab::PadColors - 1);
@@ -687,7 +687,7 @@ void turnColorEditorKnob(int display, int knob, int delta) {
 }
 
 void turnEditOperationsKnob(int display, int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     double step = 1.;
     if (display == 0 && (knob == 0 || knob == 1))
         step = 1. / (lab::Pads - 1);
@@ -704,7 +704,7 @@ void turnEditOperationsKnob(int display, int knob, int delta) {
 }
 
 void turnSampleKnob(int display, int knob, int delta, lab::DisplayBinding& binding) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int pad = std::clamp(binding.pad, 0, lab::Pads - 1);
     const auto& program = snapshot.programs[snapshot.program];
     double ratio = surfaceProgramRatio(snapshot.edits[pad], binding.page, knob, program), step = .01;
@@ -762,9 +762,9 @@ void moveEditOperationsMenu(int dx, int dy) {
 }
 
 void activateKeygroupsMenu() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (snapshot.programs[snapshot.program].keyZones)
-        engine.trigger(selected);
+        engine().trigger(selected);
     return;
 }
 
@@ -796,7 +796,7 @@ bool clickPadOverviewDisplay(int x, int y, int& display) {
 }
 
 bool clickKeygroupsDisplay(int x, int y, bool right, int& display) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!snapshot.programs[snapshot.program].keyZones)
         return true;
     if (surfacePagePreviousBox(display).contains(x, y)) {
@@ -812,7 +812,7 @@ bool clickKeygroupsDisplay(int x, int y, bool right, int& display) {
         if (surfaceDisplayItemBox(display, local).contains(x, y)) {
             selectKeyZone(first + local);
             if (right)
-                engine.trigger(selected);
+                engine().trigger(selected);
             break;
         }
     return true;
@@ -847,7 +847,7 @@ bool clickSampleDisplay(int x, int y, bool right, int& display, lab::DisplayBind
         if (right && binding.page == 4)
             loadSurfaceLayer(binding.pad, std::clamp(binding.slot, 0, lab::PadLayers - 1));
         else
-            engine.trigger(binding.pad);
+            engine().trigger(binding.pad);
         return true;
     }
     return true;
@@ -891,7 +891,7 @@ void paintKeygroupsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, B
         if (current)
             round(dc, b, accent, accent);
         else
-            fill(dc, b, local % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, b, local % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {b.x + 9, b.y + 3, b.w - 18, 18},
              number(index + 1) + L"  " + (sample == layers.end() ? L"Vide" : wide(sample->name)), 10,
              current ? bg : ink, FW_SEMIBOLD, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -916,7 +916,7 @@ void paintSampleDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
          muted, FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     button(dc, surfacePagePreviousBox(display), L"<");
     button(dc, surfacePageNextBox(display), L">");
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const int layerIndex = std::clamp(binding.slot, 0, lab::PadLayers - 1);
     const auto& layer = snapshot.layers[pad][layerIndex];
     button(dc, surfaceProgramAuditionBox(display),
@@ -926,7 +926,7 @@ void paintSampleDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
     const auto& program = snapshot.programs[snapshot.program];
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 94 + knob * 45;
-        fill(dc, {box.x + 14, y, box.w - 28, 38}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 38}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 38}, L"P" + number(display * 4 + knob + 1), 10, accent, FW_SEMIBOLD);
         const auto name = binding.page == 2 && knob == 2 && program.type == lab::ProgramType::Clip
                               ? L"Quantification lancement"
@@ -947,12 +947,12 @@ void paintColorEditorDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
              FW_SEMIBOLD);
         text(dc, {box.x + 304, box.y + 9, 136, 24}, L"PROGRAM " + number(snapshot.program + 1), 9, muted,
              FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
         for (int color = 0; color < lab::PadColors; ++color) {
             const auto b = surfaceColorBox(color);
             round(dc, b, programPadColor(color),
                   color == colorSelection ? RGB(255, 255, 255) : programPadColor(color));
-            text(dc, b, number(color + 1), 10, color < 12 || color >= 15 ? RGB(20, 25, 32) : RGB(25, 31, 40),
+            text(dc, b, number(color + 1), 10, color < 12 || color >= 15 ? RGB(28, 28, 31) : RGB(34, 34, 37),
                  FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         const std::wstring empty = info.emptyPadColor == lab::EmptyPadColorMode::Dim ? L"DIM" : L"OFF",
@@ -967,16 +967,16 @@ void paintColorEditorDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
          FW_SEMIBOLD);
     text(dc, {box.x + 304, box.y + 9, 136, 24}, L"PAD " + padName(selected), 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int pad = 0; pad < lab::Pads; ++pad) {
         const auto b = surfaceColorPadBox(pad);
         const auto color = programPadColor(snapshot.edits[pad].color);
         round(dc, b, color, pad == selected ? RGB(255, 255, 255) : color);
         text(dc, {b.x + 6, b.y + 3, b.w - 12, 18},
-             padName(pad) + L"  C" + number(snapshot.edits[pad].color + 1), 9, RGB(20, 25, 32), FW_SEMIBOLD,
+             padName(pad) + L"  C" + number(snapshot.edits[pad].color + 1), 9, RGB(28, 28, 31), FW_SEMIBOLD,
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         text(dc, {b.x + 6, b.y + 22, b.w - 12, 16},
-             snapshot.paths[pad].empty() ? L"EMPTY" : wide(snapshot.names[pad]), 7, RGB(35, 42, 50),
+             snapshot.paths[pad].empty() ? L"EMPTY" : wide(snapshot.names[pad]), 7, RGB(44, 44, 47),
              FW_NORMAL, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     const std::wstring on = info.padOnColor == lab::PadOnColorMode::Off        ? L"OFF"
@@ -993,19 +993,19 @@ void paintEditOperationsDisplay(HDC dc, int display, const lab::Snapshot& snapsh
              focused ? accent : muted, FW_SEMIBOLD);
         text(dc, {box.x + 304, box.y + 9, 136, 24}, L"PROGRAM " + number(snapshot.program + 1), 9, muted,
              FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+        fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
         for (int pad = 0; pad < lab::Pads; ++pad) {
             const auto b = surfaceEditPadBox(pad);
             const bool source = pad == editSourcePad, destination = pad == editDestinationPad,
                        active = pad == (editPadRole ? editDestinationPad : editSourcePad);
             auto fillColor = active ? accent
-                                    : (source        ? RGB(38, 76, 85)
-                                       : destination ? RGB(89, 54, 34)
-                                                     : RGB(18, 31, 35));
+                                    : (source        ? RGB(69, 69, 72)
+                                       : destination ? goldShade
+                                                     : RGB(31, 31, 34));
             round(dc, b, fillColor,
                   active ? RGB(255, 255, 255)
                          : (source        ? accent
-                            : destination ? RGB(241, 148, 88)
+                            : destination ? gold
                                           : line));
             text(dc, {b.x + 5, b.y + 2, b.w - 10, 18},
                  padName(pad) + (source ? L"  SRC" : L"") + (destination ? L"  DST" : L""), 8,
@@ -1031,10 +1031,10 @@ void paintEditOperationsDisplay(HDC dc, int display, const lab::Snapshot& snapsh
          FW_SEMIBOLD);
     text(dc, {box.x + 304, box.y + 9, 136, 24}, performanceModeName(sequence.mode), 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 52 + knob * 51;
-        fill(dc, {box.x + 14, y, box.w - 28, 43}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 43}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 43}, L"P" + number(5 + knob), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 180, 43}, names[knob], 11, ink);
         text(dc, {box.x + 248, y, 178, 43}, values[knob], 10, accent, FW_SEMIBOLD,
@@ -1051,7 +1051,7 @@ void activateKeygroupsSoft(int soft) {
         showSurfacePrograms();
         return;
     }
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (!snapshot.programs[snapshot.program].keyZones) {
         status = L"Ouvre un Program Keygroup.";
         return;
@@ -1061,7 +1061,7 @@ void activateKeygroupsSoft(int soft) {
     else if (soft == 1)
         showSurfaceBrowser(1);
     else
-        engine.trigger(selected);
+        engine().trigger(selected);
     return;
 }
 
@@ -1080,7 +1080,7 @@ void activateSampleSoft(int display, int soft) {
 }
 
 void activateColorEditorSoft(int display, int soft) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (display == 0) {
         if (soft == 0)
             turnSurfaceQLink(0, 0, 1);
@@ -1101,10 +1101,10 @@ void activateColorEditorSoft(int display, int soft) {
         } else if (soft == 2)
             applySurfaceColor(selected);
         else {
-            engine.resetProgramPadColors();
+            engine().resetProgramPadColors();
             colorSelection = 3;
             markProjectDirty();
-            status = L"Color Editor — couleur KICK par défaut appliquée aux seize pads.";
+            status = L"Color Editor — couleur par défaut appliquée aux seize pads.";
         }
     }
     return;
@@ -1123,7 +1123,7 @@ void activateEditOperationsSoft(int display, int soft) {
         else
             deleteEditPad();
     } else {
-        auto snapshot = engine.snapshot();
+        auto snapshot = engine().snapshot();
         if (soft == 0) {
             eraseSequence = snapshot.sequence;
             eraseTrack = stepTrack;

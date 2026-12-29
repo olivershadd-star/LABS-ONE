@@ -7,15 +7,15 @@ void enterKeyboardMode() {
         chooseRoutingNotesTrack();
         return;
     }
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     padMode = 1;
     if (sequence.editMelodyTrack < 0) {
         selectTrack(selected);
-        engine.setTrackProgram(stepTrack, lab::ProgramType::Keygroup);
-        engine.setMelodicSourcePad(selected);
+        engine().setTrackProgram(stepTrack, lab::ProgramType::Keygroup);
+        engine().setMelodicSourcePad(selected);
     }
-    engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
+    engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
     markProjectDirty();
     status = sequence.editMelodyTrack < 0
                  ? L"Keyboard · joue une hauteur, puis ouvre STEP pour la placer."
@@ -25,12 +25,12 @@ void enterKeyboardMode() {
 void showSurfacePadPerform(int display) {
     display = std::clamp(display, 0, 1);
     padMode = 1;
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const bool changed = sequence.sourcePad != selected || sequence.mode == lab::PerformanceMode::Drum;
-    engine.setMelodicSourcePad(selected);
+    engine().setMelodicSourcePad(selected);
     if (sequence.mode == lab::PerformanceMode::Drum)
-        engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
+        engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
     surface.bindDisplay(display, lab::DisplayModule::PadPerform, selected);
     surface.focusDisplay(display);
     if (changed)
@@ -39,14 +39,14 @@ void showSurfacePadPerform(int display) {
 }
 
 void showSurfaceChords(int display) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (snapshot.sequences[snapshot.sequence].mode == lab::PerformanceMode::Drum) {
-        engine.setMelodicSourcePad(selected);
-        engine.setPerformanceMode(lab::PerformanceMode::Major);
+        engine().setMelodicSourcePad(selected);
+        engine().setPerformanceMode(lab::PerformanceMode::Major);
         markProjectDirty();
     }
     if (padMode != 2)
-        engine.setNoteRepeat(false);
+        engine().setNoteRepeat(false);
     padMode = 2;
     sequencerView = false;
     surface.bindDisplay(display, lab::DisplayModule::Chords);
@@ -71,7 +71,7 @@ double chordRatio(const lab::SequenceData& sequence, int knob) const {
 }
 
 void setChordRatio(int knob, double ratio) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     auto settings = sequence.chords;
     ratio = std::clamp(ratio, 0., 1.);
@@ -86,9 +86,9 @@ void setChordRatio(int knob, double ratio) {
         settings.bank = bank;
     } else if (freeChordBank(sequence)) {
         if (knob == 1)
-            engine.setRootNote(int(std::lround(ratio * 101)));
+            engine().setRootNote(int(std::lround(ratio * 101)));
         else if (knob == 2)
-            engine.setPerformanceMode(ratio >= .5 ? lab::PerformanceMode::Minor
+            engine().setPerformanceMode(ratio >= .5 ? lab::PerformanceMode::Minor
                                                   : lab::PerformanceMode::Major);
         else
             return;
@@ -98,7 +98,7 @@ void setChordRatio(int knob, double ratio) {
         settings.minor = ratio >= .5;
     else
         settings.sevenths = ratio >= .5;
-    engine.setChordSettings(settings);
+    engine().setChordSettings(settings);
     markProjectDirty();
 }
 
@@ -202,14 +202,14 @@ void runSamplerAction(int action) {
         return;
     }
     std::string error;
-    const auto file = engine.saveInputCapture(waveInput.data(), waveInput.channelCount(),
+    const auto file = engine().saveInputCapture(waveInput.data(), waveInput.channelCount(),
                                               (library / L"Enregistrements").u8string(), error);
     if (file.empty()) {
         status = wide(error);
         return;
     }
     if (action == 3) {
-        if (!engine.load(selected, file, error, true)) {
+        if (!engine().load(selected, file, error, true)) {
             status = wide(error);
             return;
         }
@@ -227,14 +227,14 @@ void showLooper() {
 
 void runLooperAction(int action) {
     using Capture = lab::LoopCaptureState;
-    const auto info = engine.loopCaptureInfo();
+    const auto info = engine().loopCaptureInfo();
     if (action == 0 || action == 1) {
         if (info.state == Capture::Ready && action == 0 &&
             MessageBoxW(window, L"Remplacer la prise en mémoire ?", L"Looper",
                         MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
             return;
         if (info.state == Capture::Armed || info.state == Capture::Recording) {
-            engine.cancelLoopCapture();
+            engine().cancelLoopCapture();
             status = L"Capture annulée.";
             return;
         }
@@ -243,19 +243,19 @@ void runLooperAction(int action) {
             return;
         }
         std::string error;
-        if (!engine.armLoopCapture(looperBars, action == 1, error)) {
+        if (!engine().armLoopCapture(looperBars, action == 1, error)) {
             status = wide(error);
             return;
         }
-        if (!engine.snapshot().playing)
-            engine.setPlaying(true);
+        if (!engine().snapshot().playing)
+            engine().setPlaying(true);
         status = L"Capture armée pour le prochain début de mesure.";
     } else if (action == 2) {
         looperReverse = !looperReverse;
     } else {
         std::string error;
         const auto file =
-            engine.saveLoopCapture((library / L"Enregistrements").u8string(), looperReverse, error);
+            engine().saveLoopCapture((library / L"Enregistrements").u8string(), looperReverse, error);
         if (file.empty()) {
             status = wide(error);
             return;
@@ -274,26 +274,26 @@ bool isSurfacePerformancePage(lab::DisplayModule module) const {
 
 void setSwingKnob(int knob, double ratio) {
     if (knob == 0) {
-        engine.setSequenceSwing(50 + int(std::lround(ratio * 25)));
+        engine().setSequenceSwing(50 + int(std::lround(ratio * 25)));
         markProjectDirty();
     }
     return;
 }
 
 void setPadPerformKnob(int knob, double ratio) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     if (knob == 0)
-        engine.setPerformanceMode(lab::PerformanceMode(std::clamp(int(std::lround(ratio * 3)), 0, 3)));
+        engine().setPerformanceMode(lab::PerformanceMode(std::clamp(int(std::lround(ratio * 3)), 0, 3)));
     else if (knob == 1) {
         const int source = std::clamp(int(std::lround(ratio * 15)), 0, 15);
         if (snapshot.sequences[snapshot.sequence].editMelodyTrack >= 0)
-            engine.selectMelodyTrack(source);
+            engine().selectMelodyTrack(source);
         else
-            engine.setMelodicSourcePad(source);
+            engine().setMelodicSourcePad(source);
     } else if (knob == 2)
-        engine.setRootNote(24 + std::clamp(int(std::lround(ratio * 60)), 0, 60));
+        engine().setRootNote(24 + std::clamp(int(std::lround(ratio * 60)), 0, 60));
     else
-        engine.setViewBar(
+        engine().setViewBar(
             std::clamp(int(std::lround(ratio * (snapshot.sequences[snapshot.sequence].bars - 1))), 0,
                        snapshot.sequences[snapshot.sequence].bars - 1));
     if (knob < 3)
@@ -303,8 +303,8 @@ void setPadPerformKnob(int knob, double ratio) {
 
 void turnSwingKnob(int knob, int delta) {
     if (knob == 0) {
-        const auto snapshot = engine.snapshot();
-        engine.setSequenceSwing(snapshot.sequences[snapshot.sequence].swing + delta);
+        const auto snapshot = engine().snapshot();
+        engine().setSequenceSwing(snapshot.sequences[snapshot.sequence].swing + delta);
         markProjectDirty();
     }
     return;
@@ -312,13 +312,13 @@ void turnSwingKnob(int knob, int delta) {
 
 void turnNoteRepeatKnob(int knob, int delta) {
     if (knob == 0)
-        engine.setRepeatDivision(delta > 0 ? engine.snapshot().repeatDivision * 2
-                                           : std::max(4, engine.snapshot().repeatDivision / 2));
+        engine().setRepeatDivision(delta > 0 ? engine().snapshot().repeatDivision * 2
+                                           : std::max(4, engine().snapshot().repeatDivision / 2));
     return;
 }
 
 void turnChordsKnob(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const double step = knob == 0 ? .5 : knob == 1 ? 1. / (freeChordBank(sequence) ? 101. : 72.) : 1.;
     setChordRatio(knob, chordRatio(sequence, knob) + delta * step);
@@ -326,21 +326,21 @@ void turnChordsKnob(int knob, int delta) {
 }
 
 void turnPadPerformKnob(int knob, int delta) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     if (knob == 0)
-        engine.setPerformanceMode(
+        engine().setPerformanceMode(
             lab::PerformanceMode(std::clamp(int(sequence.mode) + (delta > 0 ? 1 : -1), 0, 3)));
     else if (knob == 1) {
         const int source = std::clamp(sequence.melodySourceTrack() + (delta > 0 ? 1 : -1), 0, 15);
         if (sequence.editMelodyTrack >= 0)
-            engine.selectMelodyTrack(source);
+            engine().selectMelodyTrack(source);
         else
-            engine.setMelodicSourcePad(source);
+            engine().setMelodicSourcePad(source);
     } else if (knob == 2)
-        engine.setRootNote(sequence.rootNote + (delta > 0 ? 1 : -1));
+        engine().setRootNote(sequence.rootNote + (delta > 0 ? 1 : -1));
     else
-        engine.setViewBar(snapshot.viewBar + (delta > 0 ? 1 : -1));
+        engine().setViewBar(snapshot.viewBar + (delta > 0 ? 1 : -1));
     if (knob < 3)
         markProjectDirty();
     return;
@@ -403,8 +403,8 @@ void paintPerformancePageDisplay(HDC dc, const lab::Snapshot& snapshot, Box& box
         third = L"P3 · NIVEAU " + decimal(met.level * 100, 0) + L" %     P4 · DÉCOMPTE " +
                 number(met.countInBars) + L" mesure(s)";
     } else if (binding.module == lab::DisplayModule::Looper) {
-        const auto capture = engine.loopCaptureInfo();
-        title = L"LOOPER · SORTIE KICK";
+        const auto capture = engine().loopCaptureInfo();
+        title = L"LOOPER · SORTIE";
         const std::array<const wchar_t*, 4> states = {L"PRÊT", L"ATTENTE DU DÉBUT DE MESURE",
                                                       L"ENREGISTREMENT", L"PRISE DISPONIBLE"};
         first = states[int(capture.state)];
@@ -452,7 +452,7 @@ void paintChordsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
         minor ? L"Mineure naturelle" : L"Majeure", !free && settings.sevenths ? L"Septième" : L"Triade"};
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 48 + knob * 50;
-        fill(dc, {box.x + 14, y, box.w - 28, 42}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 42}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 42}, L"P" + number(display * 4 + knob + 1), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 175, 42}, labels[knob], 10, muted);
         text(dc, {box.x + 252, y, 262, 42}, values[knob], 11, ink, FW_SEMIBOLD,
@@ -472,7 +472,7 @@ void paintPadPerformDisplay(HDC dc, int display, const lab::Snapshot& snapshot, 
     text(dc, {box.x + 14, box.y + 9, 360, 24},
          L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  PAD NOTES / KEYGROUP", 12,
          focused ? accent : muted, FW_SEMIBOLD);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const std::array<std::wstring, 4> labels = {
         L"Type", sequence.editMelodyTrack >= 0 ? L"Piste notes" : L"Sample source", L"Note racine",
         L"Mesure affichée"};
@@ -484,7 +484,7 @@ void paintPadPerformDisplay(HDC dc, int display, const lab::Snapshot& snapshot, 
         noteName(sequence.rootNote), number(snapshot.viewBar + 1) + L" / " + number(sequence.bars)};
     for (int knob = 0; knob < 4; ++knob) {
         const int y = box.y + 48 + knob * 55;
-        fill(dc, {box.x + 14, y, box.w - 28, 46}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 46}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 46}, L"P" + number(display * 4 + knob + 1), 10, accent, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 144, 46}, labels[knob], 10, muted);
         text(dc, {box.x + 210, y, 216, 46}, values[knob], 11, ink, FW_SEMIBOLD,
@@ -516,7 +516,7 @@ void activatePadPerformSoft(int display, int soft) {
 void activateLooperSoft(int soft) {
     if (surface.shift && soft < 2) {
         const bool redo = soft == 1;
-        const bool changed = engine.stepLoopHistory(redo);
+        const bool changed = engine().stepLoopHistory(redo);
         status = changed ? (redo ? L"Prise rétablie." : L"Prise annulée.")
                          : (redo ? L"Aucune prise à rétablir." : L"Aucune prise à annuler.");
     } else
@@ -525,8 +525,8 @@ void activateLooperSoft(int soft) {
 }
 
 void openNoteRepeat() {
-    const auto snapshot = engine.snapshot();
-    engine.setNoteRepeat(!snapshot.noteRepeat, melodicPadMode());
+    const auto snapshot = engine().snapshot();
+    engine().setNoteRepeat(!snapshot.noteRepeat, melodicPadMode());
     openPerformancePage(lab::DisplayModule::NoteRepeat);
     status = L"NOTE REPEAT / ARP · choisis 1/4, 1/8, 1/16 ou 1/32, puis maintiens un pad ou une touche.";
 }

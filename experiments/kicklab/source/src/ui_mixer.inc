@@ -20,7 +20,7 @@ int routingPopup(HMENU menu) {
 }
 
 void chooseRoutingProgram() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int track = snapshot.selectedTrack;
     const auto& route = snapshot.sequences[snapshot.sequence].tracks[track];
     HMENU menu = CreatePopupMenu();
@@ -35,15 +35,15 @@ void chooseRoutingProgram() {
     if (!choice)
         return;
     auto current = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*current);
+    engine().snapshotInto(*current);
     if (current->sequence != snapshot.sequence)
         return;
-    if (engine.assignTrackProgram(track, choice - 2, route.sourcePad))
+    if (engine().assignTrackProgram(track, choice - 2, route.sourcePad))
         markProjectDirty();
 }
 
 void chooseRoutingPad() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int track = snapshot.selectedTrack;
     const auto& route = snapshot.sequences[snapshot.sequence].tracks[track];
     if (route.programOverride < 0) {
@@ -59,10 +59,10 @@ void chooseRoutingPad() {
     if (!choice)
         return;
     auto current = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*current);
+    engine().snapshotInto(*current);
     if (current->sequence != snapshot.sequence)
         return;
-    if (engine.assignTrackProgram(track, route.programOverride, choice - 1))
+    if (engine().assignTrackProgram(track, route.programOverride, choice - 1))
         markProjectDirty();
 }
 
@@ -84,33 +84,33 @@ double routingRatio(const lab::Snapshot& snapshot, int display, int knob) const 
 
 void setRoutingRatio(int display, int knob, double ratio) {
     ratio = std::clamp(ratio, 0., 1.);
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (display == 0)
-        engine.setTrackSend(snapshot.selectedTrack, knob, ratio);
+        engine().setTrackSend(snapshot.selectedTrack, knob, ratio);
     else if (knob == 0) {
         routingBus = int(std::lround(ratio * (lab::SendBuses - 1)));
         routingParameter = 0;
         return;
     } else if (knob == 1)
-        engine.setReturnLevel(routingBus, ratio);
+        engine().setReturnLevel(routingBus, ratio);
     else if (knob == 2) {
         const int count = lab::insertParameterCount(snapshot.returns[routingBus].inserts[routingSlot].effect);
         routingParameter = int(std::lround(ratio * std::max(0, count - 1)));
         return;
     } else
-        engine.setReturnParameter(routingBus, currentRoutingParameter(snapshot), ratio, routingSlot);
+        engine().setReturnParameter(routingBus, currentRoutingParameter(snapshot), ratio, routingSlot);
     markProjectDirty();
 }
 
 void chooseRoutingNotesTrack(bool legacy = false) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const int track =
         legacy || sequence.editMelodyTrack == snapshot.selectedTrack ? -1 : snapshot.selectedTrack;
-    if (!engine.selectMelodyTrack(track))
+    if (!engine().selectMelodyTrack(track))
         return;
     if (sequence.mode == lab::PerformanceMode::Drum)
-        engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
+        engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
     padMode = 1;
     markProjectDirty();
     status = track < 0 ? L"Keyboard · mélodie du pattern."
@@ -123,18 +123,18 @@ void selectReturnInsert(int slot) {
 }
 
 void toggleReturnBypass() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& insert = snapshot.returns[routingBus].inserts[routingSlot];
     if (insert.effect == lab::InsertEffect::None)
         return;
-    engine.setReturnBypass(routingBus, routingSlot, !insert.bypass);
+    engine().setReturnBypass(routingBus, routingSlot, !insert.bypass);
     markProjectDirty();
 }
 
 void routingSoft(int display, int soft) {
     if (display == 0) {
         if (soft < 2) {
-            const auto snapshot = engine.snapshot();
+            const auto snapshot = engine().snapshot();
             selectTrack(std::clamp(snapshot.selectedTrack + (soft ? 1 : -1), 0, lab::Pads - 1));
         } else if (surface.shift)
             chooseRoutingNotesTrack(soft == 2);
@@ -154,7 +154,7 @@ void routingSoft(int display, int soft) {
         const int choice = chooseInsertEffect();
         if (choice < 0)
             return;
-        engine.setReturnEffect(routingBus, lab::InsertEffect(choice), routingSlot);
+        engine().setReturnEffect(routingBus, lab::InsertEffect(choice), routingSlot);
         routingParameter = 0;
         markProjectDirty();
     } else if (surface.shift) {
@@ -194,28 +194,28 @@ void showSurfaceMixer(int bank = -1) {
     for (int display = 0; display < lab::SurfaceDisplays; ++display)
         surface.bindDisplay(display, lab::DisplayModule::Mixer, 0, 0, mixerBank);
     surface.focusDisplay(stepTrack % 8 / 4);
-    status = L"Track Mixer KICK — page " + number(mixerBank + 1) + L" : pistes " + number(mixerBank * 8 + 1) +
+    status = L"Mixeur de la piste — page " + number(mixerBank + 1) + L" : pistes " + number(mixerBank * 8 + 1) +
              L" à " + number(mixerBank * 8 + 8) + L".";
 }
 
 void toggleTrackMute(int track) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& t = snapshot.sequences[snapshot.sequence].tracks[std::clamp(track, 0, lab::Pads - 1)];
-    engine.setTrackMute(track, !t.mute);
+    engine().setTrackMute(track, !t.mute);
     markProjectDirty();
 }
 
 void toggleTrackSolo(int track) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& t = snapshot.sequences[snapshot.sequence].tracks[std::clamp(track, 0, lab::Pads - 1)];
-    engine.setTrackSolo(track, !t.solo);
+    engine().setTrackSolo(track, !t.solo);
     markProjectDirty();
 }
 
 void toggleTrackArm(int track) {
-    auto snapshot = engine.snapshot();
+    auto snapshot = engine().snapshot();
     const auto& t = snapshot.sequences[snapshot.sequence].tracks[std::clamp(track, 0, lab::Pads - 1)];
-    engine.setTrackArmed(track, !t.armed);
+    engine().setTrackArmed(track, !t.armed);
     markProjectDirty();
 }
 
@@ -224,7 +224,7 @@ void showSurfaceTrackMute() {
         surface.bindDisplay(display, lab::DisplayModule::TrackMute, 0, 0, display);
     surface.focusDisplay(stepTrack / 8);
     status =
-        L"Track Mute KICK — pads/clic : mute · Shift + pad : solo · encodeur : sélectionner · Enter : mute.";
+        L"Track Mute — pads/clic : mute · Shift + pad : solo · encodeur : sélectionner · Enter : mute.";
 }
 
 int padMixerPadFor(int display, int control) const {
@@ -237,7 +237,7 @@ void showSurfacePadMixer(int bank = -1) {
     for (int display = 0; display < lab::SurfaceDisplays; ++display)
         surface.bindDisplay(display, lab::DisplayModule::PadMixer, 0, 0, padMixerBank);
     surface.focusDisplay((selected % 8) / 4);
-    status = L"Pad Mixer KICK — Program actif, page " + number(padMixerBank + 1) +
+    status = L"Pad Mixer — Program actif, page " + number(padMixerBank + 1) +
              L" : P1–P4 règlent Level ou Pan ; clic droit mute le pad.";
 }
 
@@ -246,11 +246,11 @@ void showSurfacePadMute() {
         surface.bindDisplay(display, lab::DisplayModule::PadMute, 0, 0, display);
     surface.focusDisplay(selected / 8);
     status =
-        L"Pad Mutes KICK — pads/clic : mute du son dans le Program actif ; les pads d'un même Choke Group suivent ensemble.";
+        L"Pad Mutes — pads/clic : mute du son dans le Program actif ; les pads d'un même Choke Group suivent ensemble.";
 }
 
 void toggleProgramPadMute(int pad) {
-    engine.togglePadMute(std::clamp(pad, 0, lab::Pads - 1));
+    engine().togglePadMute(std::clamp(pad, 0, lab::Pads - 1));
     markProjectDirty();
 }
 
@@ -265,7 +265,7 @@ void openVolume(bool velocity) {
 
 void setVolumeKnob(int knob, double ratio) {
     if (knob == 0) {
-        engine.setVolume(ratio);
+        engine().setVolume(ratio);
         markProjectDirty();
     }
     return;
@@ -274,9 +274,9 @@ void setVolumeKnob(int knob, double ratio) {
 void setMixerKnob(int display, int knob, double ratio) {
     const int track = mixerTrackFor(display, knob);
     if (mixerParameter == 0)
-        engine.setTrackLevel(track, std::round(ratio * 100.) / 100., selectedSequence());
+        engine().setTrackLevel(track, std::round(ratio * 100.) / 100., selectedSequence());
     else
-        engine.setTrackPan(track, ratio * 2. - 1., selectedSequence());
+        engine().setTrackPan(track, ratio * 2. - 1., selectedSequence());
     markProjectDirty();
     writeTrackAutomationPoint(track);
     return;
@@ -285,26 +285,26 @@ void setMixerKnob(int display, int knob, double ratio) {
 void setPadMixerKnob(int display, int knob, double ratio) {
     const int pad = padMixerPadFor(display, knob);
     if (padMixerParameter == 0)
-        engine.setPadLevel(pad, ratio * 2.);
+        engine().setPadLevel(pad, ratio * 2.);
     else
-        engine.setPadPan(pad, ratio * 2. - 1.);
+        engine().setPadPan(pad, ratio * 2. - 1.);
     markProjectDirty();
     return;
 }
 
 void turnPadMixerKnob(int display, int knob, int delta) {
     const int pad = padMixerPadFor(display, knob);
-    const auto edit = engine.padEdit(pad);
+    const auto edit = engine().padEdit(pad);
     if (padMixerParameter == 0)
-        engine.setPadLevel(pad, (std::round(edit.gain * 100.) + delta) / 100.);
+        engine().setPadLevel(pad, (std::round(edit.gain * 100.) + delta) / 100.);
     else
-        engine.setPadPan(pad, (std::round(edit.pan * 100.) + delta) / 100.);
+        engine().setPadPan(pad, (std::round(edit.pan * 100.) + delta) / 100.);
     markProjectDirty();
     return;
 }
 
 void turnRoutingKnob(int display, int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     double step = .01;
     if (display == 1 && knob == 0)
         step = 1. / (lab::SendBuses - 1);
@@ -322,9 +322,9 @@ void turnMixerKnob(int display, int knob, int delta) {
     const auto snapshot = workspaceSnapshot();
     const auto data = snapshot.sequences[snapshot.sequence].tracks[track];
     if (mixerParameter == 0)
-        engine.setTrackLevel(track, (std::round(data.level * 100.) + delta) / 100., selectedSequence());
+        engine().setTrackLevel(track, (std::round(data.level * 100.) + delta) / 100., selectedSequence());
     else
-        engine.setTrackPan(track, (std::round(data.pan * 100.) + delta) / 100., selectedSequence());
+        engine().setTrackPan(track, (std::round(data.pan * 100.) + delta) / 100., selectedSequence());
     markProjectDirty();
     writeTrackAutomationPoint(track);
     return;
@@ -440,10 +440,10 @@ void activateMixerCommand(int index) {
     else if (index == 5)
         selectStepTrack(stepTrack + 1);
     else if (index == 6) {
-        engine.setTrackLevel(stepTrack, 1);
+        engine().setTrackLevel(stepTrack, 1);
         markProjectDirty();
     } else if (index == 7) {
-        engine.setTrackPan(stepTrack, 0);
+        engine().setTrackPan(stepTrack, 0);
         markProjectDirty();
     } else if (index == 8)
         toggleTrackMute(stepTrack);
@@ -454,10 +454,10 @@ void activateMixerCommand(int index) {
     else if (index == 11)
         showSurfacePadMixer(padMixerBank);
     else if (index == 12) {
-        engine.resetMeters();
+        engine().resetMeters();
         status = L"Crêtes réinitialisées.";
     } else if (index == 13) {
-        engine.setVolume(1);
+        engine().setVolume(1);
         markProjectDirty();
     } else if (index == 14)
         showSurfaceProgram(surface.focusedDisplay);
@@ -487,19 +487,19 @@ void paintTrackMuteDisplay(HDC dc, int display, const lab::Snapshot& snapshot, B
     text(dc, {box.x + 316, box.y + 9, 124, 24},
          L"PISTES " + number(display * 8 + 1) + L"–" + number(display * 8 + 8), 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int local = 0; local < 8; ++local) {
         const int track = display * 8 + local;
         const auto& data = snapshot.sequences[snapshot.sequence].tracks[track];
         const auto b = surfaceTrackMuteBox(display, local);
         const bool selectedTrack = track == stepTrack;
-        round(dc, b, data.mute ? RGB(81, 31, 39) : (selectedTrack ? RGB(31, 62, 59) : RGB(18, 31, 35)),
-              data.solo ? RGB(241, 184, 88) : (selectedTrack ? accent : RGB(34, 48, 57)));
+        round(dc, b, data.mute ? carmineShade : (selectedTrack ? goldShade : RGB(31, 31, 34)),
+              data.solo ? gold : (selectedTrack ? accent : RGB(48, 48, 51)));
         text(dc, {b.x + 9, b.y + 4, b.w - 18, 18}, number(track + 1) + L"  " + wide(snapshot.names[track]),
-             10, data.mute ? RGB(255, 154, 135) : ink, FW_SEMIBOLD);
+             10, data.mute ? carmine : ink, FW_SEMIBOLD);
         const std::wstring state =
             (data.mute ? std::wstring(L"MUTE  ") : std::wstring(L"ACTIF  ")) + (data.solo ? L"SOLO" : L"");
-        text(dc, {b.x + 9, b.y + 23, b.w - 18, 17}, state, 8, data.solo ? RGB(241, 184, 88) : muted,
+        text(dc, {b.x + 9, b.y + 23, b.w - 18, 17}, state, 8, data.solo ? gold : muted,
              FW_SEMIBOLD);
     }
     text(dc, {box.x + 14, box.y + 272, box.w - 28, 14}, L"CLIC / ENTER : MUTE  ·  SHIFT + PAD : SOLO", 8,
@@ -549,7 +549,7 @@ void paintRoutingDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
                                send.inserts[routingSlot].effect == lab::InsertEffect::None
                                    ? L"—"
                                    : pct(send.inserts[routingSlot].parameters[parameter])}[knob];
-        fill(dc, row, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, row, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {row.x + 8, row.y, row.w / 2, row.h}, name, 10, ink);
         text(dc, {row.x + row.w / 2, row.y, row.w / 2 - 8, row.h}, value, 11, accent, FW_SEMIBOLD,
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -566,12 +566,12 @@ void paintRoutingDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
 
 void paintMixerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& box, bool& focused) {
     constexpr DWORD centered = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
-    const COLORREF amber = RGB(238, 179, 93), red = RGB(255, 97, 96);
+    const COLORREF amber = gold, red = carmine;
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     text(dc, {box.x + 14, box.y + 9, 208, 24}, L"TRACK MIXER", 12, focused ? accent : muted, FW_SEMIBOLD);
     if (automationWrite)
         text(dc, {box.x + box.w - 100, box.y + 9, 86, 24}, L"AUTO REC", 10, red, FW_SEMIBOLD, centered);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(40, 54, 67));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(55, 55, 58));
     for (int channel = 0; channel < 4; ++channel) {
         const int index = mixerTrackFor(display, channel);
         const auto& track = sequence.tracks[index];
@@ -579,7 +579,7 @@ void paintMixerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& 
         const int center = column.x + column.w / 2;
         const bool chosen = index == stepTrack;
         if (channel > 0)
-            fill(dc, {column.x - 2, column.y + 7, 1, column.h - 4}, RGB(35, 48, 59));
+            fill(dc, {column.x - 2, column.y + 7, 1, column.h - 4}, RGB(49, 49, 52));
         if (chosen)
             fill(dc, {center - 16, column.y + 1, 32, 2}, accent);
         text(dc, {column.x, column.y + 6, column.w, 23}, number(index + 1), 14, chosen ? accent : ink,
@@ -592,9 +592,9 @@ void paintMixerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box& 
         const auto height = [&](double value) {
             return int(std::lround(meter.h * std::clamp(value, 0., 1.)));
         };
-        fill(dc, meter, RGB(16, 26, 34));
+        fill(dc, meter, RGB(27, 27, 30));
         for (double tick : {.25, .5, .75, 1.})
-            fill(dc, {meter.x + meter.w + 3, bottom - height(tick), tick == 1. ? 7 : 4, 1}, RGB(72, 91, 104));
+            fill(dc, {meter.x + meter.w + 3, bottom - height(tick), tick == 1. ? 7 : 4, 1}, RGB(90, 90, 93));
         const int lit = height(level);
         if (lit > 0)
             fill(dc, {meter.x, bottom - lit, meter.w, lit}, accent);
@@ -626,20 +626,20 @@ void paintPadMixerDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
     text(dc, {box.x + 310, box.y + 9, 130, 24},
          L"PADS " + number(padMixerBank * 8 + 1) + L"–" + number(padMixerBank * 8 + 8), 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int row = 0; row < 4; ++row) {
         const int pad = padMixerPadFor(display, row);
         const auto& edit = snapshot.edits[pad];
         auto b = surfaceMixerTrackBox(display, row);
         const bool selectedPad = pad == selected;
         fill(dc, b,
-             edit.mute ? RGB(81, 31, 39)
-                       : (selectedPad ? RGB(31, 62, 59) : (row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33))));
+             edit.mute ? carmineShade
+                       : (selectedPad ? goldShade : (row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32))));
         text(dc, {b.x + 10, b.y, b.w - 210, b.h}, padName(pad) + L"  " + wide(snapshot.names[pad]), 10,
-             selectedPad ? accent : (edit.mute ? RGB(255, 154, 135) : ink), FW_SEMIBOLD,
+             selectedPad ? accent : (edit.mute ? carmine : ink), FW_SEMIBOLD,
              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         text(dc, {b.x + b.w - 202, b.y, 90, b.h}, edit.mute ? L"MUTE" : L"ACTIF", 8,
-             edit.mute ? RGB(255, 133, 103) : muted, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+             edit.mute ? carmine : muted, FW_SEMIBOLD, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         const std::wstring value = padMixerParameter == 0
                                        ? number(int(std::round(edit.gain * 100))) + L" %"
                                        : (std::abs(edit.pan) < .01 ? L"C"
@@ -661,21 +661,21 @@ void paintPadMuteDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
          FW_SEMIBOLD);
     text(dc, {box.x + 316, box.y + 9, 124, 24}, L"PROGRAM " + number(snapshot.program + 1), 9, muted,
          FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int local = 0; local < 8; ++local) {
         const int pad = display * 8 + local;
         const auto& edit = snapshot.edits[pad];
         const auto b = surfaceTrackMuteBox(display, local);
         const bool selectedPad = pad == selected;
-        round(dc, b, edit.mute ? RGB(81, 31, 39) : (selectedPad ? RGB(31, 62, 59) : RGB(18, 31, 35)),
-              selectedPad ? accent : RGB(34, 48, 57));
+        round(dc, b, edit.mute ? carmineShade : (selectedPad ? goldShade : RGB(31, 31, 34)),
+              selectedPad ? accent : RGB(48, 48, 51));
         text(dc, {b.x + 9, b.y + 4, b.w - 18, 18}, padName(pad) + L"  " + wide(snapshot.names[pad]), 10,
-             edit.mute ? RGB(255, 154, 135) : ink, FW_SEMIBOLD,
+             edit.mute ? carmine : ink, FW_SEMIBOLD,
              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         const std::wstring group =
             edit.chokeGroup < 0 ? L"AUCUN GROUPE" : L"CHOKE " + number(edit.chokeGroup + 1);
         text(dc, {b.x + 9, b.y + 23, b.w - 18, 17}, (edit.mute ? L"MUTE · " : L"ACTIF · ") + group, 8,
-             edit.mute ? RGB(255, 133, 103) : muted, FW_SEMIBOLD);
+             edit.mute ? carmine : muted, FW_SEMIBOLD);
     }
     text(dc, {box.x + 14, box.y + 272, box.w - 28, 14}, L"CLIC / PAD / ENTER : MUTE PROGRAM", 8, muted,
          FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -739,26 +739,26 @@ void paintMasterMeter(HDC dc, double value, double mixPeak, double preLimiterPea
              : L"MASTER 0 %  ·  −∞",
          9, ink, FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     const Box fader{master.x + 12, master.y + 118, master.w - 24, 10};
-    round(dc, fader, RGB(20, 26, 34), line);
+    round(dc, fader, RGB(29, 29, 32), line);
     const int marker = fader.x + 2 + int((fader.w - 4) * value);
     fill(dc, {marker - 1, fader.y - 2, 3, fader.h + 4}, accent);
     text(dc, {master.x + 8, master.y + 136, master.w - 16, 16},
          L"MIX " + (mixDb <= -59.9 ? std::wstring(L"−∞") : decimal(mixDb, 1) + L" dB"), 8,
-         mixDb > .001 ? RGB(255, 95, 90) : (mixDb > -6 ? RGB(241, 184, 88) : muted), FW_SEMIBOLD,
+         mixDb > .001 ? carmine : (mixDb > -6 ? gold : muted), FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     text(dc, {master.x + 8, master.y + 153, master.w - 16, 16},
          L"PRE " + (preDb <= -59.9 ? std::wstring(L"−∞") : decimal(preDb, 1) + L" dB") + L"  OUT " +
              (outDb <= -59.9 ? std::wstring(L"−∞") : decimal(outDb, 1) + L" dB"),
-         7, preDb > .001 ? RGB(255, 95, 90) : (preDb > -6 ? RGB(241, 184, 88) : muted), FW_SEMIBOLD,
+         7, preDb > .001 ? carmine : (preDb > -6 ? gold : muted), FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     text(dc, {master.x + 8, master.y + 170, master.w - 16, 15},
          reductionDb > .05 ? L"LIMIT GR " + decimal(reductionDb, 1) + L" dB" : L"LIMIT GR 0.0 dB", 8,
-         reductionDb > 3 ? RGB(255, 133, 103) : (reductionDb > .05 ? RGB(241, 184, 88) : muted), FW_SEMIBOLD,
+         reductionDb > 3 ? carmine : (reductionDb > .05 ? gold : muted), FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     const Box meter{master.x + 12, master.y + 194, master.w - 24, 16};
-    round(dc, meter, RGB(20, 26, 34), line);
+    round(dc, meter, RGB(29, 29, 32), line);
     const int lit = int((meter.w - 4) * std::clamp((outDb + 48.) / 48., 0., 1.));
     if (lit > 0)
-        fill(dc, {meter.x + 2, meter.y + 3, lit, meter.h - 6}, outDb > -6 ? RGB(241, 184, 88) : accent);
+        fill(dc, {meter.x + 2, meter.y + 3, lit, meter.h - 6}, outDb > -6 ? gold : accent);
     fill(dc, {meter.x + meter.w - 2, meter.y - 2, 1, meter.h + 4}, ink);
 }

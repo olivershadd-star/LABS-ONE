@@ -14,6 +14,68 @@ void smokeDoubleClick(int designX, int designY) {
     PostMessageW(window, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(clientX, clientY));
 }
 
+// Builds two tracks with the mouse and the knobs, saves, reopens.
+void smokeTestTracks() {
+    App fixture;
+    fixture.smoke = true;
+    const auto check = [&](bool condition, const char* context) {
+        if (condition)
+            return;
+        smokeTrace << "Tracks: " << context << std::endl;
+        smokeFailed = true;
+    };
+    using Module = lab::DisplayModule;
+    fixture.showTracks();
+    fixture.addTrack(lab::Instrument::Sampler);
+    check(fixture.track == 1 && fixture.padMode == 1, "a new sampler track is shown in keyboard mode");
+    std::string error;
+    check(fixture.engine().load(0, (base / L"demo-kit" / L"13-Bass-C.wav").u8string(), error), "sample");
+    fixture.selectGroupBlock(2);
+    check(fixture.engine().snapshot().durations[0] > 0., "the sampler keeps its sample in every block");
+    fixture.selectGroupBlock(0);
+    check(fixture.rack.conductor().snapshot().group == 0, "blocks belong to a track");
+    const auto slot = fixture.chainTileBox(2);
+    fixture.click(slot.x + 5, slot.y + 5, false);
+    check(fixture.surface.displays[0].module == Module::ModuleChoice, "an empty slot opens the modules");
+    const auto delay = fixture.choiceBox(0, int(lab::ModuleType::Delay));
+    fixture.click(delay.x + 5, delay.y + 5, false);
+    const auto tape = fixture.choiceBox(1, 1);
+    fixture.click(tape.x + 5, tape.y + 5, false);
+    check(fixture.surface.displays[1].module == Module::ModuleEdit, "the chosen module opens");
+    auto module = fixture.currentModule();
+    check(module.type == lab::ModuleType::Delay && module.model == 1, "Tape Delay is loaded");
+    fixture.dispatch({lab::SurfaceAction::QLinkTurn, 1, 10, 0});
+    check(std::abs(fixture.currentModule().knobs[1] - module.knobs[1] - .1) < 1e-9, "P2 turns the second knob");
+    fixture.dispatch({lab::SurfaceAction::QLinkTurn, 0, 1, 0});
+    check(std::abs(fixture.currentModule().knobs[0] - module.knobs[0] - 1. / 12.) < 1e-9, "a list moves by one entry");
+    fixture.activateSurfaceSoft(1, 3);
+    fixture.dispatch({lab::SurfaceAction::QLinkTurn, 0, 1, 0});
+    check(fixture.currentModule().wave == lab::MotionWave::Sine, "the movement page sets a wave");
+    fixture.activateSurfaceSoft(0, 0);
+    check(fixture.surface.displays[1].module == Module::Chain, "PISTES returns to the chain");
+    fixture.activateSurfaceSoft(0, 1);
+    check(fixture.rack.track(1).mute, "MUTE");
+    const auto first = fixture.trackColumnBox(0);
+    fixture.click(first.x + 30, first.y + 10, false);
+    check(fixture.track == 0 && fixture.padMode == 0, "the column of tracks selects track 1");
+    fixture.dispatch({lab::SurfaceAction::PlayPause});
+    fixture.chooseTrack(1);
+    check(fixture.engine().snapshot().playing, "one transport for all tracks");
+    fixture.dispatch({lab::SurfaceAction::Stop});
+    const auto path = base / L"smoke-tracks.labsone";
+    check(fixture.rack.save(path.u8string(), error), "save");
+    fixture.newProject();
+    std::vector<std::string> warnings;
+    check(fixture.openProjectPath(path, warnings, error), "open");
+    check(fixture.track == 0 && fixture.rack.track(1).mute &&
+              fixture.rack.track(1).modules[2].type == lab::ModuleType::Delay,
+          "the project comes back");
+    fixture.chooseTrack(1);
+    check(fixture.padMode == 1 && fixture.engine().snapshot().durations[0] > 0., "the sampler comes back");
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+}
+
 void smokeTestMaschineMixerKnobs() {
     App fixture;
     fixture.midiQlinks = {};
@@ -27,7 +89,7 @@ void smokeTestMaschineMixerKnobs() {
         const int cc = index < 8 ? 70 + index : 108 + index - 8;
         auto& binding = fixture.midiQlinks[index];
         const auto expectLevel = [&](int expected, const char* context) {
-            const double level = fixture.engine.trackData(index).level;
+            const double level = fixture.engine().trackData(index).level;
             if (std::abs(level - expected / 100.) > 1e-8) {
                 smokeTrace << "Maschine potard " << index + 1 << " · " << context << " · " << level << " vs "
                            << expected << std::endl;
@@ -35,7 +97,7 @@ void smokeTestMaschineMixerKnobs() {
             }
         };
         binding = {0, cc, index % 2 ? lab::MidiCcMode::Auto : lab::MidiCcMode::Absolute};
-        fixture.engine.setTrackLevel(index, .23);
+        fixture.engine().setTrackLevel(index, .23);
         send(cc, 37);
         expectLevel(23, "first CC kept the current level");
         for (int step = 1; step <= 77; ++step) {
@@ -53,7 +115,7 @@ void smokeTestMaschineMixerKnobs() {
 
         binding = {0, cc, lab::MidiCcMode::Auto};
         const int up = index % 2 ? 1 : 65, down = index % 2 ? 127 : 63;
-        fixture.engine.setTrackLevel(index, .98);
+        fixture.engine().setTrackLevel(index, .98);
         for (int tick = 0; tick < 4; ++tick)
             send(cc, up);
         expectLevel(100, "relative maximum");
@@ -70,28 +132,28 @@ void smokeTestMaschineMixerKnobs() {
 
     fixture.midiQlinks[0] = {0, 70, lab::MidiCcMode::Relative1};
     fixture.mixerParameter = 1;
-    fixture.engine.setTrackPan(0, .69);
+    fixture.engine().setTrackPan(0, .69);
     send(70, 1);
-    if (std::abs(fixture.engine.trackData(0).pan - .70) > 1e-8)
+    if (std::abs(fixture.engine().trackData(0).pan - .70) > 1e-8)
         smokeFailed = true;
     fixture.showSurfacePadMixer(0);
-    fixture.engine.setPadLevel(0, .69);
+    fixture.engine().setPadLevel(0, .69);
     send(70, 1);
-    if (std::abs(fixture.engine.padEdit(0).gain - .70) > 1e-8)
+    if (std::abs(fixture.engine().padEdit(0).gain - .70) > 1e-8)
         smokeFailed = true;
     fixture.surface.bindDisplay(0, lab::DisplayModule::Sample, 0);
     send(70, 1);
-    if (std::abs(fixture.engine.padEdit(0).gain - .71) > 1e-8)
+    if (std::abs(fixture.engine().padEdit(0).gain - .71) > 1e-8)
         smokeFailed = true;
 
     fixture.midiQlinks[4] = {0, 74, lab::MidiCcMode::Auto};
     fixture.midiQlinks[5] = {0, 75, lab::MidiCcMode::Relative65};
-    fixture.engine.setInsertEffect(2, 0, lab::InsertEffect::Lowpass);
+    fixture.engine().setInsertEffect(2, 0, lab::InsertEffect::Lowpass);
     fixture.surface.bindDisplay(1, lab::DisplayModule::Inserts, 2, 0);
     const auto parameter = [&](int index) {
-        return fixture.engine.padEdit(2).inserts[0].parameters[index];
+        return fixture.engine().padEdit(2).inserts[0].parameters[index];
     };
-    fixture.engine.setInsertParameter(2, 0, 0, .69);
+    fixture.engine().setInsertParameter(2, 0, 0, .69);
     for (int cc : {80, 81, 80})
         send(74, cc);
     if (std::abs(parameter(0) - .69) > 1e-8)
@@ -99,7 +161,7 @@ void smokeTestMaschineMixerKnobs() {
     send(74, 81);
     if (std::abs(parameter(0) - .70) > 1e-8)
         smokeFailed = true;
-    fixture.engine.setInsertParameter(2, 0, 1, .15);
+    fixture.engine().setInsertParameter(2, 0, 1, .15);
     for (int position = 31; position <= 200; ++position) {
         send(75, 65);
         if (std::abs(parameter(1) - position / 200.) > 1e-8)
@@ -172,13 +234,13 @@ void smokeTestLpdMidiControl() {
     expect(fixture.lpdLearnKnob < 0 && fixture.lpdKnobs[0].cc == 19 &&
                fixture.midiLastPacked == (0xb0u | (19u << 8) | (64u << 16)),
            "learn LPD8 knob and retain separate monitor");
-    fixture.engine.setTrackLevel(8, .5);
+    fixture.engine().setTrackLevel(8, .5);
     fixture.midiData(0xb0u | (19u << 8) | (64u << 16), 1);
     fixture.midiData(0xb0u | (19u << 8) | (100u << 16), 0);
-    expect(std::abs(fixture.engine.snapshot().sequences[0].tracks[8].level - .5) < .001,
+    expect(std::abs(fixture.engine().snapshot().sequences[0].tracks[8].level - .5) < .001,
            "ignore identical Maschine CC while moving the mixer");
     fixture.midiData(0xb0u | (19u << 8) | (100u << 16), 1);
-    expect(std::abs(fixture.engine.snapshot().sequences[0].tracks[8].level - .79) < .001,
+    expect(std::abs(fixture.engine().snapshot().sequences[0].tracks[8].level - .79) < .001,
            "apply LPD8 mixer level");
     fixture.lpdKnobs[0] = {};
     expect(fixture.loadLpdProfileFile(fixture.lpdProfile) && fixture.lpdKnobs[0].cc == 19 &&
@@ -209,26 +271,26 @@ void smokeTestLpdPages() {
     fixture.midiExtensionData(0xb0, 0, 40, 0);
     if (fixture.lpdPage != 0 || !fixture.loadLpdProfileFile(fixture.lpdProfile))
         smokeFailed = true;
-    fixture.engine.setTrackLevel(0, .3);
+    fixture.engine().setTrackLevel(0, .3);
     fixture.midiExtensionData(0xb0, 0, 1, 115);
-    if (std::abs(fixture.engine.snapshot().sequences[0].tracks[0].level - .91) > .001)
+    if (std::abs(fixture.engine().snapshot().sequences[0].tracks[0].level - .91) > .001)
         smokeFailed = true;
     fixture.midiExtensionData(0xb0, 0, 1, 64);
-    if (std::abs(fixture.engine.snapshot().sequences[0].tracks[0].level - .5) > .001)
+    if (std::abs(fixture.engine().snapshot().sequences[0].tracks[0].level - .5) > .001)
         smokeFailed = true;
     fixture.lpdPads[2] = {0, 38};
     fixture.midiExtensionData(0x90, 0, 38, 100);
-    if (fixture.lpdPage != 0 || fixture.engine.snapshot().group != 2)
+    if (fixture.lpdPage != 0 || fixture.engine().snapshot().group != 2)
         smokeFailed = true;
     fixture.startLpdPageLearn(7, true);
     fixture.midiExtensionData(0xb0, 0, 47, 0);
     fixture.openLpdPage(1);
     fixture.midiExtensionData(0xb0, 0, 47, 127);
-    if (fixture.lpdPage != 7 || fixture.engine.snapshot().group != 2)
+    if (fixture.lpdPage != 7 || fixture.engine().snapshot().group != 2)
         smokeFailed = true;
     const auto control = fixture.masterFxToggleBox(0);
     fixture.surfaceClick(control.x + 3, control.y + 3, false);
-    if (!fixture.engine.snapshot().masterFx.enabled[int(lab::MasterStage::Compressor)])
+    if (!fixture.engine().snapshot().masterFx.enabled[int(lab::MasterStage::Compressor)])
         smokeFailed = true;
 
     fixture.midiPorts[1].role = MidiRole::Extension;
@@ -247,15 +309,15 @@ void smokeTestLpdPages() {
             smokeFailed = true;
         send(100);
         const auto value = [&]() {
-            return fixture.lpdKnobValue(fixture.engine.snapshot(), knob);
+            return fixture.lpdKnobValue(fixture.engine().snapshot(), knob);
         };
         if (std::abs(value() - 100. / 127.) > .001)
             smokeFailed = true;
-        if (!fixture.setLpdMacroTarget(fixture.engine.snapshot(), knob, {Parameter::TrackLevel, knob}))
+        if (!fixture.setLpdMacroTarget(fixture.engine().snapshot(), knob, {Parameter::TrackLevel, knob}))
             smokeFailed = true;
         const auto level = [&](int track) {
-            return fixture.engine.snapshot()
-                .sequences[fixture.engine.snapshot().sequence]
+            return fixture.engine().snapshot()
+                .sequences[fixture.engine().snapshot().sequence]
                 .tracks[track]
                 .level;
         };
@@ -274,18 +336,18 @@ void smokeTestLpdPages() {
             smokeFailed = true;
 
         fixture.openLpdPage(5);
-        if (!fixture.setLpdMacroTarget(fixture.engine.snapshot(), knob, {Parameter::TrackLevel, knob + 8}))
+        if (!fixture.setLpdMacroTarget(fixture.engine().snapshot(), knob, {Parameter::TrackLevel, knob + 8}))
             smokeFailed = true;
         send(0);
         if (level(knob + 8) != 0. || level(knob) != 1.)
             smokeFailed = true;
         fixture.openLpdPage(4);
     }
-    fixture.engine.setInsertEffect(0, 0, lab::InsertEffect::PurestDrive);
+    fixture.engine().setInsertEffect(0, 0, lab::InsertEffect::PurestDrive);
     fixture.legacyMacroTargets[0] = {0, 0, 0, .5};
-    fixture.engine.setPerformanceMacroTarget(0, {});
+    fixture.engine().setPerformanceMacroTarget(0, {});
     fixture.midiData(0xb0u | (80u << 8) | (64u << 16), 1);
-    if (std::abs(fixture.engine.snapshot().edits[0].inserts[0].parameters[0] - 64. / 127.) > .001)
+    if (std::abs(fixture.engine().snapshot().edits[0].inserts[0].parameters[0] - 64. / 127.) > .001)
         smokeFailed = true;
 }
 
@@ -457,24 +519,24 @@ void smokeTestMidiAutomation() {
             smokeFailed = true;
         midiCommands[int(command)] = {};
     };
-    midiButtonIs(T::Channel, Module::MidiControl);
+    midiButtonIs(T::Channel, Module::Tracks);
     midiButtonIs(T::Macro, Module::LpdPage);
     midiButtonIs(T::Volume, Module::Volume);
-    const auto initialVolume = engine.snapshot().volume;
+    const auto initialVolume = engine().snapshot().volume;
     turnSurfaceQLink(0, 0, -1);
-    if (std::abs(engine.snapshot().volume - std::max(0., initialVolume - .01)) > .001)
+    if (std::abs(engine().snapshot().volume - std::max(0., initialVolume - .01)) > .001)
         smokeFailed = true;
-    engine.setVolume(initialVolume);
+    engine().setVolume(initialVolume);
     midiButtonIs(T::Mod, Module::Sample);
     if (surface.displays[0].page != 7)
         smokeFailed = true;
     midiButtonIs(T::Scene, Module::Song);
     midiButtonIs(T::NoteRepeat, Module::NoteRepeat);
     activateSurfaceSoft(0, 3, 0);
-    if (engine.snapshot().repeatDivision != 32 || !engine.snapshot().noteRepeat)
+    if (engine().snapshot().repeatDivision != 32 || !engine().snapshot().noteRepeat)
         smokeFailed = true;
-    engine.setNoteRepeat(false);
-    engine.setRepeatDivision(16);
+    engine().setNoteRepeat(false);
+    engine().setRepeatDivision(16);
     midiButtonIs(T::FixedVelocity, Module::FixedVelocity);
     activateSurfaceSoft(0, 2, 0);
     if (inputVelocity(30) != 96)
@@ -483,27 +545,27 @@ void smokeTestMidiAutomation() {
     midiButtonIs(T::Swing, Module::Swing);
     midiButtonIs(T::Variation, Module::Variation);
     const int savedMacroPage = lpdPage;
-    const auto savedTarget = engine.snapshot().performanceMacros[0];
-    engine.stop();
+    const auto savedTarget = engine().snapshot().performanceMacros[0];
+    engine().stop();
     editBlock = -1;
-    engine.selectSequence(14);
-    engine.clearPattern();
+    engine().selectSequence(14);
+    engine().clearPattern();
     selectPad(0);
-    engine.setInsertEffect(0, 0, lab::InsertEffect::PurestDrive);
+    engine().setInsertEffect(0, 0, lab::InsertEffect::PurestDrive);
     selectLpdPage(4);
-    if (!setLpdMacroTarget(engine.snapshot(), 0,
+    if (!setLpdMacroTarget(engine().snapshot(), 0,
                            {lab::QLinkParameter::Insert, 0, 0, 0, lab::InsertEffect::PurestDrive}))
         smokeFailed = true;
     automationWrite = true;
     eventStep = 2;
-    setLpdPageControl(engine.snapshot(), 0, .3);
+    setLpdPageControl(engine().snapshot(), 0, .3);
     eventStep = 3;
-    setLpdPageControl(engine.snapshot(), 0, .7);
-    const auto snapshot = engine.snapshot();
+    setLpdPageControl(engine().snapshot(), 0, .7);
+    const auto snapshot = engine().snapshot();
     const auto& lane = snapshot.sequences[14].macroAutomation[0];
     if (lane[2] != 300 || lane[3] != 700)
         smokeFailed = true;
-    engine.setPerformanceMacroTarget(0, savedTarget);
+    engine().setPerformanceMacroTarget(0, savedTarget);
     selectLpdPage(savedMacroPage);
     automationWrite = false;
     enterStepMode();
@@ -511,11 +573,11 @@ void smokeTestMidiAutomation() {
     const auto step = surfaceStepCell(1, 2);
     click(step.x + 2, step.y + 2, false);
     setSurfaceQLink(1, 0, .5);
-    if (engine.snapshot().sequences[14].drumEvents[0][2].velocity != 64)
+    if (engine().snapshot().sequences[14].drumEvents[0][2].velocity != 64)
         smokeFailed = true;
-    engine.setInsertEffect(0, 0, lab::InsertEffect::None);
-    engine.clearPattern();
-    engine.selectSequence(0);
+    engine().setInsertEffect(0, 0, lab::InsertEffect::None);
+    engine().clearPattern();
+    engine().selectSequence(0);
     padMode = 0;
     showSurfaceHome();
     midiCommands = savedCommands;
@@ -526,24 +588,24 @@ void smokeTestMidiAutomation() {
 
 void smokeTestMelodyDuration() {
     audio.stop();
-    engine.stop();
-    engine.selectSequence(15);
-    engine.clearPattern();
-    engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
-    engine.setMelodicSourcePad(0);
-    engine.setRootNote(60);
-    engine.setTempo(120);
+    engine().stop();
+    engine().selectSequence(15);
+    engine().clearPattern();
+    engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
+    engine().setMelodicSourcePad(0);
+    engine().setRootNote(60);
+    engine().setTempo(120);
     tab = 0;
     padMode = 1;
     sequencerView = false;
     showSurfaceHome();
     recordArmed = true;
     recordQuantize = 16;
-    engine.setPlaying(true);
+    engine().setPlaying(true);
     float buffer[lab::Block * 2];
     const auto render = [&](int blocks) {
         for (int i = 0; i < blocks; ++i)
-            engine.render(buffer);
+            engine().render(buffer);
     };
 
     // Use the actual Windows message paths and a simulated MPK input.
@@ -573,7 +635,7 @@ void smokeTestMelodyDuration() {
     SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, coordinates);
     render(70);
     SendMessageW(window, WM_LBUTTONUP, 0, coordinates);
-    const auto state = engine.snapshot();
+    const auto state = engine().snapshot();
     const auto& sequence = state.sequences[15];
     const auto* harmony = sequence.melodyEvent(0, 64);
     if (sequence.melody[0] != 60 || sequence.melodyEvents[0].length != 3 ||
@@ -587,7 +649,7 @@ void smokeTestMelodyDuration() {
             });
         smokeFailed = true;
     }
-    engine.stop();
+    engine().stop();
     recordArmed = false;
 }
 
@@ -595,7 +657,7 @@ void smokeTestKeygroup() {
     showSurfacePrograms();
     const auto create = surfaceSoftButtonBox(1, 3);
     click(create.x + create.w / 2, create.y + create.h / 2, false);
-    auto state = engine.snapshot();
+    auto state = engine().snapshot();
     if (!state.programs[state.program].keyZones || padMode != 1 ||
         surface.displays[0].module != lab::DisplayModule::Keygroups ||
         surface.displays[1].module != lab::DisplayModule::Sample) {
@@ -617,7 +679,7 @@ void smokeTestKeygroup() {
     browserLoad();
     dispatch({lab::SurfaceAction::QLinkSet, 1, 64, 0});
     dispatch({lab::SurfaceAction::QLinkSet, 2, 64, 0});
-    state = engine.snapshot();
+    state = engine().snapshot();
     if (state.paths[0].empty() || state.paths[1].empty() || state.keyZones[0].high != 63 ||
         state.keyZones[1].root != 64 || state.keyZones[1].low != 64)
         smokeFailed = true;
@@ -630,19 +692,19 @@ void smokeTestKeygroup() {
     midiPads[padGroup * lab::SurfacePads] = {0, 12};
     port.role = MidiRole::Keyboard;
     recordArmed = true;
-    engine.setPlaying(true);
+    engine().setPlaying(true);
     float buffer[lab::Block * 2]{};
-    engine.render(buffer);
+    engine().render(buffer);
     midiData(0x90 | (12 << 8) | (96 << 16));
     SendMessageW(window, MidiMessage, 0x90 | (64 << 8) | (84 << 16), port.index);
-    engine.render(buffer);
-    state = engine.snapshot();
+    engine().render(buffer);
+    state = engine().snapshot();
     if (!state.active[0] || !state.active[1] || !state.sequences[state.sequence].melodyEvent(0, 60) ||
         !state.sequences[state.sequence].melodyEvent(0, 64))
         smokeFailed = true;
     midiData(0x80 | (12 << 8));
     SendMessageW(window, MidiMessage, 0x80 | (64 << 8), port.index);
-    engine.stop();
+    engine().stop();
     recordArmed = false;
     port.role = savedRole;
     midiPads[padGroup * lab::SurfacePads] = savedPad;
@@ -650,8 +712,8 @@ void smokeTestKeygroup() {
 }
 
 void smokeTestProgression() {
-    engine.stop();
-    engine.clearPattern();
+    engine().stop();
+    engine().clearPattern();
     showSurfaceHome();
     const auto chords = modeBox(2);
     click(chords.x + chords.w / 2, chords.y + chords.h / 2, false);
@@ -662,7 +724,7 @@ void smokeTestProgression() {
     const auto progression = surfaceSoftButtonBox(0, 2);
     click(progression.x + progression.w / 2, progression.y + progression.h / 2, false);
     dispatch({lab::SurfaceAction::QLinkSet, 3, 127, 0});
-    auto state = engine.snapshot();
+    auto state = engine().snapshot();
     const int index = state.sequence;
     if (state.sequences[index].chords.bank != lab::ChordBank::Progressions ||
         !state.sequences[index].chords.sevenths) {
@@ -675,21 +737,21 @@ void smokeTestProgression() {
     midiPads = {};
     midiPads[padGroup * lab::SurfacePads] = {0, 12};
     recordArmed = true;
-    engine.setPlaying(true);
+    engine().setPlaying(true);
     float buffer[lab::Block * 2]{};
-    engine.render(buffer);
+    engine().render(buffer);
     midiData(0x90 | (12 << 8) | (93 << 16));
     for (int i = 0; i < 47; ++i)
-        engine.render(buffer);
+        engine().render(buffer);
     midiData(0x80 | (12 << 8));
     SendMessageW(window, WM_KEYDOWN, 'Z', 0);
-    engine.render(buffer);
+    engine().render(buffer);
     SendMessageW(window, WM_KEYUP, 'Z', 0);
-    engine.stop();
+    engine().stop();
     recordArmed = false;
     midiPads = savedMappings;
     midiCommands = savedCommands;
-    state = engine.snapshot();
+    state = engine().snapshot();
     const auto& sequence = state.sequences[index];
     for (int note : {60, 64, 67, 71}) {
         const auto* event = sequence.melodyEvent(0, note);
@@ -713,7 +775,7 @@ void smokeTestExternalBrowser() {
     fixture.selectPad(3);
     fixture.moveSurfaceMenu(1, 0);
     fixture.loadSurfaceBrowserSelection(1);
-    const auto loaded = std::filesystem::u8path(fixture.engine.snapshot().paths[3]);
+    const auto loaded = std::filesystem::u8path(fixture.engine().snapshot().paths[3]);
     if (loaded.parent_path() != directory || loaded.filename() != L"01-Kick.wav")
         smokeFailed = true;
     fixture.moveSurfaceMenu(-1, 0);
@@ -753,7 +815,7 @@ void smokeTestBrowserPreview() {
     };
     const auto audio = [&]() {
         std::array<float, lab::Block * 2> output{};
-        fixture.engine.render(output.data());
+        fixture.engine().render(output.data());
         return output;
     };
     const auto expectWave = [&](const std::filesystem::path& path, const char* context) {
@@ -822,7 +884,7 @@ void smokeTestBrowserPreview() {
     fixture.activateSurfaceSoft(1, 1);
     finish();
     expectSilence("OFF must cancel unfinished previews and block manual audition");
-    expect(fixture.engine.snapshot().paths[0].empty(), "preview changed the pad sample");
+    expect(fixture.engine().snapshot().paths[0].empty(), "preview changed the pad sample");
 }
 
 void smokeTestLibraryManagement() {
@@ -834,19 +896,19 @@ void smokeTestLibraryManagement() {
     refreshBrowserTree(folder);
     focusBrowserFiles();
     loadSurfaceBrowserSelection(1);
-    if (engine.snapshot().paths[selected] != source.u8string())
+    if (engine().snapshot().paths[selected] != source.u8string())
         smokeFailed = true;
     const auto renamed = folder / L"Bass édition.wav";
     finishBrowserPreviewRead();
     files.move(source, renamed, false);
     libraryMoved(1, source, renamed, false, true);
     if (browsers[1].entries.size() != 1 || browsers[1].entries.front().path != renamed ||
-        engine.snapshot().paths[selected] != renamed.u8string())
+        engine().snapshot().paths[selected] != renamed.u8string())
         smokeFailed = true;
     finishBrowserPreviewRead();
     const auto removed = files.trashWave(renamed);
     libraryMoved(1, renamed, removed, false, false);
-    if (!browsers[1].entries.empty() || engine.snapshot().paths[selected] != removed.u8string())
+    if (!browsers[1].entries.empty() || engine().snapshot().paths[selected] != removed.u8string())
         smokeFailed = true;
     auto restore = lab::SampleLibrary(library);
     const auto restored = restore.restoreLastWave();
@@ -855,7 +917,7 @@ void smokeTestLibraryManagement() {
         return;
     }
     libraryMoved(1, restored.first, restored.second, false, true);
-    if (browsers[1].entries.size() != 1 || engine.snapshot().paths[selected] != renamed.u8string())
+    if (browsers[1].entries.size() != 1 || engine().snapshot().paths[selected] != renamed.u8string())
         smokeFailed = true;
 }
 
@@ -865,12 +927,12 @@ void smokeTestCustomQLinks() {
     activateSurfaceMenu();
     if (surface.displays[0].module != lab::DisplayModule::QLinks ||
         surface.displays[1].module != lab::DisplayModule::QLinks ||
-        !engine.setQLinkTarget(8, {lab::QLinkParameter::Master})) {
+        !engine().setQLinkTarget(8, {lab::QLinkParameter::Master})) {
         smokeFailed = true;
         return;
     }
     activateSurfaceSoft(0, 1);
-    engine.setVolume(.6);
+    engine().setVolume(.6);
     const auto savedCommands = midiCommands;
     const auto savedKnobs = midiQlinks;
     midiCommands = {};
@@ -879,14 +941,14 @@ void smokeTestCustomQLinks() {
     showSurfaceHome();
     SendMessageW(window, MidiMessage, 0xb0u | (119u << 8) | (1u << 16), -1);
     auto state = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*state);
+    engine().snapshotInto(*state);
     if (qLinkBank != 1 || std::abs(state->volume - .61) > .00001)
         smokeFailed = true;
     showQLinks();
     activateSurfaceSoft(0, 0);
-    if (engine.customQLinksEnabled())
+    if (engine().customQLinksEnabled())
         smokeFailed = true;
-    engine.setQLinkTarget(8, {});
+    engine().setQLinkTarget(8, {});
     midiQlinks = savedKnobs;
     midiCommands = savedCommands;
 }
@@ -904,12 +966,12 @@ void smokeTestTimingAndRouting() {
     }
     selectTrack(0);
     setRoutingRatio(0, 0, .4);
-    engine.setPerformanceMode(lab::PerformanceMode::Drum);
+    engine().setPerformanceMode(lab::PerformanceMode::Drum);
     showSurfaceEvents(0);
     activateSurfaceSoft(0, 3);
     setSurfaceEventRatio(0, 3, .25);
     auto state = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*state);
+    engine().snapshotInto(*state);
     const auto& sequence = state->sequences[state->sequence];
     if (sequence.tracks[0].sends[0] != .4 ||
         sequence.drumEvents[0][state->viewBar * lab::Steps + eventStep].timingOffset != -25)
@@ -918,23 +980,23 @@ void smokeTestTimingAndRouting() {
 
 void smokeTestMelodyTracksAndReturnChain() {
     showSurfaceRouting();
-    engine.setViewBar(0);
+    engine().setViewBar(0);
     const auto notes = routingNotesBox();
     selectTrack(0);
     click(notes.x + notes.w / 2, notes.y + notes.h / 2, false);
-    if (!engine.insertStepEvent(60, 0, true))
+    if (!engine().insertStepEvent(60, 0, true))
         smokeFailed = true;
     selectTrack(1);
     click(notes.x + notes.w / 2, notes.y + notes.h / 2, false);
-    if (!engine.insertStepEvent(64, 0, true))
+    if (!engine().insertStepEvent(64, 0, true))
         smokeFailed = true;
 
     routingBus = 0;
-    engine.setReturnEffect(0, lab::InsertEffect::PurestGain, 3);
+    engine().setReturnEffect(0, lab::InsertEffect::PurestGain, 3);
     const auto slot = returnInsertBox(3);
     click(slot.x + slot.w / 2, slot.y + slot.h / 2, true);
     auto state = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*state);
+    engine().snapshotInto(*state);
     const auto& sequence = state->sequences[state->sequence];
     const auto* first = sequence.melodyLane(0);
     const auto* second = sequence.melodyLane(1);
@@ -947,7 +1009,7 @@ void smokeTestPerformanceSettings() {
     using Module = lab::DisplayModule;
     tab = 0;
     surface.focusDisplay(0);
-    engine.setSequenceBars(3);
+    engine().setSequenceBars(3);
     const auto pattern = sideCommandBox(2);
     click(pattern.x + pattern.w / 2, pattern.y + pattern.h / 2, true);
     if (surface.displays[0].module != Module::LoopPoints)
@@ -974,7 +1036,7 @@ void smokeTestPerformanceSettings() {
     if (surface.displays[0].page != 9)
         smokeFailed = true;
     auto state = std::make_unique<lab::Snapshot>();
-    engine.snapshotInto(*state);
+    engine().snapshotInto(*state);
     const auto& sequence = state->sequences[state->sequence];
     const int pad = surface.displays[0].pad;
     if (sequence.firstPlaybackBar() != 1 || sequence.endPlaybackBar() != 2 ||
@@ -983,23 +1045,23 @@ void smokeTestPerformanceSettings() {
 }
 
 void smokeTestLongPattern() {
-    engine.stop();
-    engine.selectSequence(0);
-    engine.setPerformanceMode(lab::PerformanceMode::Drum);
-    engine.setTimeSignature(0);
-    engine.clearPattern();
+    engine().stop();
+    engine().selectSequence(0);
+    engine().setPerformanceMode(lab::PerformanceMode::Drum);
+    engine().setTimeSignature(0);
+    engine().clearPattern();
     enterStepMode();
     surface.focusDisplay(0);
     setSurfaceQLink(0, 2, 1.);
     setSurfaceQLink(0, 1, 1.);
     dispatch({lab::SurfaceAction::CenterLeft});
-    if (engine.snapshot().viewBar != 98)
+    if (engine().snapshot().viewBar != 98)
         smokeFailed = true;
     activateSurfaceSoft(0, 1, 0);
     showSequencerView();
     const auto cell = sequencerCellBox(0, 15);
     click(cell.x + cell.w / 2, cell.y + cell.h / 2, false);
-    const auto state = engine.snapshot();
+    const auto state = engine().snapshot();
     if (state.viewBar != 99 || state.sequences[0].bars != 100 || !state.sequences[0].drum[0][1599])
         smokeFailed = true;
 }
@@ -1023,7 +1085,7 @@ void smokeTestKickProjectImport() {
         smokeFailed = true;
         return;
     }
-    const auto state = engine.snapshot();
+    const auto state = engine().snapshot();
     if (!projectDirty || !currentProject.empty() || importedProject != source || !warnings.empty() ||
         state.tempo != 124. || state.sequences[0].bars != 5 || state.sequences[0].name != "Smoke native")
         smokeFailed = true;
@@ -1098,7 +1160,7 @@ void advanceInteractionSmokeTest() {
             break;
         }
         case 17: {
-            const auto file = std::filesystem::u8path(engine.snapshot().paths[selected]).filename().wstring();
+            const auto file = std::filesystem::u8path(engine().snapshot().paths[selected]).filename().wstring();
             if (file != L"Smoke.wav")
                 smokeFailed = true;
             break;
@@ -1110,7 +1172,7 @@ void advanceInteractionSmokeTest() {
             // The MIDI test just returned from pattern B to Program A.
             // Track the WAV on the current pad rather than the earlier
             // Browser fixture, which was loaded into a different Program.
-            smokeSampleBeforeEdit = engine.snapshot().paths[selected];
+            smokeSampleBeforeEdit = engine().snapshot().paths[selected];
             smokeClick(184, 153);
             break;
         case 20:
@@ -1125,18 +1187,18 @@ void advanceInteractionSmokeTest() {
             break;
         }
         case 23: {
-            const auto sample = engine.snapshot().paths[selected];
+            const auto sample = engine().snapshot().paths[selected];
             if (tab != 1 || std::filesystem::u8path(sample).parent_path() != library / L"Editions" ||
-                !engine.canUndoSampleEdit(selected))
+                !engine().canUndoSampleEdit(selected))
                 smokeFailed = true;
             const auto undo = sampleEditorActionBox(5);
             smokeClick(EditorOffsetX + undo.x + undo.w / 2, undo.y + undo.h / 2);
             break;
         }
         case 24: {
-            const auto sample = std::filesystem::u8path(engine.snapshot().paths[selected]);
+            const auto sample = std::filesystem::u8path(engine().snapshot().paths[selected]);
             if (sample != std::filesystem::u8path(smokeSampleBeforeEdit) ||
-                engine.canUndoSampleEdit(selected))
+                engine().canUndoSampleEdit(selected))
                 smokeFailed = true;
             break;
         }
@@ -1175,19 +1237,19 @@ void advanceInteractionSmokeTest() {
             smokeTestKickProjectImport();
             break;
         case 36: {
-            engine.stop();
-            engine.setGroup(0);
+            engine().stop();
+            engine().setGroup(0);
             editBlock = -1;
             openPadWorkspace();
-            const int program = engine.createProgram("Clipboard destination", lab::ProgramType::Drum);
+            const int program = engine().createProgram("Clipboard destination", lab::ProgramType::Drum);
             std::string error;
-            if (program < 0 || !engine.assignProgramToSequence(1, program) ||
-                !engine.load(0, (base / L"demo-kit" / L"01-Kick.wav").u8string(), error) ||
-                !engine.loadLayer(0, 1, (base / L"demo-kit" / L"02-Snare.wav").u8string(), error)) {
+            if (program < 0 || !engine().assignProgramToSequence(1, program) ||
+                !engine().load(0, (base / L"demo-kit" / L"01-Kick.wav").u8string(), error) ||
+                !engine().loadLayer(0, 1, (base / L"demo-kit" / L"02-Snare.wav").u8string(), error)) {
                 smokeFailed = true;
                 break;
             }
-            engine.setPadLevel(0, .42);
+            engine().setPadLevel(0, .42);
             selectPad(0);
             break;
         }
@@ -1204,7 +1266,7 @@ void advanceInteractionSmokeTest() {
             smokeClick(1357, 482);
             break; // PASTE PAD to B2
         case 41: {
-            const auto state = engine.snapshot();
+            const auto state = engine().snapshot();
             if (state.group != 1 || state.layers[1][0].name != "01-Kick" ||
                 state.layers[1][1].name != "02-Snare" || state.edits[1].gain != .42)
                 smokeFailed = true;
@@ -1212,7 +1274,7 @@ void advanceInteractionSmokeTest() {
             break;
         }
         case 42: {
-            const auto state = engine.snapshot();
+            const auto state = engine().snapshot();
             if (state.group != 0 || state.layers[0][0].name != "01-Kick" ||
                 state.layers[0][1].name != "02-Snare" || !state.paths[1].empty())
                 smokeFailed = true;
@@ -1232,6 +1294,9 @@ void advanceInteractionSmokeTest() {
             break;
         case 47:
             smokeTestMaschineMixerKnobs();
+            break;
+        case 48:
+            smokeTestTracks();
             break;
         default:
             break;

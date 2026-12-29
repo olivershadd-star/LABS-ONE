@@ -366,6 +366,7 @@ BOOL Arc(HDC, int, int, int, int, int, int, int, int);
 BOOL MoveToEx(HDC, int, int, POINT*);
 BOOL LineTo(HDC, int, int);
 BOOL Polyline(HDC, const POINT*, int);
+BOOL Polygon(HDC, const POINT*, int);
 COLORREF SetTextColor(HDC, COLORREF);
 int SetBkMode(HDC, int);
 int DrawTextW(HDC, const wchar_t*, int, RECT*, UINT);

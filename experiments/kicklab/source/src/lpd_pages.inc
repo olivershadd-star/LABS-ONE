@@ -45,7 +45,7 @@ lab::QLinkTarget effectMacroTarget(const lab::Snapshot& snapshot, int pad, int s
 bool setLpdMacroTarget(const lab::Snapshot& snapshot, int knob, const lab::QLinkTarget& target) {
     if (lpdPage < 4 || lpdPage > 5)
         return false;
-    if (!engine.setPerformanceMacroTarget((lpdPage - 4) * 8 + knob, target, snapshot.program))
+    if (!engine().setPerformanceMacroTarget((lpdPage - 4) * 8 + knob, target, snapshot.program))
         return false;
     selectedMacro = knob;
     markProjectDirty();
@@ -115,42 +115,42 @@ void setLpdPageControl(const lab::Snapshot& snapshot, int knob, double value) {
     using Parameter = lab::QLinkParameter;
     if (lpdPage < 2) {
         const int track = lpdPage * 8 + knob;
-        engine.setTrackLevel(track, value);
+        engine().setTrackLevel(track, value);
         if (automationWrite) {
             const int step = snapshot.playing
                                  ? snapshot.playBar * lab::Steps + std::max(0, snapshot.step)
                                  : snapshot.viewBar * lab::Steps + std::clamp(eventStep, 0, lab::Steps - 1);
-            engine.setTrackAutomationPoint(track, step, lab::TrackAutomationParameter::Level, value);
+            engine().setTrackAutomationPoint(track, step, lab::TrackAutomationParameter::Level, value);
         }
     } else if (lpdPage < 6) {
         const int index = (lpdPage - 4) * 8 + knob;
         if (lpdPage >= 4 && snapshot.performanceMacros[index].parameter != Parameter::None) {
-            if (!engine.setPerformanceMacro(index, value, false,
+            if (!engine().setPerformanceMacro(index, value, false,
                                             automationWrite ? std::clamp(eventStep, 0, lab::Steps - 1) : -1))
                 return;
         } else {
             const auto target = lpdPageTarget(snapshot, lpdPage, knob);
             if (target.parameter != Parameter::Insert)
                 return;
-            engine.setInsertParameter(target.pad, target.slot, target.control, value);
+            engine().setInsertParameter(target.pad, target.slot, target.control, value);
             writeEffectAutomationPoint(target.pad, target.slot, target.control, value);
         }
     } else {
         const int control = lpdMasterControl(lpdPage, knob);
         if (control < 0)
             return;
-        engine.setMasterControl(lab::MasterControl(control), value);
+        engine().setMasterControl(lab::MasterControl(control), value);
     }
     markProjectDirty();
 }
 
 void moveLpdPageControl(int knob, double change) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     setLpdPageControl(snapshot, knob, lpdKnobValue(snapshot, knob) + change);
 }
 
 void receiveLpdKnob(int knob, int data) {
-    setLpdPageControl(engine.snapshot(), knob,
+    setLpdPageControl(engine().snapshot(), knob,
                       lpdPage < 2 ? std::round(data * 100. / 127.) / 100. : data / 127.);
 }
 
@@ -266,12 +266,12 @@ void paintLpdMidiBindings(HDC dc, int display, int page, const lab::Snapshot&) {
         hint = status;
     else if (page == 2)
         hint = L"CC · M1–M8 · Cibles dans MACROS ou par clic droit sur un potard";
-    text(dc, {box.x + 14, box.y + 114, box.w - 28, 22}, hint, 10, learning >= 0 ? RGB(241, 184, 88) : ink,
+    text(dc, {box.x + 14, box.y + 114, box.w - 28, 22}, hint, 10, learning >= 0 ? gold : ink,
          FW_SEMIBOLD);
     for (int index = 0; index < 8; ++index) {
         const auto row = lpdMidiBindingBox(display, index);
         const bool armed = learning == index;
-        round(dc, row, armed ? RGB(64, 49, 25) : RGB(18, 31, 35), armed ? RGB(241, 184, 88) : line);
+        round(dc, row, armed ? goldShade : RGB(31, 31, 34), armed ? gold : line);
         std::wstring label =
             page == 2 ? L"M" + number(index + 1) : L"Pad " + std::wstring(1, wchar_t(L'A' + index));
         if (page == 1)
@@ -287,7 +287,7 @@ void paintLpdMidiBindings(HDC dc, int display, int page, const lab::Snapshot&) {
             mapping = (page == 0 ? L"Note " : L"CC ") + number(value) + L" · ch " + number(channel + 1);
         if (page == 1 && value >= 0 && lpdPages[index].buttonMode == lab::MidiButtonMode::Toggle)
             mapping += L" · Alt.";
-        text(dc, {row.x + 8, row.y, 156, row.h}, label, 9, armed ? RGB(241, 184, 88) : accent, FW_SEMIBOLD);
+        text(dc, {row.x + 8, row.y, 156, row.h}, label, 9, armed ? gold : accent, FW_SEMIBOLD);
         text(dc, {row.x + 157, row.y, row.w - 164, row.h}, mapping, 9, value < 0 ? muted : ink, FW_NORMAL,
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
@@ -313,7 +313,7 @@ void paintLpdPage(HDC dc, int display, const lab::Snapshot& snapshot) {
             const int control = lpdMasterControl(lpdPage, knob);
             name = control >= 0 ? masterControlLabels[control] : L"—";
         }
-        round(dc, item, RGB(18, 31, 35));
+        round(dc, item, RGB(31, 31, 34));
         text(dc, {item.x + 8, item.y, 42, item.h}, L"M" + number(knob + 1), 10, accent, FW_SEMIBOLD);
         text(dc, {item.x + 56, item.y, item.w - 176, item.h}, name, 11, ink);
         text(dc, {item.x + item.w - 100, item.y, 90, item.h}, lpdValueText(knob, value), 11, accent,
@@ -337,7 +337,7 @@ void paintLpdPage(HDC dc, int display, const lab::Snapshot& snapshot) {
 bool clickLpdPageDisplay(int x, int y, bool right, int& display) {
     if (lpdPage >= 6 && masterFxToggleBox(display).contains(x, y)) {
         const int stage = (lpdPage - 6) * 2 + display;
-        engine.setMasterStage(lab::MasterStage(stage), !engine.snapshot().masterFx.enabled[stage]);
+        engine().setMasterStage(lab::MasterStage(stage), !engine().snapshot().masterFx.enabled[stage]);
         markProjectDirty();
         return true;
     }

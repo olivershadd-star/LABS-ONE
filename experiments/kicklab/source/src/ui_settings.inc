@@ -190,7 +190,7 @@ void chooseWallpaper() {
                    [](wchar_t c) { return wchar_t(std::towlower(c)); });
     if (extension != L".png" && extension != L".jpg" && extension != L".jpeg" && extension != L".bmp") {
         MessageBoxW(window, L"Format non reconnu. Utilise une image PNG, JPG, JPEG ou BMP.",
-                    L"Fond d’écran KICK", MB_OK | MB_ICONINFORMATION);
+                    L"Fond d’écran", MB_OK | MB_ICONINFORMATION);
         return;
     }
     std::error_code ec;
@@ -209,7 +209,7 @@ void chooseWallpaper() {
         MessageBoxW(
             window,
             (L"Impossible de copier l’image dans le dossier portable : " + wide(ec.message())).c_str(),
-            L"Fond d’écran KICK", MB_OK | MB_ICONINFORMATION);
+            L"Fond d’écran", MB_OK | MB_ICONINFORMATION);
         return;
     }
     loadWallpaper(destination);
@@ -246,11 +246,11 @@ void appearanceMenu() {
         chooseAppearanceColor(themePads);
     else if (choice == 925) {
         themeBackground = bg;
-        themeButtons = RGB(28, 34, 45);
-        themePads = RGB(132, 161, 250);
+        themeButtons = RGB(37, 37, 40);
+        themePads = RGB(150, 150, 156);
         loadWallpaper({});
         saveAppearance();
-        status = L"Apparence KICK réinitialisée.";
+        status = L"Apparence réinitialisée.";
     } else if (choice == 926)
         ShellExecuteW(window, L"open", appearanceDirectory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (choice)

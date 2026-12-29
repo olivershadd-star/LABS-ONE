@@ -127,14 +127,14 @@ void showSurfaceHome() {
     for (int display = 0; display < lab::SurfaceDisplays; ++display)
         surface.bindDisplay(display, lab::DisplayModule::Menu);
     surface.focusDisplay(0);
-    status = L"Menu KICK — les deux écrans sont revenus à l'accueil.";
+    status = L"Menu — toutes les pages. PISTES revient au montage.";
 }
 
 void selectTrack(int track) {
     stepTrack = std::clamp(track, 0, lab::Pads - 1);
     selected = stepTrack;
     surface.selectPad(selected);
-    engine.selectTrack(stepTrack);
+    engine().selectTrack(stepTrack);
     for (auto& binding : surface.displays)
         if (binding.module == lab::DisplayModule::Events)
             binding.pad = stepTrack;
@@ -142,10 +142,10 @@ void selectTrack(int track) {
 
 void selectGroupBlock(int group) {
     group = std::clamp(group, 0, lab::Groups - 1);
-    const auto before = engine.snapshot();
+    const auto before = engine().snapshot();
     std::wstring prefix;
     if (duplicateSourceSequence >= 0) {
-        engine.copySequence(duplicateSourceSequence, group);
+        engine().copySequence(duplicateSourceSequence, group);
         markProjectDirty();
         prefix = L"Pattern " + number(duplicateSourceSequence + 1) + L" copié vers " +
                  std::wstring(1, wchar_t(L'A' + group)) + L". ";
@@ -153,9 +153,12 @@ void selectGroupBlock(int group) {
     }
     editBlock = group;
     editMeasure = 0;
-    engine.setGroup(group);
+    if (allTracks)
+        rack.setGroupAll(group);
+    else
+        engine().setGroup(group);
     markProjectDirty();
-    const auto after = engine.snapshot();
+    const auto after = engine().snapshot();
     padGroup = group;
     programSelected = after.sequences[group].program;
     if (before.playing && after.group != group)
@@ -183,6 +186,17 @@ static constexpr std::array<int, 4> ClipLaunchDivisions{0, 1, 4, 16};
 void closeSurfaceModule() {
     const int display = surface.focusedDisplay;
     const auto module = surface.displays[display].module;
+    if (module == lab::DisplayModule::ModuleChoice || module == lab::DisplayModule::ModuleEdit) {
+        showTracks(1);
+        return;
+    }
+    if (isTrackModule(module) || (module == lab::DisplayModule::Menu && !smoke)) {
+        if (module == lab::DisplayModule::Tracks || module == lab::DisplayModule::Chain)
+            showSurfaceHome();
+        else
+            showTracks();
+        return;
+    }
     if (module == lab::DisplayModule::MacroMotion) {
         showMacros(0);
         return;
@@ -207,7 +221,7 @@ void closeSurfaceModule() {
     if (module != lab::DisplayModule::Menu)
         showSurfaceHome();
     else
-        status = L"KICK / Retour — aucun écran enfant ouvert.";
+        status = L"Aucun écran enfant ouvert.";
 }
 
 void writeTrackAutomationPoint(int track) {
@@ -221,7 +235,7 @@ void writeTrackAutomationPoint(int track) {
     const auto& value = snapshot.sequences[snapshot.sequence].tracks[track];
     const auto parameter =
         mixerParameter == 0 ? lab::TrackAutomationParameter::Level : lab::TrackAutomationParameter::Pan;
-    engine.setTrackAutomationPoint(
+    engine().setTrackAutomationPoint(
         track, step, parameter, mixerParameter == 0 ? value.level : (value.pan + 1.) * .5, snapshot.sequence);
     markProjectDirty();
     status = L"AUTO WRITE · pattern " + number(snapshot.sequence + 1) + L" · piste " + number(track + 1) +
@@ -238,7 +252,7 @@ void writeEffectAutomationPoint(int pad, int slot, int parameter, double ratio) 
     const int step = snapshot.playing && (editBlock < 0 || editBlock == snapshot.group)
                          ? snapshot.playBar * lab::Steps + std::max(0, snapshot.step)
                          : snapshot.viewBar * lab::Steps + std::clamp(eventStep, 0, lab::Steps - 1);
-    engine.setEffectAutomationPoint(pad, slot, parameter, step, ratio, snapshot.sequence);
+    engine().setEffectAutomationPoint(pad, slot, parameter, step, ratio, snapshot.sequence);
     markProjectDirty();
     status = L"AUTO FX · pattern " + number(snapshot.sequence + 1) + L" · pad " + number(pad + 1) +
              L" · slot " + number(slot + 1) + L" · " +
@@ -249,17 +263,17 @@ void handleAutomationCommand(bool clear) {
     const auto module = surface.displays[surface.focusedDisplay].module;
     if (clear && (module == lab::DisplayModule::MacroMotion ||
                   (module == lab::DisplayModule::LpdPage && lpdPage >= 4 && lpdPage <= 5))) {
-        engine.clearMacroAutomation(motionIndex(), workspaceSnapshot().sequence);
+        engine().clearMacroAutomation(motionIndex(), workspaceSnapshot().sequence);
         markProjectDirty();
         return;
     }
     if (clear && module == lab::DisplayModule::LpdPage && lpdPage < 6) {
-        const auto target = lpdPageTarget(engine.snapshot(), lpdPage, selectedMacro);
+        const auto target = lpdPageTarget(engine().snapshot(), lpdPage, selectedMacro);
         using Parameter = lab::QLinkParameter;
         if (target.parameter == Parameter::Insert)
-            engine.clearEffectAutomation(target.pad, target.slot, target.control);
+            engine().clearEffectAutomation(target.pad, target.slot, target.control);
         else if (target.parameter == Parameter::TrackLevel || target.parameter == Parameter::TrackPan)
-            engine.clearTrackAutomation(target.pad, target.parameter == Parameter::TrackLevel
+            engine().clearTrackAutomation(target.pad, target.parameter == Parameter::TrackLevel
                                                         ? lab::TrackAutomationParameter::Level
                                                         : lab::TrackAutomationParameter::Pan);
         else
@@ -269,13 +283,13 @@ void handleAutomationCommand(bool clear) {
         return;
     }
     if (clear && module == lab::DisplayModule::Inserts && lastEffectPad >= 0) {
-        engine.clearEffectAutomation(lastEffectPad, lastEffectSlot, lastEffectParameter);
+        engine().clearEffectAutomation(lastEffectPad, lastEffectSlot, lastEffectParameter);
         markProjectDirty();
         status = L"Automation du dernier paramètre FX touché effacée.";
         return;
     }
     if (clear) {
-        engine.clearTrackAutomation(stepTrack, mixerParameter == 0 ? lab::TrackAutomationParameter::Level
+        engine().clearTrackAutomation(stepTrack, mixerParameter == 0 ? lab::TrackAutomationParameter::Level
                                                                    : lab::TrackAutomationParameter::Pan);
         markProjectDirty();
         status = L"Automation " + std::wstring(mixerParameter == 0 ? L"LEVEL" : L"PAN") +
@@ -293,8 +307,12 @@ void setSurfaceQLink(int display, int knob, double ratio) {
         return;
     auto& binding = surface.displays[display];
     ratio = std::clamp(ratio, 0., 1.);
+    if (isTrackModule(binding.module)) {
+        setTrackKnob(display, knob, ratio);
+        return;
+    }
     if (binding.module == lab::DisplayModule::LpdPage) {
-        setLpdPageControl(engine.snapshot(), display * 4 + knob, ratio);
+        setLpdPageControl(engine().snapshot(), display * 4 + knob, ratio);
         return;
     }
     if (binding.module == lab::DisplayModule::Routing) {
@@ -328,7 +346,7 @@ void setSurfaceQLink(int display, int knob, double ratio) {
         return;
     }
     if (binding.module == lab::DisplayModule::LoopPoints) {
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         setLoopPoint(knob, int(std::lround(ratio * (snapshot.sequences[snapshot.sequence].bars - 1))));
         return;
     }
@@ -348,7 +366,7 @@ void setSurfaceQLink(int display, int knob, double ratio) {
     }
     if (binding.module == lab::DisplayModule::NoteRepeat) {
         if (knob == 0)
-            engine.setRepeatDivision(4 << int(std::lround(ratio * 3)));
+            engine().setRepeatDivision(4 << int(std::lround(ratio * 3)));
         return;
     }
     if (binding.module == lab::DisplayModule::Variation) {
@@ -413,11 +431,11 @@ void setSurfaceQLink(int display, int knob, double ratio) {
               slot = std::clamp(binding.slot, 0, lab::InsertSlots - 1);
     const int parameter = binding.parameterForKnob(knob);
     const int program = workspaceProgram();
-    auto edit = engine.padEdit(pad, program);
+    auto edit = engine().padEdit(pad, program);
     auto& insert = edit.inserts[slot];
     if (parameter >= 0 && parameter < lab::insertParameterCount(insert.effect)) {
         insert.parameters[parameter] = ratio;
-        engine.setEdit(pad, edit, program);
+        engine().setEdit(pad, edit, program);
         markProjectDirty();
         writeEffectAutomationPoint(pad, slot, parameter, ratio);
     }
@@ -427,6 +445,10 @@ void turnSurfaceQLink(int display, int knob, int delta) {
     if (display < 0 || display >= lab::SurfaceDisplays || knob < 0 || knob >= lab::SurfaceQLinks || !delta)
         return;
     auto& binding = surface.displays[display];
+    if (isTrackModule(binding.module)) {
+        turnTrackKnob(display, knob, delta);
+        return;
+    }
     if (binding.module == lab::DisplayModule::MacroMotion) {
         turnMacroMotionKnob(display, knob, delta);
         return;
@@ -437,7 +459,7 @@ void turnSurfaceQLink(int display, int knob, int delta) {
     }
     if (binding.module == lab::DisplayModule::Volume) {
         if (knob == 0)
-            setSurfaceQLink(display, 0, (std::round(engine.snapshot().volume * 100.) + delta) / 100.);
+            setSurfaceQLink(display, 0, (std::round(engine().snapshot().volume * 100.) + delta) / 100.);
         return;
     }
     if (binding.module == lab::DisplayModule::Keygroups) {
@@ -543,7 +565,7 @@ void turnSurfaceQLink(int display, int knob, int delta) {
         return;
     const int pad = std::clamp(binding.pad, 0, lab::Pads - 1),
               slot = std::clamp(binding.slot, 0, lab::InsertSlots - 1);
-    const auto insert = engine.padEdit(pad, workspaceProgram()).inserts[slot];
+    const auto insert = engine().padEdit(pad, workspaceProgram()).inserts[slot];
     const int parameter = binding.parameterForKnob(knob);
     if (parameter < 0 || parameter >= lab::insertParameterCount(insert.effect))
         return;
@@ -574,6 +596,10 @@ void selectSurfaceMenu(int item) {
 }
 
 void moveSurfaceMenu(int dx, int dy) {
+    if (isTrackModule(surface.displays[surface.focusedDisplay].module)) {
+        moveTrackPage(dx, dy);
+        return;
+    }
     const auto module = surface.displays[surface.focusedDisplay].module;
     using Module = lab::DisplayModule;
     if (module == Module::InsertPads) {
@@ -702,6 +728,10 @@ void moveSurfaceMenu(int dx, int dy) {
 void turnSurfaceMenu(int delta) {
     if (!delta)
         return;
+    if (isTrackModule(surface.displays[surface.focusedDisplay].module)) {
+        turnTrackPage(delta);
+        return;
+    }
     const auto module = surface.displays[surface.focusedDisplay].module;
     if (module == lab::DisplayModule::InsertPads) {
         turnInsertPadsMenu(delta);
@@ -813,6 +843,10 @@ void turnSurfaceMenu(int delta) {
 }
 
 void activateSurfaceMenu() {
+    if (isTrackModule(surface.displays[surface.focusedDisplay].module)) {
+        pushTrackPage();
+        return;
+    }
     const auto module = surface.displays[surface.focusedDisplay].module;
     if (module == lab::DisplayModule::InsertPads) {
         activateInsertPadsMenu();
@@ -959,7 +993,7 @@ void activateSurfaceMenu() {
         openSampleEditor();
         return;
     }
-    status = L"KICK / " + surfaceMenuLabels[item] +
+    status = L"Menu / " + surfaceMenuLabels[item] +
              L" sélectionné — module original pas encore relié à cette base Windows.";
 }
 
@@ -967,7 +1001,7 @@ bool surfaceWheel(int x, int y, int delta) {
     if (tab != 0)
         return false;
     if (sequencerView && sequencerPanelBox().contains(x, y)) {
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         selectStepBar(snapshot.viewBar + (delta < 0 ? 1 : -1));
         return true;
     }
@@ -987,7 +1021,9 @@ bool surfaceWheel(int x, int y, int delta) {
     for (int display = 0; display < 2; ++display)
         if (surfaceDisplayBox(display).contains(x, y)) {
             surface.focusDisplay(display);
-            if (surface.displays[display].module == lab::DisplayModule::Menu)
+            if (isTrackModule(surface.displays[display].module))
+                turnTrackPage(-delta);
+            else if (surface.displays[display].module == lab::DisplayModule::Menu)
                 turnSurfaceMenu(delta);
             else if (surface.displays[display].module == lab::DisplayModule::Browser)
                 moveSurfaceBrowserSelection(display, -delta);
@@ -1030,7 +1066,7 @@ bool surfaceClick(int x, int y, bool right) {
                     }
                 }
                 if (!right &&
-                    (custom || module == lab::DisplayModule::LpdPage ||
+                    (custom || isTrackModule(module) || module == lab::DisplayModule::LpdPage ||
                      module == lab::DisplayModule::Routing || module == lab::DisplayModule::AudioTimeline ||
                      module == lab::DisplayModule::MidiProgram || module == lab::DisplayModule::Chords ||
                      module == lab::DisplayModule::Keygroups || module == lab::DisplayModule::Inserts ||
@@ -1052,6 +1088,8 @@ bool surfaceClick(int x, int y, bool right) {
             continue;
         surface.focusDisplay(display);
         auto& binding = surface.displays[display];
+        if (isTrackModule(binding.module))
+            return clickTrackDisplay(x, y, right, display);
         if (binding.module == lab::DisplayModule::LpdPage) {
             return clickLpdPageDisplay(x, y, right, display);
         }
@@ -1168,7 +1206,7 @@ void paintRotary(HDC dc, int x, int y, int radius, double value, bool active) {
     for (int segment = 0; segment <= segments; ++segment)
         arc[segment] = point(double(segment) / segments, radius + 4);
     HBRUSH face = CreateSolidBrush(themeButtons);
-    HPEN outline = CreatePen(PS_SOLID, 1, RGB(56, 74, 89));
+    HPEN outline = CreatePen(PS_SOLID, 1, RGB(74, 74, 77));
     auto oldBrush = SelectObject(dc, face), oldPen = SelectObject(dc, outline);
     Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
     Polyline(dc, arc.data(), segments + 1);
@@ -1193,12 +1231,14 @@ void paintSurfaceKnob(HDC dc, int display, int knob, const lab::Snapshot& snapsh
     const auto& binding = surface.displays[display];
     const bool custom =
         binding.module == lab::DisplayModule::QLinks ||
-        (binding.module != lab::DisplayModule::LpdPage && binding.module != lab::DisplayModule::Volume &&
+        (!isTrackModule(binding.module) && binding.module != lab::DisplayModule::LpdPage && binding.module != lab::DisplayModule::Volume &&
          snapshot.programs[snapshot.program].customQLinks);
     const int link = qLinkBank * 8 + display * 4 + knob;
     if (custom) {
         ratio = lab::customQLinkValue(snapshot, link);
         assigned = ratio >= 0;
+    } else if (isTrackModule(binding.module)) {
+        assigned = trackKnob(display, knob, ratio);
     } else if (binding.module == lab::DisplayModule::Volume) {
         ratio = knob == 0 ? snapshot.volume : .5;
         assigned = knob == 0;
@@ -1372,8 +1412,12 @@ void paintSurfaceDisplay(HDC dc, int display, const lab::Snapshot& snapshot) {
     auto module = surfaceModuleBox(display), box = surfaceDisplayBox(display);
     bool focused = surface.focusedDisplay == display;
     round(dc, module, panel, focused ? accent : line);
-    round(dc, box, RGB(9, 18, 22), focused ? accent : RGB(34, 48, 57));
+    round(dc, box, RGB(19, 19, 22), focused ? accent : RGB(48, 48, 51));
     const auto& binding = surface.displays[display];
+    if (isTrackModule(binding.module)) {
+        paintTrackDisplay(dc, display);
+        return;
+    }
     if (binding.module == lab::DisplayModule::LpdPage) {
         paintLpdPage(dc, display, snapshot);
         return;
@@ -1503,11 +1547,11 @@ void paintSurfaceDisplay(HDC dc, int display, const lab::Snapshot& snapshot) {
         return;
     }
     text(dc, {box.x + 14, box.y + 9, 250, 24},
-         L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  MENU KICK", 12, focused ? accent : muted,
+         L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  MENU", 12, focused ? accent : muted,
          FW_SEMIBOLD);
     text(dc, {box.x + 316, box.y + 9, 124, 24}, L"PAGE " + number(display + 1) + L" / 2", 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int local = 0; local < 8; ++local) {
         int item = display * 8 + local;
         auto b = surfaceDisplayItemBox(display, local);
@@ -1515,7 +1559,7 @@ void paintSurfaceDisplay(HDC dc, int display, const lab::Snapshot& snapshot) {
         if (selected)
             round(dc, b, accent, accent);
         else
-            fill(dc, b, local % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, b, local % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {b.x + 10, b.y, b.w - 20, b.h}, number(item + 1) + L"  " + surfaceMenuLabels[item], 11,
              selected ? bg : ink, selected ? FW_SEMIBOLD : FW_NORMAL);
     }
@@ -1523,6 +1567,8 @@ void paintSurfaceDisplay(HDC dc, int display, const lab::Snapshot& snapshot) {
 
 std::wstring surfaceSoftLabel(int display, int soft, const lab::Snapshot& snapshot) const {
     const auto module = surface.displays[display].module;
+    if (isTrackModule(module))
+        return trackSoftLabel(display, soft);
     if (module == lab::DisplayModule::LpdPage)
         return lpdPageNames[display * 4 + soft];
     if (module == lab::DisplayModule::Routing)
@@ -1655,6 +1701,10 @@ void activateSurfaceSoft(int display, int soft, int bank = -1) {
         else
             mixerBank = std::clamp(bank, 0, 1);
     }
+    if (isTrackModule(module)) {
+        pushTrackSoft(display, soft);
+        return;
+    }
     if (module == lab::DisplayModule::LpdPage) {
         openLpdPage(display * 4 + soft);
         return;
@@ -1746,7 +1796,7 @@ void activateSurfaceSoft(int display, int soft, int bank = -1) {
         return;
     }
     if (module == lab::DisplayModule::NoteRepeat) {
-        engine.setRepeatDivision(4 << soft);
+        engine().setRepeatDivision(4 << soft);
         return;
     }
     if (module == lab::DisplayModule::FixedVelocity) {
@@ -1754,7 +1804,7 @@ void activateSurfaceSoft(int display, int soft, int bank = -1) {
         return;
     }
     if (module == lab::DisplayModule::Swing) {
-        engine.setSequenceSwing(std::array<int, 4>{50, 55, 60, 67}[soft]);
+        engine().setSequenceSwing(std::array<int, 4>{50, 55, 60, 67}[soft]);
         markProjectDirty();
         return;
     }
@@ -1801,6 +1851,12 @@ void activateSurfaceSoft(int display, int soft, int bank = -1) {
     status = L"Soft contextuel " + number(mixerBank * 8 + display * 4 + soft + 1) + L" reçu.";
 }
 
+bool surfaceSoftLit(int display, int soft) const {
+    if (isTrackModule(surface.displays[display].module))
+        return trackSoftLit(display, soft);
+    return display == 0 && surface.displays[0].module == lab::DisplayModule::Browser && soft == libraryPage;
+}
+
 void activateMenuSoft(int display, int soft) {
     static const std::array<int, 8> items = {0, 1, 2, 3, 4, 11, 12, 15};
     selectSurfaceMenu(items[display * 4 + soft]);
@@ -1812,8 +1868,7 @@ void paintSurface(HDC dc, const lab::Snapshot& snapshot) {
     for (int display = 0; display < 2; ++display)
         for (int soft = 0; soft < 4; ++soft)
             button(dc, surfaceSoftButtonBox(display, soft), surfaceSoftLabel(display, soft, snapshot),
-                   display == 0 && surface.displays[0].module == lab::DisplayModule::Browser &&
-                       soft == libraryPage);
+                   surfaceSoftLit(display, soft));
     paintSurfaceDisplay(dc, 0, snapshot);
     paintSurfaceDisplay(dc, 1, snapshot);
     for (int display = 0; display < 2; ++display)

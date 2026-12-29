@@ -84,11 +84,11 @@ static INT_PTR CALLBACK textValueDialog(HWND hwnd, UINT message, WPARAM key, LPA
         const auto number = GetDlgItemInt(hwnd, 100, &valid, FALSE);
         if (!valid || number < 1 || number > unsigned(result.maximum)) {
             const auto hint = L"Saisis un nombre de 1 à " + std::to_wstring(result.maximum) + L".";
-            MessageBoxW(hwnd, hint.c_str(), L"Séquenceur KICK", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(hwnd, hint.c_str(), L"Séquenceur", MB_OK | MB_ICONINFORMATION);
             return TRUE;
         }
     } else if (!lab::validLibraryName(std::filesystem::path(value))) {
-        MessageBoxW(hwnd, L"Saisis un nom de fichier ou de dossier valide.", L"Bibliothèque KICK",
+        MessageBoxW(hwnd, L"Saisis un nom de fichier ou de dossier valide.", L"Bibliothèque",
                     MB_OK | MB_ICONINFORMATION);
         return TRUE;
     }
@@ -206,7 +206,7 @@ bool prepareLibraryRoot(int page) {
 }
 void libraryMoved(int display, const std::filesystem::path& from, const std::filesystem::path& to,
                   bool directory, bool highlight) {
-    if (engine.relocateSampleReferences(from.u8string(), to.u8string(), directory))
+    if (engine().relocateSampleReferences(from.u8string(), to.u8string(), directory))
         markProjectDirty();
     if (directory)
         for (auto& browser : browsers) {
@@ -249,7 +249,7 @@ void savePadToLibrary(int display = -1, bool renderSound = false) {
             throw std::runtime_error("Ce nom de WAV existe déjà.");
         if (renderSound) {
             std::string error;
-            if (!engine.exportPadWav(state.sequence, selected, destination.u8string(), error))
+            if (!engine().exportPadWav(state.sequence, selected, destination.u8string(), error))
                 throw std::runtime_error(error);
         } else if (!std::filesystem::copy_file(source, destination)) {
             throw std::runtime_error("Impossible de sauvegarder le WAV.");

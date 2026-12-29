@@ -113,11 +113,16 @@ void drainMidiOutput() {
     if (host)
         return;
     std::array<uint32_t, 1024> messages{};
-    const int count = engine.readMidiOutput(messages.data(), int(messages.size()));
-    for (int i = 0; midiOutput && i < count; ++i) {
-        if (midiOutShortMsg(midiOutput, messages[i]) != MMSYSERR_NOERROR) {
-            closeMidiOutput();
-            status = L"Sortie MIDI déconnectée. Choisis un port dans Settings.";
+    for (int source = 0; source < lab::Tracks; ++source) {
+        auto& from = rack.engine(source);
+        if (source && &from == &rack.conductor())
+            continue;
+        const int count = from.readMidiOutput(messages.data(), int(messages.size()));
+        for (int i = 0; midiOutput && i < count; ++i) {
+            if (midiOutShortMsg(midiOutput, messages[i]) != MMSYSERR_NOERROR) {
+                closeMidiOutput();
+                status = L"Sortie MIDI déconnectée. Choisis un port dans Settings.";
+            }
         }
     }
 }
@@ -500,14 +505,14 @@ void recoverMidiProfiles() {
 void midiKeyboardData(int type, int note, int velocity, unsigned sourceKey) {
     if (type != 0x90 || velocity == 0)
         return;
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     int pad = sequence.melodySourceTrack();
     if (sequence.mode == lab::PerformanceMode::Drum) {
         if (sequence.editMelodyTrack < 0)
             pad = selected;
-        engine.setPerformanceMode(lab::PerformanceMode::Chromatic);
-        engine.setMelodicSourcePad(pad);
+        engine().setPerformanceMode(lab::PerformanceMode::Chromatic);
+        engine().setMelodicSourcePad(pad);
         markProjectDirty();
     }
     const lab::MelodyNotes notes{note, -1, -1, -1};
@@ -599,7 +604,12 @@ void dispatchMidiCommand(int target, bool pressed) {
         case T::GroupG:
         case T::GroupH:
             if (pressed)
-                selectGroupBlock(target - int(T::GroupA));
+            {
+                if (surface.shift)
+                    chooseTrack(target - int(T::GroupA));
+                else
+                    selectGroupBlock(target - int(T::GroupA));
+            }
             break;
         case T::PadMode:
             if (pressed)
@@ -680,11 +690,15 @@ void dispatchMidiCommand(int target, bool pressed) {
             break;
         case T::Channel:
             if (pressed)
-                showSurfaceMidiControl(surface.focusedDisplay);
+                showTracks();
             break;
         case T::Plugin:
-            if (pressed)
-                showSurfacePrograms(surface.focusedDisplay);
+            if (pressed) {
+                if (surface.shift)
+                    showSurfacePrograms(surface.focusedDisplay);
+                else
+                    showModuleEdit();
+            }
             break;
         case T::Ideas:
             if (pressed)
@@ -692,10 +706,7 @@ void dispatchMidiCommand(int target, bool pressed) {
             break;
         case T::Mixer:
             if (pressed) {
-                if (surface.shift)
-                    showSurfacePadMixer(0);
-                else
-                    showSurfaceMixer(0);
+                openMixer();
             }
             break;
         case T::Browser:
@@ -927,7 +938,7 @@ void midiData(unsigned packed, int portIndex = -1) {
     }
     if (type == 0x90 || type == 0x80) {
         const bool pressed = type == 0x90 && data2 > 0;
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         const int activeBank = snapshot.group;
         const int activePad = lab::midiPadInBank(midiPads, activeBank, channel, data1);
         const bool commandNoteMatched =
@@ -943,7 +954,7 @@ void midiData(unsigned packed, int portIndex = -1) {
             const bool usePadMapping = chordBank || snapshot.programs[snapshot.program].keyZones;
             const int local = usePadMapping ? melodicMidiPad(channel, data1) : -1;
             if (pressed && (!chordBank || local >= 0)) {
-                const int note = local >= 0 ? engine.performanceNote(local) : data1;
+                const int note = local >= 0 ? engine().performanceNote(local) : data1;
                 const auto notes = padMode == 2 ? lab::chordForPad(sequence, local, note)
                                                 : lab::MelodyNotes{note, -1, -1, -1};
                 startPadMelody(midiMelody[sourceKey], snapshot, notes, data2);
@@ -1095,7 +1106,7 @@ void midiMenu() {
                                        0, window, nullptr);
     DestroyMenu(menu);
     if (choice && !applyMidiInputChoice(choice))
-        MessageBoxW(window, status.c_str(), L"Entrée MIDI KICK", MB_OK | MB_ICONWARNING);
+        MessageBoxW(window, status.c_str(), L"Entrée MIDI", MB_OK | MB_ICONWARNING);
 }
 
 std::filesystem::path chooseMidiProfile() {

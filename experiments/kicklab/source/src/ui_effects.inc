@@ -138,11 +138,11 @@ bool clickInsertsDisplay(int x, int y, int& display, lab::DisplayBinding& bindin
         return true;
     }
     if (surfaceInsertBypassBox(display).contains(x, y)) {
-        auto edit = engine.padEdit(binding.pad, current.program);
+        auto edit = engine().padEdit(binding.pad, current.program);
         auto& insert = edit.inserts[binding.slot];
         if (insert.effect != lab::InsertEffect::None) {
             insert.bypass = !insert.bypass;
-            engine.setEdit(binding.pad, edit, current.program);
+            engine().setEdit(binding.pad, edit, current.program);
             markProjectDirty();
         }
         return true;
@@ -208,7 +208,7 @@ void paintInsertsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
          FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     button(dc, surfacePagePreviousBox(display), L"<");
     button(dc, surfacePageNextBox(display), L">");
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     for (int s = 0; s < lab::InsertSlots; ++s)
         button(dc, surfaceInsertSlotBox(display, s),
                number(s + 1) + L"  " + insertName(edit.inserts[s].effect), s == slot);
@@ -220,7 +220,7 @@ void paintInsertsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
     for (int knob = 0; knob < lab::SurfaceQLinks; ++knob) {
         const int parameter = binding.parameterForKnob(knob), y = box.y + 142 + knob * 34;
         const bool valid = parameter >= 0 && parameter < count;
-        fill(dc, {box.x + 14, y, box.w - 28, 28}, knob % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+        fill(dc, {box.x + 14, y, box.w - 28, 28}, knob % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {box.x + 24, y, 42, 28}, L"P" + number(display * lab::SurfaceQLinks + knob + 1), 10,
              valid ? accent : muted, FW_SEMIBOLD);
         text(dc, {box.x + 68, y, 220, 28},
@@ -235,13 +235,13 @@ void paintInsertsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box
              valid ? insertValue(insert.effect, parameter, insert.parameters[parameter]) +
                          (points ? L" · A" + number(points) : L"")
                    : L"Non assigné",
-             10, points ? RGB(255, 133, 103) : (valid ? accent : muted), FW_SEMIBOLD,
+             10, points ? carmine : (valid ? accent : muted), FW_SEMIBOLD,
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
     text(dc, {box.x + 14, box.y + 270, box.w - 28, 16},
          automationWrite ? L"AUTO WRITE FX · paramètres et macros enregistrés au step"
                          : L"HAUT/BAS : SLOT · GAUCHE/DROITE : PAGE · ENTER : EFFET",
-         8, automationWrite ? RGB(255, 133, 103) : muted, FW_SEMIBOLD,
+         8, automationWrite ? carmine : muted, FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     return;
 }

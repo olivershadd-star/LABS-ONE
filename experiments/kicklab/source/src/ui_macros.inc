@@ -4,9 +4,9 @@
 
 bool useCustomQLinks(int display) {
     const auto module = surface.displays[display].module;
-    if (module == lab::DisplayModule::LpdPage || module == lab::DisplayModule::Volume)
+    if (module == lab::DisplayModule::LpdPage || module == lab::DisplayModule::Volume || isTrackModule(module))
         return false;
-    return module == lab::DisplayModule::QLinks || engine.customQLinksEnabled();
+    return module == lab::DisplayModule::QLinks || engine().customQLinksEnabled();
 }
 
 void showQLinks() {
@@ -34,7 +34,7 @@ std::wstring qLinkName(const lab::QLinkTarget& target) const {
 }
 
 void chooseQLinkTarget(int logical, bool lpd = false) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int slot = (lpd ? lpdPage - 4 : qLinkBank) * 8 + logical;
     using Parameter = lab::QLinkParameter;
     HMENU menu = CreatePopupMenu();
@@ -91,7 +91,7 @@ void chooseQLinkTarget(int logical, bool lpd = false) {
             status = L"La cible a changé. Sélectionne à nouveau le paramètre.";
         return;
     }
-    if (engine.setQLinkTarget(slot, targets[choice - 1], snapshot.program)) {
+    if (engine().setQLinkTarget(slot, targets[choice - 1], snapshot.program)) {
         markProjectDirty();
         paintSnapshotDirty = true;
         status = L"Q" + number(slot + 1) + L" · " + qLinkName(targets[choice - 1]);
@@ -102,7 +102,7 @@ void chooseQLinkTarget(int logical, bool lpd = false) {
 void applyCustomQLink(int display, int knob, double value, bool relative) {
     selectedQLink = display * 4 + knob;
     const int index = qLinkBank * 8 + selectedQLink;
-    if (engine.setCustomQLink(index, value, relative,
+    if (engine().setCustomQLink(index, value, relative,
                               automationWrite ? std::clamp(eventStep, 0, lab::Steps - 1) : -1)) {
         markProjectDirty();
         paintSnapshotDirty = true;
@@ -135,7 +135,7 @@ void moveMacroDrag(int y) {
 
 void turnMacroMotionKnob(int display, int knob, int delta) {
     if (display == 0)
-        setMacroMotionRatio(knob, macroMotionRatio(engine.snapshot().macroMotion[motionIndex()], knob) +
+        setMacroMotionRatio(knob, macroMotionRatio(engine().snapshot().macroMotion[motionIndex()], knob) +
                                       delta * (knob == 0 ? .25 : .01));
     return;
 }
@@ -185,7 +185,7 @@ void paintQLinksDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Box&
         const auto& target = program.qLinks[index];
         const bool chosen = logical == selectedQLink;
         const double value = lab::customQLinkValue(snapshot, index);
-        round(dc, area, chosen ? RGB(31, 62, 59) : panel, chosen ? accent : line);
+        round(dc, area, chosen ? goldShade : panel, chosen ? accent : line);
         text(dc, {area.x + 10, area.y, area.w - 125, area.h},
              L"Q" + number(index + 1) + L" · " + qLinkName(target), 11, ink, FW_SEMIBOLD,
              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -223,7 +223,7 @@ void paintMacroMotionDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
 
 void activateQLinksSoft(int display, int soft) {
     if (soft < 2) {
-        engine.setCustomQLinksEnabled(soft == 1);
+        engine().setCustomQLinksEnabled(soft == 1);
         markProjectDirty();
         paintSnapshotDirty = true;
     } else if (soft == 2)

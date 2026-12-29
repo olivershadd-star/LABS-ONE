@@ -3,7 +3,7 @@
 // Fichier inclus dans la classe App de windows.cpp (fonctions membres uniquement).
 
 void showSurfacePrograms(int display = 0) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     programSelected = std::clamp(snapshot.sequences[snapshot.sequence].program, 0, lab::Programs - 1);
     for (int screen = 0; screen < lab::SurfaceDisplays; ++screen)
         surface.bindDisplay(screen, lab::DisplayModule::Programs, 0, 0, screen);
@@ -13,12 +13,12 @@ void showSurfacePrograms(int display = 0) {
 }
 
 void assignSelectedProgram() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (programSelected < 0 || programSelected >= lab::Programs || !snapshot.programs[programSelected].used) {
         status = L"Program vide — crée ou duplique d'abord un Program.";
         return;
     }
-    if (engine.assignProgramToSequence(snapshot.sequence, programSelected)) {
+    if (engine().assignProgramToSequence(snapshot.sequence, programSelected)) {
         markProjectDirty();
         status = L"Pattern " + number(snapshot.sequence + 1) + L" relié à " +
                  wide(snapshot.programs[programSelected].name) + L".";
@@ -26,9 +26,9 @@ void assignSelectedProgram() {
 }
 
 void createSurfaceProgram(bool duplicate, lab::ProgramType type = lab::ProgramType::Drum) {
-    const auto snapshot = engine.snapshot();
-    int created = duplicate ? engine.duplicateProgram(programSelected)
-                            : engine.createProgram(type == lab::ProgramType::Drum
+    const auto snapshot = engine().snapshot();
+    int created = duplicate ? engine().duplicateProgram(programSelected)
+                            : engine().createProgram(type == lab::ProgramType::Drum
                                                        ? "Drum Program " + std::to_string(programSelected + 1)
                                                        : "",
                                                    type);
@@ -38,12 +38,12 @@ void createSurfaceProgram(bool duplicate, lab::ProgramType type = lab::ProgramTy
         return;
     }
     programSelected = created;
-    engine.assignProgramToSequence(snapshot.sequence, created);
+    engine().assignProgramToSequence(snapshot.sequence, created);
     markProjectDirty();
     surface.focusDisplay(created / 8);
-    const auto updated = engine.snapshot();
+    const auto updated = engine().snapshot();
     if (!duplicate && type == lab::ProgramType::Keygroup && updated.program == created) {
-        engine.setRootNote(60);
+        engine().setRootNote(60);
         selectKeyZone(0);
         showSurfaceKeygroups();
         return;
@@ -78,7 +78,7 @@ Box audioRegionBox(int display, int row) const {
 }
 
 void editAudioRegion(int page, int knob, double value, bool relative) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const auto& regions = sequence.audioRegions;
     if (regions.empty())
@@ -106,15 +106,15 @@ void editAudioRegion(int page, int knob, double value, bool relative) {
     } else {
         region.offset = std::clamp(relative ? region.offset + value * .01 : value * .99, 0., .99);
     }
-    if (engine.setAudioRegion(audioRegionSelected, region))
+    if (engine().setAudioRegion(audioRegionSelected, region))
         markProjectDirty();
 }
 
 void addSurfaceAudioRegion() {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& sequence = snapshot.sequences[snapshot.sequence];
     const int step = std::clamp(eventStep, 0, sequence.meter().stepsPerBar() - 1);
-    const int index = engine.addAudioRegion(selected, snapshot.viewBar * lab::Steps + step);
+    const int index = engine().addAudioRegion(selected, snapshot.viewBar * lab::Steps + step);
     if (index >= 0) {
         audioRegionSelected = index;
         markProjectDirty();
@@ -124,12 +124,12 @@ void addSurfaceAudioRegion() {
 }
 
 void deleteSurfaceProgram() {
-    const auto snapshot = engine.snapshot();
-    if (engine.deleteProgram(programSelected)) {
+    const auto snapshot = engine().snapshot();
+    if (engine().deleteProgram(programSelected)) {
         markProjectDirty();
         status = L"Program supprimé.";
         for (int i = 0; i < lab::Programs; ++i)
-            if (engine.snapshot().programs[i].used) {
+            if (engine().snapshot().programs[i].used) {
                 programSelected = i;
                 break;
             }
@@ -138,18 +138,18 @@ void deleteSurfaceProgram() {
 }
 
 void setMidiProgramKnob(int knob, double ratio) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& program = snapshot.programs[snapshot.program];
-    engine.setMidiProgram(knob == 0 ? 1 + int(std::lround(ratio * 15)) : program.midiChannel,
+    engine().setMidiProgram(knob == 0 ? 1 + int(std::lround(ratio * 15)) : program.midiChannel,
                           knob == 1 ? int(std::lround(ratio * (128 - lab::Pads))) : program.midiFirstNote);
     markProjectDirty();
     return;
 }
 
 void turnMidiProgramKnob(int knob, int delta) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& program = snapshot.programs[snapshot.program];
-    engine.setMidiProgram(std::clamp(program.midiChannel + (knob == 0 ? delta : 0), 1, 16),
+    engine().setMidiProgram(std::clamp(program.midiChannel + (knob == 0 ? delta : 0), 1, 16),
                           std::clamp(program.midiFirstNote + (knob == 1 ? delta : 0), 0, 128 - lab::Pads));
     markProjectDirty();
     return;
@@ -166,7 +166,7 @@ void moveProgramsMenu(int dx, int dy) {
 }
 
 bool clickAudioTimelineDisplay(int x, int y, int& display) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const int count = int(snapshot.sequences[snapshot.sequence].audioRegions.size());
     const int first = std::clamp(audioRegionSelected - 1, 0, std::max(0, count - 4));
     for (int row = 0; row < 4 && first + row < count; ++row) {
@@ -200,7 +200,7 @@ void paintProgramsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
          focused ? accent : muted, FW_SEMIBOLD);
     text(dc, {box.x + 316, box.y + 9, 124, 24}, L"PATTERN " + number(snapshot.sequence + 1), 9, muted,
          FW_NORMAL, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const int assigned = snapshot.sequences[snapshot.sequence].program;
     for (int local = 0; local < 8; ++local) {
         const int index = display * 8 + local;
@@ -210,7 +210,7 @@ void paintProgramsDisplay(HDC dc, int display, const lab::Snapshot& snapshot, Bo
         if (selectedProgram)
             round(dc, b, accent, accent);
         else
-            fill(dc, b, local % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, b, local % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         text(dc, {b.x + 9, b.y + 3, b.w - 18, 18},
              number(index + 1) + L"  " + (info.used ? wide(info.name) : L"— SLOT VIDE —"), 9,
              selectedProgram ? bg : (info.used ? ink : muted), selectedProgram ? FW_SEMIBOLD : FW_NORMAL);
@@ -303,7 +303,7 @@ void activateProgramsSoft(int display, int soft) {
             deleteSurfaceProgram();
     } else {
         if (soft < 2) {
-            const auto snapshot = engine.snapshot();
+            const auto snapshot = engine().snapshot();
             if (programSelected >= 0 && programSelected < lab::Programs &&
                 snapshot.programs[programSelected].used) {
                 assignSelectedProgram();
@@ -325,7 +325,7 @@ void activateAudioTimelineSoft(int display, int soft) {
     if (soft == 0)
         addSurfaceAudioRegion();
     else if (soft == 1) {
-        if (engine.deleteAudioRegion(audioRegionSelected))
+        if (engine().deleteAudioRegion(audioRegionSelected))
             markProjectDirty();
     } else if (soft == 2)
         showSurfaceBrowser(display);

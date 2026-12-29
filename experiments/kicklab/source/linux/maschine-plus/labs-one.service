@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# LABS ONE on the Maschine+ developer image, in place of the hardware demo.
+[Unit]
+Description=LABS ONE on Maschine+
+RequiresMountsFor=/data
+After=systemd-modules-load.service sound.target
+After=ni-maschine-plus-demo.service ni-mh1071-console.service
+Conflicts=ni-maschine-plus-demo.service ni-mh1071-console.service
+
+[Service]
+# The displays appear a moment after their driver is loaded.
+ExecStartPre=/bin/sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do grep -qs ni_mh1071 /sys/class/graphics/fb*/name && exit 0; sleep 1; done; exit 1"
+# Detach the text console, or it draws over LABS ONE.
+ExecStartPre=/bin/sh -c "for vt in /sys/class/vtconsole/vtcon*; do grep -q \"frame buffer\" $vt/name && echo 0 > $vt/bind; done; true"
+Environment=LABS_HOME=/data/labs-one LABS_AUDIO=plughw:CARD=Plus,DEV=0
+ExecStart=/data/labs-one/LabsOne --maschine-plus --control /run/labs-one-controls
+LimitRTPRIO=90
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

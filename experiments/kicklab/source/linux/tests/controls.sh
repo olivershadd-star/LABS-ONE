@@ -39,14 +39,14 @@ wait 100
 print
 quit
 END
-KICK_HOME="$work/home" KICK_AUDIO="raw:$work/sound.raw" timeout 40 "$program" --control "$work/script" > "$work/log"
+LABS_HOME="$work/home" LABS_AUDIO="raw:$work/sound.raw" timeout 40 "$program" --control "$work/script" > "$work/log"
 cat "$work/log"
 line(){ sed -n "$1p" "$work/log"; }
 fail(){ echo "ECHEC : $1"; exit 1; }
 tempo(){ line "$1" | sed 's/.*tempo=\([0-9.]*\).*/\1/'; }
 line 1 | grep -q 'playing=1' || fail "le pattern ne joue pas"
 [ "$(tempo 2)" != "$(tempo 1)" ] || fail "l'encodeur ne change pas le tempo"
-ls "$work"/home/*.kicklab > /dev/null || fail "aucun projet enregistre"
+ls "$work"/home/*.labsone > /dev/null || fail "aucun projet enregistre"
 [ "$(tempo 3)" != "$(tempo 2)" ] || fail "nouveau projet non cree"
 [ "$(tempo 4)" = "$(tempo 2)" ] || fail "projet enregistre non rouvert"
 [ -s "$work/displays.png" ] || fail "pas d'image des ecrans"

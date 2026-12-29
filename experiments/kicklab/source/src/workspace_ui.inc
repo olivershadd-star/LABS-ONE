@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 int selectedSequence() const {
-    const auto current = engine.snapshot();
+    const auto current = engine().snapshot();
     return editBlock >= 0 ? editBlock : current.sequence;
 }
 lab::Snapshot workspaceSnapshot() {
-    return editBlock >= 0 ? engine.editingSnapshot(editBlock, editMeasure) : engine.snapshot();
+    return editBlock >= 0 ? engine().editingSnapshot(editBlock, editMeasure) : engine().snapshot();
 }
 int workspaceProgram() {
     return workspaceSnapshot().program;
@@ -24,7 +24,7 @@ bool inPadWorkspace() const {
 }
 void openPadWorkspace() {
     if (padMode != 0)
-        engine.setPerformanceMode(lab::PerformanceMode::Drum);
+        engine().setPerformanceMode(lab::PerformanceMode::Drum);
     padMode = 0;
     tab = 0;
     sequencerView = false;
@@ -105,7 +105,7 @@ void runWorkspaceEdit(lab::SurfaceAction action, const lab::EditTarget& target, 
     using Action = lab::SurfaceAction;
     const auto name = editTargetName(target);
     if (action == Action::Copy) {
-        editClipboard = engine.captureEdit(target);
+        editClipboard = engine().captureEdit(target);
         editClipboardName = editClipboard ? name : std::wstring{};
         status = editClipboard ? L"Copie · " + name : L"Sélection indisponible.";
         return;
@@ -118,10 +118,10 @@ void runWorkspaceEdit(lab::SurfaceAction action, const lab::EditTarget& target, 
         MessageBoxW(window, (L"Effacer " + name + L" ?").c_str(), L"Erase",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
         return;
-    auto previous = engine.captureEdit(target);
+    auto previous = engine().captureEdit(target);
     std::string error;
     if (!previous ||
-        !engine.applyEdit(target, action == Action::Paste ? editClipboard.get() : nullptr, error)) {
+        !engine().applyEdit(target, action == Action::Paste ? editClipboard.get() : nullptr, error)) {
         status = error.empty() ? L"Sélection indisponible." : wide(error);
         return;
     }
@@ -134,7 +134,7 @@ void undoWorkspaceEdit() {
     if (!editUndo)
         return;
     std::string error;
-    if (!engine.applyEdit(editUndoTarget, editUndo.get(), error)) {
+    if (!engine().applyEdit(editUndoTarget, editUndo.get(), error)) {
         status = wide(error);
         return;
     }
@@ -170,9 +170,9 @@ void moveFxCatalog(int delta) {
 }
 void confirmFxCatalog() {
     const auto program = workspaceProgram();
-    auto edit = engine.padEdit(fxPad, program);
+    auto edit = engine().padEdit(fxPad, program);
     edit.inserts[selectedInsert] = lab::defaultInsertState(lab::InsertEffect(fxCatalogCursor));
-    engine.setEdit(fxPad, edit, program);
+    engine().setEdit(fxPad, edit, program);
     arrangeSurfaceInsertPages(fxPad, selectedInsert, 0);
     markProjectDirty();
 }
@@ -237,7 +237,7 @@ double macroMotionRatio(lab::MacroMotion motion, int knob) const {
 void setMacroMotionRatio(int knob, double ratio) {
     ratio = std::clamp(ratio, 0., 1.);
     const int index = motionIndex();
-    auto motion = engine.snapshot().macroMotion[index];
+    auto motion = engine().snapshot().macroMotion[index];
     if (knob == 0)
         motion.wave = lab::MacroWave(int(std::lround(4. * ratio)));
     else if (knob == 1)
@@ -246,6 +246,6 @@ void setMacroMotionRatio(int knob, double ratio) {
         motion.depth = ratio;
     else if (knob == 3)
         motion.curve = ratio * 2. - 1.;
-    if (engine.setMacroMotion(index, motion))
+    if (engine().setMacroMotion(index, motion))
         markProjectDirty();
 }

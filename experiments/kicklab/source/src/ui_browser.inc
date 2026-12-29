@@ -48,7 +48,7 @@ void stopBrowserPreview() {
     ++browserPreviewRequest;
     browserPreviewDisplay = -1;
     pendingBrowserPreview.clear();
-    engine.stopPreview();
+    engine().stopPreview();
 }
 
 void finishBrowserPreviewRead() {
@@ -83,7 +83,7 @@ void pollBrowserPreview() {
     const auto result = browserPreview.get();
     if (result.request == browserPreviewRequest && browserPreviewDisplay >= 0) {
         if (result.sample)
-            engine.playPreview(*result.sample);
+            engine().playPreview(*result.sample);
         else
             browsers[browserPreviewDisplay].previewError = L"Préécoute impossible : " + wide(result.error);
     }
@@ -330,11 +330,11 @@ void loadSurfaceBrowserSelection(int display) {
     std::string error;
     stopBrowserPreview();
     if (isBrowserKit(entry.path)) {
-        if (!engine.openKit(entry.path.u8string(), library.u8string(), error, current.sequence)) {
+        if (!engine().openKit(entry.path.u8string(), library.u8string(), error, current.sequence)) {
             status = wide(error);
             return;
         }
-    } else if (!engine.loadForSequence(current.sequence, pad, entry.path.u8string(), error)) {
+    } else if (!engine().loadForSequence(current.sequence, pad, entry.path.u8string(), error)) {
         status = L"Chargement impossible · " + wide(error);
         return;
     }
@@ -349,7 +349,7 @@ void loadBrowserKit() {
         return;
     std::string error;
     stopBrowserPreview();
-    if (engine.openKit(browserKit.u8string(), library.u8string(), error, workspaceSnapshot().sequence)) {
+    if (engine().openKit(browserKit.u8string(), library.u8string(), error, workspaceSnapshot().sequence)) {
         markProjectDirty();
         status = L"Kit chargé · " + browserKit.filename().wstring();
     } else
@@ -470,7 +470,7 @@ void paintBrowserDisplay(HDC dc, int display, Box& box, bool& focused, const lab
          L"ÉCRAN " + std::wstring(display ? L"B" : L"A") + L"  ·  BROWSER  ·  PAD " + padName(binding.pad),
          12, focused ? accent : muted, FW_SEMIBOLD);
     button(dc, surfaceBrowserSourceBox(display), std::wstring(L"DOSSIER · ") + libraryNames[libraryPage]);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     button(dc, surfaceBrowserPreviousBox(display), L"<");
     button(dc, surfaceBrowserCategoryBox(display), surfaceBrowserPath(browser), true);
     button(dc, surfaceBrowserNextBox(display), L">");
@@ -481,7 +481,7 @@ void paintBrowserDisplay(HDC dc, int display, Box& box, bool& focused, const lab
         if (selectedFile)
             round(dc, b, accent, accent);
         else
-            fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+            fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
         const bool directory = index < int(browser.entries.size()) && browser.entries[index].directory;
         const std::wstring name = index < int(browser.entries.size())
                                       ? (directory && browser.entries[index].path == browser.directory
@@ -494,7 +494,7 @@ void paintBrowserDisplay(HDC dc, int display, Box& box, bool& focused, const lab
              selectedFile ? FW_SEMIBOLD : FW_NORMAL);
     }
     if (!browser.previewError.empty())
-        text(dc, {box.x + 14, box.y + 240, box.w - 28, 12}, browser.previewError, 9, RGB(255, 133, 103));
+        text(dc, {box.x + 14, box.y + 240, box.w - 28, 12}, browser.previewError, 9, carmine);
     const bool directory = browser.selected >= 0 && browser.selected < int(browser.entries.size()) &&
                            browser.entries[browser.selected].directory;
     button(dc, surfaceBrowserModeBox(display), surfaceBrowserModeName(browser.auditionMode),

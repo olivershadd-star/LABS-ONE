@@ -1,71 +1,117 @@
-name: LABS ONE Windows x64
+name: LABS ONE
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "labs-one-*"]
     tags: ["labs-one-v*"]
 
 permissions:
   contents: read
 
 jobs:
-  windows-build:
+  windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release --parallel 2
+      - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
-      - name: Assemble portable build
+      - name: Try the interface
+        shell: pwsh
+        run: |
+          $folder = "build/incremental-port/Release"
+          $process = Start-Process "$folder/LabsOne.exe" -ArgumentList "--smoke-test" -PassThru -Wait
+          if (Test-Path "$folder/smoke-trace.txt") { Get-Content "$folder/smoke-trace.txt" }
+          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
+      - name: Assemble
         shell: pwsh
         run: |
           $package = "dist/LABS-ONE-Windows-x64"
           $source = "experiments/kicklab/source"
           New-Item -ItemType Directory -Force "$package/demo-kit", "$package/profiles", "$package/Licences" | Out-Null
-          Copy-Item build/incremental-port/Release/LabsOne.exe "$package/"
-          Copy-Item demo/LABS-ONE-Demo.kicklab "$package/"
+          Copy-Item build/incremental-port/Release/LabsOne.exe, demo/LABS-ONE-Demo.labsone "$package/"
           Copy-Item "$source/demo-kit/*.wav" "$package/demo-kit/"
           Copy-Item experiments/kicklab/profiles/README.txt "$package/profiles/"
           Copy-Item LABS-ONE.md "$package/Lire-moi.md"
-          Copy-Item "$source/LICENSE" "$package/Licences/KICK-AGPL.txt"
-          Copy-Item "$source/vendor/Modular/LICENSE" "$package/Licences/Modular-GPL.txt"
-          Copy-Item "$source/vendor/Modular/THIRD_PARTY_NOTICES.md" "$package/Licences/"
-          Copy-Item "$source/vendor/Modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
+          Copy-Item "$source/LICENSE" "$package/Licences/LABS-ONE-AGPL.txt"
+          Copy-Item NOTICES.md "$package/Licences/"
+          Copy-Item "$source/vendor/modular/THIRD_PARTY_NOTICES.md" "$package/Licences/Modular.md"
+          Copy-Item "$source/vendor/modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
           Copy-Item "$source/vendor/AudIO/airwindows/LICENSE" "$package/Licences/Airwindows-MIT.txt"
-          Copy-Item "$source/vendor/MS1/UPSTREAM.md" "$package/Licences/MS1.md"
       - uses: actions/upload-artifact@v4
         with:
           name: LABS-ONE-Windows-x64
           path: dist/LABS-ONE-Windows-x64/
           if-no-files-found: error
-      - name: Smoke-test Windows interface
-        shell: pwsh
+
+  maschine-plus:
+    # Ubuntu 22.04 has the glibc of Maschine+ (2.35).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the Atom E3940, which has no AVX
         run: |
-          $app = "build/incremental-port/Release/LabsOne.exe"
-          $process = Start-Process $app -ArgumentList "--smoke-test" -PassThru -Wait
-          $log = "build/incremental-port/Release/labs-one-smoke.log"
-          if (Test-Path $log) { Get-Content $log }
-          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
+          # The default GCC 11.4 breaks accented file names.
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12 \
+            -DCMAKE_CXX_FLAGS="-march=x86-64-v2 -mtune=goldmont"
+          cmake --build build --parallel 4
+      - name: Test, with a simulated panel
+        run: |
+          ulimit -s unlimited
+          ctest --test-dir build --output-on-failure
+      - name: Check what the program needs from the system
+        run: |
+          program=build/incremental-port/LabsOne-Linux
+          objdump -p $program | grep NEEDED
+          newest=$(objdump -T $program | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "$newest"
+          test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35
+      - name: Assemble
+        run: |
+          package=dist/LABS-ONE-Maschine-Plus
+          source=experiments/kicklab/source
+          mkdir -p $package/labs-one/Licences
+          strip -o $package/labs-one/LabsOne build/incremental-port/LabsOne-Linux
+          cp demo/LABS-ONE-Demo.labsone $source/linux/maschine-plus/labs-one.sh \
+            $source/linux/maschine-plus/labs-one.service $package/labs-one/
+          cp -r $source/demo-kit $package/labs-one/
+          cp $source/linux/maschine-plus/LISEZ-MOI.txt $source/linux/maschine-plus/INSTALLER.bat $package/
+          cp LABS-ONE.md $package/Mode-emploi.md
+          cp $source/LICENSE $package/labs-one/Licences/LABS-ONE-AGPL.txt
+          cp NOTICES.md $source/vendor/modular/THIRD_PARTY_NOTICES.md $package/labs-one/Licences/
+          cp -r $source/vendor/modular/third_party/surge/licenses $package/labs-one/Licences/Surge
+          cp $source/vendor/AudIO/airwindows/LICENSE $package/labs-one/Licences/Airwindows-MIT.txt
+          cp $source/linux/fonts/LICENSE-Apache-2.0.txt $package/labs-one/Licences/OpenSans-Apache-2.0.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LABS-ONE-Maschine-Plus
+          path: dist/LABS-ONE-Maschine-Plus/
+          if-no-files-found: error
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/labs-one-v')
-    needs: windows-build
+    needs: [windows, maschine-plus]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: NOTES-DE-VERSION.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
-          name: LABS-ONE-Windows-x64
-          path: LABS-ONE-Windows-x64
-      - name: Publish portable Windows ZIP
+          path: packages
+      - name: Publish both ZIP files
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          zip -qr LABS-ONE-Windows-x64.zip LABS-ONE-Windows-x64
-          gh release create "$RELEASE_TAG" LABS-ONE-Windows-x64.zip \
+          cd packages
+          for package in LABS-ONE-Windows-x64 LABS-ONE-Maschine-Plus; do zip -qr $package.zip $package; done
+          gh release create "$RELEASE_TAG" LABS-ONE-Windows-x64.zip LABS-ONE-Maschine-Plus.zip \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "LABS ONE ${RELEASE_TAG#labs-one-}" \
-            --notes "Version portable Windows x64. Le ZIP contient LabsOne.exe, un projet de démo, ses samples et le mode d’emploi."
+            --title "LABS ONE ${RELEASE_TAG#labs-one-v}" --notes-file ../NOTES-DE-VERSION.md

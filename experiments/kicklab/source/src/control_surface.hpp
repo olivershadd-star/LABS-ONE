@@ -393,7 +393,13 @@ enum class DisplayModule {
     InsertPads,
     InsertCatalog,
     Settings,
-    MacroMotion
+    MacroMotion,
+    // LABS ONE
+    Tracks,
+    Chain,
+    ModuleChoice,
+    ModuleEdit,
+    TrackLevels
 };
 
 // A display is only a view onto the shared engine state. Two bindings can show

@@ -19,8 +19,8 @@
     __asm__(".section .rodata\n.balign 16\n.global " #name "\n" #name ":\n.incbin \"" file                   \
             "\"\n.byte 0\n.previous\n");                                                                     \
     extern "C" const unsigned char name[]
-EMBED(kick_font_regular, KICK_FONTS "/OpenSans-Regular.ttf");
-EMBED(kick_font_semibold, KICK_FONTS "/OpenSans-Semibold.ttf");
+EMBED(kick_font_regular, LABS_FONTS "/OpenSans-Regular.ttf");
+EMBED(kick_font_semibold, LABS_FONTS "/OpenSans-Semibold.ttf");
 
 namespace compat {
 enum class Kind {
@@ -290,6 +290,33 @@ BOOL Polyline(HDC dc, const POINT* points, int count) {
     for (int i = 1; i < count; ++i)
         stroke(dc, dc->x(points[i - 1].x) + .5f, dc->y(points[i - 1].y) + .5f, dc->x(points[i].x) + .5f,
                dc->y(points[i].y) + .5f);
+    return TRUE;
+}
+BOOL Polygon(HDC dc, const POINT* points, int count) {
+    if (count < 3)
+        return FALSE;
+    std::vector<std::array<float, 2>> p;
+    float l = 1e9f, t = 1e9f, r = -1e9f, b = -1e9f;
+    for (int i = 0; i < count; ++i) {
+        p.push_back({dc->x(points[i].x), dc->y(points[i].y)});
+        l = std::min(l, p.back()[0]);
+        r = std::max(r, p.back()[0]);
+        t = std::min(t, p.back()[1]);
+        b = std::max(b, p.back()[1]);
+    }
+    shape(*dc, l, t, r, b, dc->now.brush, nullptr, [p](float x, float y) {
+        float nearest = 1e9f;
+        bool inside = false;
+        for (size_t i = 0, j = p.size() - 1; i < p.size(); j = i++) {
+            const float ax = p[j][0], ay = p[j][1], dx = p[i][0] - ax, dy = p[i][1] - ay;
+            const float length = dx * dx + dy * dy;
+            const float at = length > 0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / length, 0.f, 1.f) : 0;
+            nearest = std::min(nearest, std::hypot(x - ax - at * dx, y - ay - at * dy));
+            if ((p[i][1] > y) != (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0])
+                inside = !inside;
+        }
+        return inside ? -nearest : nearest;
+    });
     return TRUE;
 }
 BOOL Arc(HDC dc, int left, int top, int right, int bottom, int startX, int startY, int endX, int endY) {

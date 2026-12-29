@@ -421,9 +421,9 @@ int _wcsicmp(const char* a, const wchar_t* b) {
     return _wcsicmp(fs::path(a).wstring().c_str(), b);
 }
 DWORD GetModuleFileNameW(HMODULE, wchar_t* out, DWORD size) {
-    // KICK_HOME holds the user's samples, kits and settings. It defaults to
+    // LABS_HOME holds the user's samples, kits and settings. It defaults to
     // the program's own folder, as in the portable Windows version.
-    const char* home = std::getenv("KICK_HOME");
+    const char* home = std::getenv("LABS_HOME");
     std::error_code ec;
     const auto path =
         home && *home ? fs::absolute(home, ec) / "KickLab" : fs::read_symlink("/proc/self/exe", ec);
@@ -510,7 +510,7 @@ Alsa& alsa() {
     return instance;
 }
 std::string audioDevice() {
-    const char* name = std::getenv("KICK_AUDIO");
+    const char* name = std::getenv("LABS_AUDIO");
     return name && *name ? name : "default";
 }
 } // namespace
@@ -584,7 +584,7 @@ MMRESULT waveOutGetDevCapsW(UINT_PTR, WAVEOUTCAPSW* caps, UINT) {
     caps->szPname[n] = 0;
     return MMSYSERR_NOERROR;
 }
-// KICK_AUDIO names an ALSA device. "none" runs silently, "raw:<file>" records.
+// LABS_AUDIO names an ALSA device. "none" runs silently, "raw:<file>" records.
 MMRESULT waveOutOpen(HWAVEOUT* out, UINT, const WAVEFORMATEX* format, DWORD_PTR event, DWORD_PTR, DWORD) {
     const auto name = audioDevice();
     auto device = std::make_unique<WaveOut>();

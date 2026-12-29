@@ -226,7 +226,7 @@ void paintMidiControlDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
     text(dc, {box.x + 429, box.y + 9, 109, 24},
          L"PAGE " + number(binding.page + 1) + L" / " + number(midiControlPages(lpd)), 9, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(34, 48, 57));
+    fill(dc, {box.x + 14, box.y + 39, box.w - 28, 1}, RGB(48, 48, 51));
     const auto lpdPort = lpd ? activeLpdPortName() : std::wstring{};
     button(dc, surfaceMidiDeviceBox(display),
            lpd ? (lpdPort.empty() ? L"Choisir le LPD8" : lpdPort) : midiInputName(),
@@ -250,7 +250,7 @@ void paintMidiControlDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
             ? L"EN ATTENTE : actionne " + midiCommandLabels[midiLearnCommand]
             : (midiProfileLoaded ? L"Profil Maschine+ chargé · clic : Learn · droit : option"
                                  : L"Profil Maschine+ vide · clic : Learn · droit : option");
-    text(dc, {box.x + 14, box.y + 114, box.w - 28, 22}, learnText, 9, anyLearn ? RGB(241, 184, 88) : muted,
+    text(dc, {box.x + 14, box.y + 114, box.w - 28, 22}, learnText, 9, anyLearn ? gold : muted,
          FW_SEMIBOLD);
     for (int row = 0; row < 4; ++row) {
         auto b = surfaceMidiBindingBox(display, row);
@@ -259,11 +259,11 @@ void paintMidiControlDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
             const auto& learned = midiQlinks[target];
             const bool learning = midiLearnTarget == target;
             if (learning)
-                round(dc, b, RGB(64, 49, 25), RGB(241, 184, 88));
+                round(dc, b, goldShade, gold);
             else
-                fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+                fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
             text(dc, {b.x + 10, b.y, 52, b.h}, L"P" + number(target % 8 + 1), 10,
-                 learning ? RGB(241, 184, 88) : accent, FW_SEMIBOLD);
+                 learning ? gold : accent, FW_SEMIBOLD);
             text(dc, {b.x + 62, b.y, 190, b.h},
                  learned.cc < 0 ? L"Non assigné"
                                 : L"CC " + number(learned.cc) + L" · canal " + number(learned.channel + 1),
@@ -280,15 +280,15 @@ void paintMidiControlDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
             const auto& learned = midiPads[target];
             const bool learning = midiLearnPad == target;
             if (learning)
-                round(dc, b, RGB(64, 49, 25), RGB(241, 184, 88));
+                round(dc, b, goldShade, gold);
             else
-                fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+                fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
             text(dc, {b.x + 10, b.y, 74, b.h},
                  L"PAD " + std::wstring(1, wchar_t(L'A' + padGroup)) + number(target % lab::SurfacePads + 1),
-                 10, learning ? RGB(241, 184, 88) : accent, FW_SEMIBOLD);
+                 10, learning ? gold : accent, FW_SEMIBOLD);
             text(dc, {b.x + 86, b.y, 298, b.h},
                  learning ? L"EN ATTENTE — frappe le pad" : midiPadBindingText(learned), 10,
-                 learning ? RGB(241, 184, 88) : (learned.note < 0 ? muted : ink));
+                 learning ? gold : (learned.note < 0 ? muted : ink));
         } else {
             const int target = (binding.page - 8) * 4 + row;
             if (target >= lab::MidiCommandCount)
@@ -297,11 +297,11 @@ void paintMidiControlDisplay(HDC dc, int display, const lab::Snapshot& snapshot,
             const auto& learned = slide ? ribbonMidi : midiCommands[target];
             const bool learning = slide ? ribbonLearn : midiLearnCommand == target;
             if (learning)
-                round(dc, b, RGB(64, 49, 25), RGB(241, 184, 88));
+                round(dc, b, goldShade, gold);
             else
-                fill(dc, b, row % 2 ? RGB(18, 31, 35) : RGB(17, 28, 33));
+                fill(dc, b, row % 2 ? RGB(31, 31, 34) : RGB(29, 29, 32));
             text(dc, {b.x + 10, b.y, 104, b.h}, midiCommandLabels[target], 10,
-                 learning ? RGB(241, 184, 88) : accent, FW_SEMIBOLD);
+                 learning ? gold : accent, FW_SEMIBOLD);
             text(dc, {b.x + 116, b.y, 174, b.h}, midiCommandBindingText(learned), 10,
                  learned.kind == lab::MidiMessageKind::None ? muted : ink);
             text(dc, {b.x + 296, b.y, 88, b.h},

@@ -35,7 +35,7 @@ void openSampleEditor() {
 void runSampleEditorAction(int index) {
     if (index == 6) {
         auto snapshot = std::make_unique<lab::Snapshot>();
-        engine.snapshotInto(*snapshot);
+        engine().snapshotInto(*snapshot);
         const int sourceProgram = snapshot->program, sourceSequence = snapshot->sequence,
                   sourcePad = selected;
         const auto sourcePath = snapshot->paths[sourcePad];
@@ -78,7 +78,7 @@ void runSampleEditorAction(int index) {
         DestroyMenu(menu);
         if (!choice)
             return;
-        engine.snapshotInto(*snapshot);
+        engine().snapshotInto(*snapshot);
         if (snapshot->program != sourceProgram || snapshot->sequence != sourceSequence ||
             selected != sourcePad || snapshot->paths[sourcePad] != sourcePath) {
             status = L"Le pad ou le Program a changé pendant la sélection. Rouvre le menu de découpe.";
@@ -107,12 +107,12 @@ void runSampleEditorAction(int index) {
         int program = -1;
         int count = 0;
         if (operation == 301)
-            count = engine.splitSampleAtMarkers(selected, chopMarkers, folder, assign ? &program : nullptr,
+            count = engine().splitSampleAtMarkers(selected, chopMarkers, folder, assign ? &program : nullptr,
                                                 error);
         else if (assign)
-            count = engine.assignSampleSlices(selected, mode, operation % 100, folder, program, error);
+            count = engine().assignSampleSlices(selected, mode, operation % 100, folder, program, error);
         else
-            count = engine.splitSampleRegion(selected, mode, operation % 100, folder, error);
+            count = engine().splitSampleRegion(selected, mode, operation % 100, folder, error);
         SetCursor(previousCursor);
         if (!count) {
             status = wide(error);
@@ -122,7 +122,7 @@ void runSampleEditorAction(int index) {
             status = number(count) + L" WAV créés dans samples / Editions / Tranches.";
             return;
         }
-        engine.assignProgramToSequence(sourceSequence, program);
+        engine().assignProgramToSequence(sourceSequence, program);
         clearManualChop();
         tab = 0;
         showSurfacePrograms();
@@ -132,7 +132,7 @@ void runSampleEditorAction(int index) {
         return;
     }
     if (index == 4) {
-        engine.trigger(selected);
+        engine().trigger(selected);
         return;
     }
     using Action = lab::SampleEditAction;
@@ -144,7 +144,7 @@ void runSampleEditorAction(int index) {
         HMENU menu = CreatePopupMenu();
         if (!menu)
             return;
-        const auto snapshot = engine.snapshot();
+        const auto snapshot = engine().snapshot();
         const auto& edit = snapshot.edits[selected];
         const std::wstring stretch =
             L"Étirement " + decimal(edit.sourceBpm, 1) + L" → " +
@@ -170,8 +170,8 @@ void runSampleEditorAction(int index) {
     std::string error;
     const bool undo = index == 5;
     const bool success = undo
-                             ? engine.undoSampleEdit(selected, error)
-                             : engine.editSample(selected, action, (library / L"Editions").u8string(), error);
+                             ? engine().undoSampleEdit(selected, error)
+                             : engine().editSample(selected, action, (library / L"Editions").u8string(), error);
     SetCursor(previousCursor);
     if (success) {
         markProjectDirty();
@@ -262,13 +262,13 @@ void insertMenu() {
     const int effect = chooseInsertEffect();
     if (effect < 0)
         return;
-    engine.setInsertEffect(selected, selectedInsert, lab::InsertEffect(effect));
+    engine().setInsertEffect(selected, selectedInsert, lab::InsertEffect(effect));
     markProjectDirty();
     arrangeSurfaceInsertPages(selected, selectedInsert, surface.focusedDisplay);
 }
 void editorPointer(int x, int y) {
     x -= EditorOffsetX;
-    auto s = engine.snapshot();
+    auto s = engine().snapshot();
     auto edit = s.edits[selected];
     if (editorDrag == 6 || editorDrag == 7) {
         double p = std::clamp((x - 52) / 1096., 0., 1.);
@@ -276,14 +276,14 @@ void editorPointer(int x, int y) {
             edit.start = std::min(p, edit.end - .001);
         else
             edit.end = std::max(p, edit.start + .001);
-        engine.setEdit(selected, edit);
+        engine().setEdit(selected, edit);
         markProjectDirty();
     } else if (editorDrag >= EditorVolume && editorDrag <= EditorFade) {
         setEditorRatio(edit, editorDrag, editorDragStartRatio + (editorDragStartY - y) / 140.);
-        engine.setEdit(selected, edit);
+        engine().setEdit(selected, edit);
         markProjectDirty();
     } else if (editorDrag >= InsertKnobBase) {
-        engine.setInsertParameter(selected, selectedInsert, editorDrag - InsertKnobBase,
+        engine().setInsertParameter(selected, selectedInsert, editorDrag - InsertKnobBase,
                                   editorDragStartRatio + (editorDragStartY - y) / 120.);
         markProjectDirty();
     }
@@ -292,13 +292,13 @@ bool editorWheel(int x, int y, int delta) {
     if (tab != 1)
         return false;
     x -= EditorOffsetX;
-    auto s = engine.snapshot();
+    auto s = engine().snapshot();
     auto edit = s.edits[selected];
     for (int id = EditorVolume; id <= EditorFade; ++id)
         if (editorKnob(id).contains(x, y)) {
             double step = id == EditorTune ? 1. / 48. : .01;
             setEditorRatio(edit, id, editorRatio(edit, id) + (delta > 0 ? step : -step));
-            engine.setEdit(selected, edit);
+            engine().setEdit(selected, edit);
             markProjectDirty();
             return true;
         }
@@ -306,7 +306,7 @@ bool editorWheel(int x, int y, int delta) {
     int count = lab::insertParameterCount(effect), first = editorInsertPage * 3;
     for (int parameter = first; parameter < std::min(count, first + 3); ++parameter)
         if (editorKnob(InsertKnobBase + parameter).contains(x, y)) {
-            engine.setInsertParameter(selected, selectedInsert, parameter,
+            engine().setInsertParameter(selected, selectedInsert, parameter,
                                       edit.inserts[selectedInsert].parameters[parameter] +
                                           (delta > 0 ? .01 : -.01));
             markProjectDirty();
@@ -332,7 +332,7 @@ void editorClick(int x, int y, bool right) {
             return;
         }
     }
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     const auto& edit = snapshot.edits[selected];
     if (sampleProcessBox().contains(x, y)) {
         if (!right && snapshot.layers[selected][0].loaded)
@@ -351,12 +351,12 @@ void editorClick(int x, int y, bool right) {
         return;
     }
     if (insertBypassBox().contains(x, y) && edit.inserts[selectedInsert].effect != lab::InsertEffect::None) {
-        engine.setInsertBypass(selected, selectedInsert, !edit.inserts[selectedInsert].bypass);
+        engine().setInsertBypass(selected, selectedInsert, !edit.inserts[selectedInsert].bypass);
         markProjectDirty();
         return;
     }
     if (insertsBypassBox().contains(x, y)) {
-        engine.setInsertsBypass(selected, !edit.insertsBypass);
+        engine().setInsertsBypass(selected, !edit.insertsBypass);
         markProjectDirty();
         return;
     }
@@ -413,7 +413,7 @@ void editorClick(int x, int y, bool right) {
         return;
     }
     if (Box{28, 690, 200, 42}.contains(x, y)) {
-        engine.setEdit(selected, {});
+        engine().setEdit(selected, {});
         markProjectDirty();
     } else if (Box{244, 690, 180, 42}.contains(x, y))
         sampleMenu();
@@ -434,7 +434,7 @@ void paintEditorKnob(HDC dc, int id, const std::wstring& name, const std::wstrin
     text(dc, {b.x, b.y, b.w, 20}, name, compact ? 11 : 13, ink, FW_SEMIBOLD,
          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     int cx = b.x + b.w / 2, cy = b.y + (compact ? 48 : 69), r = compact ? 25 : 35;
-    HBRUSH brush = CreateSolidBrush(RGB(31, 38, 50));
+    HBRUSH brush = CreateSolidBrush(RGB(41, 41, 44));
     HPEN edge = CreatePen(PS_SOLID, 2, line);
     auto oldB = SelectObject(dc, brush), oldP = SelectObject(dc, edge);
     Ellipse(dc, cx - r, cy - r, cx + r, cy + r);
@@ -465,8 +465,8 @@ void paintEditor(HDC dc, const lab::Snapshot& s) {
     text(dc, {914, 184, 232, 30}, decimal(s.durations[selected], 3) + L" s  ·  48 kHz", 13, muted, FW_NORMAL,
          DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     const int a = 52 + int(edit.start * 1096), b = 52 + int(edit.end * 1096);
-    fill(dc, {52, 234, 1096, 132}, RGB(17, 22, 30));
-    fill(dc, {a, 234, std::max(1, b - a), 132}, RGB(27, 50, 52));
+    fill(dc, {52, 234, 1096, 132}, RGB(25, 25, 28));
+    fill(dc, {a, 234, std::max(1, b - a), 132}, RGB(47, 47, 50));
     const auto& wave = s.waveforms[selected];
     if (wave.empty())
         text(dc, {70, 260, 1058, 64}, L"Charger un WAV pour régler sa zone de lecture", 18, muted, FW_NORMAL,
@@ -475,7 +475,7 @@ void paintEditor(HDC dc, const lab::Snapshot& s) {
         for (int i = 0; i < int(wave.size()); ++i) {
             int x = 52 + i * 1096 / int(wave.size());
             int h = std::max(1, int(wave[i] * 58));
-            fill(dc, {x, 300 - h, 3, h * 2}, x >= a && x < b ? padColor(selected) : RGB(64, 77, 95));
+            fill(dc, {x, 300 - h, 3, h * 2}, x >= a && x < b ? padColor(selected) : RGB(79, 79, 82));
         }
     fill(dc, {a, 230, 2, 140}, accent);
     fill(dc, {b - 2, 230, 2, 140}, accent);
@@ -487,7 +487,7 @@ void paintEditor(HDC dc, const lab::Snapshot& s) {
     }
     const bool manual = manualChop(s);
     if (manual) {
-        const COLORREF marker = RGB(250, 177, 76);
+        const COLORREF marker = gold;
         for (double point : chopMarkers) {
             const int position = 52 + int(point * 1096);
             fill(dc, {position, 234, 2, 132}, marker);
@@ -510,7 +510,7 @@ void paintEditor(HDC dc, const lab::Snapshot& s) {
     paintEditorKnob(dc, EditorFade, L"Fondus début / fin", decimal(edit.fadeMs, 1) + L" ms",
                     edit.fadeMs / 20);
     round(dc, {608, 430, 564, 236}, panel);
-    text(dc, {628, 441, 300, 24}, L"EFFETS / 4 INSERTS KICK", 15, ink, FW_SEMIBOLD);
+    text(dc, {628, 441, 300, 24}, L"EFFETS / 4 INSERTS", 15, ink, FW_SEMIBOLD);
     for (int slot = 0; slot < lab::InsertSlots; ++slot)
         button(dc, insertSlotBox(slot), insertSlotName(slot, edit.inserts[slot]), slot == selectedInsert);
     auto selectedState = edit.inserts[selectedInsert];
@@ -546,7 +546,7 @@ void paintEditor(HDC dc, const lab::Snapshot& s) {
     const bool hasSample = s.layers[selected][0].loaded;
     if (hasSample)
         button(dc, sampleProcessBox(), L"Traiter la région…");
-    const bool canUndo = engine.canUndoSampleEdit(selected);
+    const bool canUndo = engine().canUndoSampleEdit(selected);
     for (int index = 0; index < SampleEditorActions; ++index) {
         auto box = sampleEditorActionBox(index);
         if (index == 5 ? canUndo : hasSample)

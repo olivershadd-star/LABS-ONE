@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// KICK for Linux, drawn on two 480x272 displays like those of Maschine+.
+// LABS ONE for Linux and Maschine+, drawn on two 480x272 displays.
 //
 // The application itself is the Windows one: this file includes its sources and
 // replaces the window with two display images, the menus and dialogs with pages
@@ -24,6 +24,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
+#include "maschine_panel.hpp"
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -57,6 +58,9 @@ struct Control {
         Wait,
         Shot,
         Print,
+        Touch, // a finger on an encoder
+        Strip, // touch strip, 0 to 1000
+        Fine,  // an encoder of the machine, in thousandths of a turn
         Quit,
         Bad
     } kind = Bad;
@@ -98,6 +102,14 @@ Control parseControl(const std::string& line) {
                 c.index = i;
                 c.kind = Control::Button;
             }
+    } else if (word == "touch") {
+        if (number(c.index, 1, 8) && number(c.value, 0, 1)) {
+            --c.index;
+            c.kind = Control::Touch;
+        }
+    } else if (word == "strip") {
+        if (number(c.value, 0, 1000))
+            c.kind = Control::Strip;
     } else if (word == "wait") {
         if (number(c.value, 0, 60000))
             c.kind = Control::Wait;
@@ -196,10 +208,23 @@ private:
             return;
         auto control = parseControl(line);
         if (control.kind == Control::Bad) {
-            std::fprintf(stderr, "KICK: commande inconnue : %s\n", line.c_str());
+            std::fprintf(stderr, "LABS ONE : commande inconnue : %s\n", line.c_str());
             return;
         }
+        push(std::move(control));
+    }
+
+public:
+    // Also called by the thread of the panel.
+    void push(Control control) {
         std::lock_guard lock(mutex);
+        // Movements add up while a page is being drawn.
+        const bool relative = control.kind == Control::Turn || control.kind == Control::Fine;
+        if (!queue.empty() && queue.back().kind == control.kind && queue.back().index == control.index &&
+            (relative || control.kind == Control::Strip)) {
+            queue.back().value = relative ? queue.back().value + control.value : control.value;
+            return;
+        }
         queue.push_back(std::move(control));
     }
 };
@@ -241,10 +266,17 @@ public:
     }
     int columns() const { return width; }
     void show(const compat::Image& image, int left = 0) {
-        for (int y = 0; y < std::min(height, image.height); ++y)
-            std::memcpy(memory + size_t(y) * stride + size_t(left) * 4,
-                        image.pixels.data() + size_t(y) * image.width,
-                        size_t(std::clamp(width - left, 0, image.width)) * 4);
+        // The driver of Maschine+ sends the rows that were written over USB:
+        // only those that changed are.
+        auto& before = shown[left ? 1 : 0];
+        const bool all = before.size() != image.pixels.size();
+        const auto bytes = size_t(std::clamp(width - left, 0, image.width)) * 4;
+        for (int y = 0; y < std::min(height, image.height); ++y) {
+            const auto* row = image.pixels.data() + size_t(y) * image.width;
+            if (all || std::memcmp(row, before.data() + size_t(y) * image.width, bytes))
+                std::memcpy(memory + size_t(y) * stride + size_t(left) * 4, row, bytes);
+        }
+        before = image.pixels;
     }
 
 private:
@@ -252,7 +284,10 @@ private:
     unsigned stride = 0;
     size_t size = 0;
     char* memory = nullptr;
+    std::array<decltype(compat::Image::pixels), 2> shown;
 };
+
+std::atomic<bool> interrupted{false};
 
 class Machine {
 public:
@@ -293,6 +328,23 @@ public:
         }
         return !framebuffers.empty();
     }
+    // The driver of Maschine+ gives one framebuffer per display, or one for both.
+    static std::string maschineFramebuffers() {
+        std::string left, right, both;
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator("/sys/class/graphics", ec)) {
+            std::string name;
+            std::ifstream(entry.path() / "name") >> name;
+            const auto device = "/dev/" + entry.path().filename().string();
+            if (name == "ni_mh1071_dsp_l")
+                left = device;
+            else if (name == "ni_mh1071_dsp_r")
+                right = device;
+            else if (name == "ni_mh1071_displ")
+                both = device;
+        }
+        return !left.empty() && !right.empty() ? left + "," + right : both;
+    }
 
     void step(int milliseconds) {
         compat::pump(milliseconds);
@@ -301,10 +353,71 @@ public:
         if (compat::takeInvalid())
             render();
     }
-    bool finished() { return stopping || (input.finished() && wait()); }
+    bool finished() { return stopping || (!surface && input.finished() && wait()); }
+
+    // The controls of Maschine+. `path` is empty for the real panel.
+    bool openPanel(const std::string& path) {
+        std::unique_ptr<panel::Link> link;
+        std::string error;
+        if (path.empty())
+            link = panel::UsbLink::open(error);
+        else
+            link = std::make_unique<panel::FileLink>(path);
+        if (!link) {
+            std::fprintf(stderr, "LABS ONE : %s\n", error.c_str());
+            app.status = L"Surface de Maschine+ indisponible : " + wide(error);
+            return false;
+        }
+        surface = std::make_unique<panel::Panel>(std::move(link), [this](const panel::Event& event) {
+            Control c;
+            c.index = event.index;
+            c.value = event.value;
+            switch (event.kind) {
+                case panel::Event::Pad:
+                    c.kind = Control::Pad;
+                    // Drawing the displays takes a while on Maschine+. A drum
+                    // pad does not wait for it: it sounds from this thread.
+                    if (c.value) {
+                        std::lock_guard lock(quickMutex);
+                        if (quickPads) {
+                            quickPads->triggerVelocity(c.index, 0, quickVelocity ? quickVelocity : c.value);
+                            c.text = "played";
+                        }
+                    }
+                    break;
+                case panel::Event::Button:
+                    c.kind = Control::Button;
+                    break;
+                case panel::Event::Knob:
+                    c.kind = Control::Fine;
+                    break;
+                case panel::Event::Encoder:
+                    c.kind = Control::Turn;
+                    break;
+                case panel::Event::Touch:
+                    c.kind = Control::Touch;
+                    break;
+                case panel::Event::Strip:
+                    c.kind = Control::Strip;
+                    break;
+            }
+            input.push(std::move(c));
+            compat::wake();
+        });
+        interactive = true;
+        return true;
+    }
+    void closePanel() { surface.reset(); }
+    // Milliseconds to draw both displays, for the measurements on the machine.
+    double drawingTime() {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 50; ++i)
+            render();
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 50.;
+    }
     void render() {
-        if (app.paintSnapshotDirty || !app.engine.refreshRuntimeSnapshot(*app.paintSnapshot)) {
-            app.engine.snapshotInto(*app.paintSnapshot);
+        if (app.paintSnapshotDirty || !app.engine().refreshRuntimeSnapshot(*app.paintSnapshot)) {
+            app.engine().snapshotInto(*app.paintSnapshot);
             app.paintSnapshotDirty = false;
         }
         const auto& snapshot = *app.paintSnapshot;
@@ -321,6 +434,8 @@ public:
             compat::destroyDc(dc);
         }
         paintStatus();
+        if (surface)
+            surface->setLights(lights(snapshot));
         if (framebuffers.size() == 1 && framebuffers[0]->columns() >= 2 * ScreenWidth) {
             framebuffers[0]->show(screens[0]);
             framebuffers[0]->show(screens[1], ScreenWidth);
@@ -352,6 +467,11 @@ public:
     }
 
 private:
+    std::unique_ptr<panel::Panel> surface;
+    std::mutex quickMutex;
+    lab::Engine* quickPads = nullptr;
+    int quickVelocity = 0;
+    std::array<int, 8> travel{}; // of each encoder, not yet turned into a step
     // A menu, a message, a folder or a name being edited. It covers one display.
     struct Page {
         bool open = false, editing = false;
@@ -470,21 +590,46 @@ private:
             return;
         auto* dc = compat::createDc(screens[size_t(app.surface.focusedDisplay)]);
         compat::setMinimumTextSize(dc, 0);
-        app.round(dc, {4, VisibleHeight - 42, 472, 40}, RGB(38, 49, 63), error ? RGB(255, 133, 103) : accent);
-        app.text(dc, {12, VisibleHeight - 40, 456, 36}, text, 12, ink, FW_SEMIBOLD, DT_LEFT | DT_WORDBREAK);
+        const int height = text.size() > 60 ? 40 : 24;
+        app.round(dc, {4, VisibleHeight - height - 2, 472, height}, RGB(51, 51, 54), error ? carmine : accent);
+        app.text(dc, {12, VisibleHeight - height, 456, height - 4}, text, 12, ink, FW_SEMIBOLD, DT_LEFT | DT_WORDBREAK);
         compat::destroyDc(dc);
     }
 
     // Controls ---------------------------------------------------------------
     void apply(const Control& c) {
+        {
+            std::lock_guard lock(quickMutex);
+            quickPads = nullptr; // the command may change or remove the track
+        }
+        run(c);
+        lab::Engine* direct = surface && app.padsPlayDirectly() ? &app.engine() : nullptr;
+        std::lock_guard lock(quickMutex);
+        quickPads = direct;
+        quickVelocity = app.fixedVelocity;
+    }
+    void run(const Control& c) {
         app.paintSnapshotDirty = true;
         try {
             switch (c.kind) {
                 case Control::Pad:
+                    app.padAlreadySounds = c.text == "played";
                     app.dispatch({lab::SurfaceAction::PadPress, c.index, c.value, 0, c.value > 0});
+                    app.padAlreadySounds = false;
                     break;
                 case Control::Knob:
                     app.dispatch({lab::SurfaceAction::QLinkTurn, c.index % 4, c.value, c.index / 4});
+                    break;
+                case Control::Fine:
+                    if (const int steps = knobSteps(c))
+                        app.dispatch({lab::SurfaceAction::QLinkTurn, c.index % 4, steps, c.index / 4});
+                    break;
+                case Control::Touch:
+                    app.touchedKnob = c.value ? c.index : app.touchedKnob == c.index ? -1 : app.touchedKnob;
+                    travel[size_t(c.index)] = 0;
+                    break;
+                case Control::Strip:
+                    app.setRibbonPosition(c.value / 1000.);
                     break;
                 case Control::Turn:
                     app.dispatch({lab::SurfaceAction::CenterTurn, 0, c.value});
@@ -507,19 +652,126 @@ private:
         }
         InvalidateRect(app.window, nullptr, FALSE);
     }
+    // One turn covers the whole range of a value. Lists need a larger movement.
+    int knobSteps(const Control& c) {
+        const int size = app.knobChoosesFromList(c.index / 4, c.index % 4) ? 45 : 10;
+        auto& rest = travel[size_t(c.index)];
+        rest += c.value;
+        const int steps = rest / size;
+        rest -= steps * size;
+        return steps;
+    }
+    static uint8_t colourOf(COLORREF colour) {
+        return panel::nearest(GetRValue(colour), GetGValue(colour), GetBValue(colour));
+    }
+    std::array<uint8_t, panel::Leds> lights(const lab::Snapshot& snapshot) {
+        using namespace panel;
+        using M = lab::DisplayModule;
+        std::array<uint8_t, Leds> result{};
+        const auto light = [&](Target target, uint8_t value) {
+            if (const int at = ledOf(target); at >= 0)
+                result[size_t(at)] = value;
+        };
+        const auto on = [&](Target target, bool active) { light(target, led(White, active ? Bright : Dim)); };
+        for (const auto& button : Buttons)
+            on(button.target, false);
+        for (const auto& button : MoreButtons)
+            on(button.target, false);
+        const auto a = app.surface.displays[0].module;
+        const auto focused = app.surface.displays[size_t(app.surface.focusedDisplay)].module;
+        const auto trackLight = colourOf(App::trackColor(app.track));
+        on(Target::Channel, a == M::Tracks);
+        on(Target::Plugin, a == M::ModuleEdit || a == M::ModuleChoice);
+        on(Target::Mixer, a == M::TrackLevels || a == M::Mixer || a == M::PadMixer);
+        on(Target::Browser, focused == M::Browser);
+        on(Target::Ideas, focused == M::Song);
+        on(Target::Settings, a == M::Settings);
+        on(Target::Tempo, focused == M::Tempo);
+        on(Target::Swing, focused == M::Swing);
+        on(Target::Pattern, focused == M::NextSequence);
+        on(Target::Events, focused == M::Events || focused == M::ListEdit);
+        on(Target::Auto, app.automationWrite);
+        on(Target::NoteRepeat, snapshot.noteRepeat);
+        on(Target::FixedVelocity, app.fixedVelocity > 0);
+        on(Target::PadMode, app.padMode == 0);
+        on(Target::Keyboard, app.padMode == 1);
+        on(Target::Chords, app.padMode == 2);
+        on(Target::Step, app.padMode == 3);
+        on(Target::Select, app.selectLatch);
+        on(Target::Solo, app.soloLatch);
+        on(Target::Mute, app.muteLatch);
+        on(Target::Shift, app.surface.shift);
+        on(Target::PlayPause, snapshot.playing);
+        light(Target::Record, led(White, app.recordArmed ? (snapshot.playing ? Bright : Flash) : Dim));
+        on(Target::Duplicate, app.duplicateSourceSequence >= 0);
+        light(Target::Sampling, led(trackLight, app.tab == 1 ? Bright : Dim));
+        for (const auto target : {Target::Up, Target::Down, Target::Left, Target::Right})
+            light(target, led(trackLight, Dim));
+        for (int display = 0; display < 2; ++display)
+            for (int soft = 0; soft < 4; ++soft) {
+                const auto target = Target(int(Target::Soft1) + display * 4 + soft);
+                const bool paged = page.open && page.display == display;
+                const auto label = paged ? page.soft[size_t(soft)] : app.surfaceSoftLabel(display, soft, snapshot);
+                light(target, label.empty() ? 0 : led(White, !paged && app.surfaceSoftLit(display, soft) ? Bright : Dim));
+            }
+        // A to H are the blocks of the track. With SHIFT they are the tracks.
+        for (int group = 0; group < 8; ++group) {
+            const auto target = Target(int(Target::GroupA) + group);
+            if (app.surface.shift)
+                light(target, app.shownTracks[size_t(group)].used
+                                  ? led(colourOf(App::trackColor(group)), group == app.track ? Bright : Dim)
+                                  : 0);
+            else
+                light(target, led(trackLight, group == snapshot.queuedGroup ? Flash
+                                              : group == snapshot.group     ? Bright
+                                                                            : Dim));
+        }
+        const auto& sequence = snapshot.sequences[snapshot.sequence];
+        const bool melodic = sequence.mode != lab::PerformanceMode::Drum;
+        const auto now = GetTickCount64();
+        for (int id = 0; id < 16; ++id) {
+            const int pad = padIndex(id);
+            uint8_t value = 0;
+            if (app.padMode == 3) {
+                const int at = snapshot.viewBar * lab::Steps + pad;
+                const bool step = melodic ? sequence.editMelody().melodyEvent(
+                                                at, lab::sequencerNote(sequence, app.stepTrack)) != nullptr
+                                          : snapshot.pattern[size_t(app.stepTrack)][size_t(pad)];
+                const bool playing = snapshot.playing && snapshot.playBar == snapshot.viewBar && snapshot.step == pad;
+                value = playing ? led(White, Bright)
+                        : pad >= sequence.meter().stepsPerBar() ? uint8_t(0)
+                                                                : led(trackLight, step ? Bright : Dim);
+                if (!step && !playing && pad % 4)
+                    value = 0; // the beats stay visible
+            } else if (app.padMode == 1 || app.padMode == 2) {
+                const bool root = app.padMode == 1 && (app.engine().performanceNote(pad) - sequence.rootNote) % 12 == 0;
+                value = led(root ? White : trackLight, now < app.flashed[size_t(pad)] ? Bright : Dim);
+            } else if (!snapshot.paths[size_t(pad)].empty() ||
+                       snapshot.programs[snapshot.program].type == lab::ProgramType::Midi)
+                value = led(colourOf(programPadColor(snapshot.edits[size_t(pad)].color)),
+                            snapshot.active[size_t(pad)] || now < app.flashed[size_t(pad)] ? Bright : Dim);
+            result[size_t(LedPads + id)] = value;
+        }
+        const auto& slide = snapshot.blockSlide;
+        const int lit = int(std::lround(slide.position * StripLeds));
+        for (int i = 0; i < StripLeds; ++i)
+            result[size_t(LedStrip + i)] =
+                !slide.enabled ? uint8_t(0) : led(trackLight, i < lit || (i == 0 && lit == 0) ? Bright : Dim);
+        return result;
+    }
     void common(const Control& c) {
         if (c.kind == Control::Wait)
             waitUntil = GetTickCount64() + ULONGLONG(c.value);
         else if (c.kind == Control::Shot) {
             if (!shot(c.text))
-                std::fprintf(stderr, "KICK: image non écrite : %s\n", c.text.c_str());
+                std::fprintf(stderr, "LABS ONE : image non écrite : %s\n", c.text.c_str());
         } else if (c.kind == Control::Print)
             print();
         else if (c.kind == Control::Quit)
             stopping = true;
     }
     void print() {
-        const auto s = app.engine.snapshot();
+        const auto s = app.engine().snapshot();
         std::printf("tab=%d page=%d pad=%d A=%d B=%d playing=%d tempo=%g sequence=%d status=%s\n", app.tab,
                     page.open ? 1 : 0, app.selected + 1, int(app.surface.displays[0].module),
                     int(app.surface.displays[1].module), s.playing ? 1 : 0, s.tempo, s.sequence + 1,
@@ -573,6 +825,17 @@ private:
         for (;;) {
             render();
             while (wait() && input.next(c)) {
+                if (c.kind == Control::Touch || c.kind == Control::Strip)
+                    continue;
+                if (c.kind == Control::Fine) {
+                    auto& rest = travel[size_t(c.index)];
+                    rest += c.value;
+                    c.value = rest / 45;
+                    rest -= c.value * 45;
+                    if (!c.value)
+                        continue;
+                    c.kind = Control::Knob;
+                }
                 if (c.kind == Control::Pad || c.kind == Control::Button || c.kind == Control::Knob ||
                     c.kind == Control::Turn) {
                     if (c.kind == Control::Pad) {
@@ -591,7 +854,7 @@ private:
                 common(c);
             }
             int code;
-            if (finished() || compat::quitRequested(code))
+            if (finished() || interrupted || compat::quitRequested(code))
                 return false;
             compat::pump(33);
         }
@@ -691,7 +954,7 @@ private:
     int runMessage(const std::wstring& title, const std::wstring& message, UINT buttons) {
         const int refusal = buttons == MB_OK ? IDOK : buttons == MB_YESNO ? IDNO : IDCANCEL;
         if (!interactive) {
-            std::fprintf(stderr, "KICK: %s : %s\n", utf8(title).c_str(), utf8(message).c_str());
+            std::fprintf(stderr, "LABS ONE : %s : %s\n", utf8(title).c_str(), utf8(message).c_str());
             return refusal;
         }
         Closer closer(page);
@@ -788,7 +1051,7 @@ private:
                 std::tm local{};
                 localtime_r(&now, &local);
                 wchar_t text[32];
-                std::wcsftime(text, 32, L"KICK %Y-%m-%d %Hh%M", &local);
+                std::wcsftime(text, 32, L"LABS ONE %Y-%m-%d %Hh%M", &local);
                 name = text;
             }
             for (;;) {
@@ -877,24 +1140,26 @@ private:
     }
 };
 
-std::atomic<bool> interrupted{false};
 int usage() {
     std::puts(
-        "KickLab-Linux [options]\n"
+        "LabsOne [options]\n"
         "  --framebuffer A,B   affiche les deux écrans, par exemple /dev/fb0,/dev/fb1\n"
         "  --control FICHIER   lit les commandes dans un tube nommé, ou - pour l'entrée standard\n"
         "  --shot FICHIER.png  enregistre l'image des deux écrans puis quitte\n"
         "  --shot-desktop F    enregistre la surface complète puis quitte\n"
+        "  --maschine-plus     écrans, pads, boutons, encodeurs et lumières de Maschine+\n"
+        "  --projet FICHIER    ouvre ce projet au démarrage\n"
+        "  --mesure            temps de dessin des deux écrans\n"
         "  --smoke-test        lance le test d'interaction puis quitte\n"
         "  --list-buttons      donne le nom des boutons\n"
-        "Variables : KICK_HOME (dossier des données), KICK_AUDIO (périphérique ALSA, none ou raw:FICHIER)");
+        "Variables : LABS_HOME (dossier des données), LABS_AUDIO (périphérique ALSA, none ou raw:FICHIER)");
     return 2;
 }
 } // namespace
 
 static int run(int argc, char** argv) {
-    std::string framebuffer, control, shot, desktop;
-    bool smoke = false;
+    std::string framebuffer, control, shot, desktop, panelFile, project;
+    bool smoke = false, maschine = false, measure = false;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         const auto value = [&](std::string& to) {
@@ -904,6 +1169,10 @@ static int run(int argc, char** argv) {
         };
         if (option == "--smoke-test")
             smoke = true;
+        else if (option == "--maschine-plus")
+            maschine = true;
+        else if (option == "--mesure")
+            measure = true;
         else if (option == "--list-buttons") {
             for (const auto* name : buttonNames)
                 if (std::string(name) != "turn")
@@ -911,10 +1180,12 @@ static int run(int argc, char** argv) {
             return 0;
         } else if (!(option == "--framebuffer" && value(framebuffer)) &&
                    !(option == "--control" && value(control)) && !(option == "--shot" && value(shot)) &&
+                   !(option == "--panel-file" && value(panelFile)) && !(option == "--projet" && value(project)) &&
                    !(option == "--shot-desktop" && value(desktop)))
             return usage();
     }
-    if (framebuffer.empty() && control.empty() && shot.empty() && desktop.empty() && !smoke)
+    if (framebuffer.empty() && control.empty() && shot.empty() && desktop.empty() && panelFile.empty() && !smoke &&
+        !maschine && !measure)
         return usage();
     for (int s : {SIGINT, SIGTERM})
         std::signal(s, [](int) { interrupted = true; });
@@ -925,6 +1196,17 @@ static int run(int argc, char** argv) {
         app.smoke = smoke;
         if (smoke)
             app.smokeDeadline = GetTickCount64() + 8000;
+        if (maschine && framebuffer.empty()) {
+            // The displays appear a moment after their driver is loaded.
+            for (int i = 0; i < 40 && !interrupted; ++i) {
+                framebuffer = Machine::maschineFramebuffers();
+                if (!framebuffer.empty())
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            if (framebuffer.empty())
+                std::fprintf(stderr, "LABS ONE : écrans de Maschine+ introuvables\n");
+        }
         if (!framebuffer.empty() && !machine->openFramebuffers(framebuffer))
             return 1;
         if (!control.empty()) {
@@ -939,6 +1221,17 @@ static int run(int argc, char** argv) {
         RegisterClassW(&c);
         CreateWindowExW(0, nullptr, nullptr, 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, &app);
         int code = 0;
+        if (!project.empty()) {
+            std::string error;
+            std::vector<std::string> warnings;
+            if (!app.openProjectPath(fs::absolute(project), warnings, error)) {
+                std::fprintf(stderr, "LABS ONE : %s\n", error.c_str());
+                DestroyWindow(app.window);
+                return 1;
+            }
+            for (const auto& warning : warnings)
+                std::printf("%s\n", warning.c_str());
+        }
         if (!shot.empty() || !desktop.empty()) {
             const bool written =
                 (shot.empty() || machine->shot(shot)) && (desktop.empty() || machine->shotDesktop(desktop));
@@ -946,16 +1239,25 @@ static int run(int argc, char** argv) {
             DestroyWindow(app.window);
             return code;
         }
+        if (measure) {
+            std::printf("deux écrans : %.1f ms\n", machine->drawingTime());
+            DestroyWindow(app.window);
+            return 0;
+        }
+        app.onDevice = maschine;
+        if (maschine || !panelFile.empty())
+            machine->openPanel(panelFile);
         while (!compat::quitRequested(code) && !interrupted) {
             machine->step(33);
             if (!control.empty() && machine->finished())
                 break;
         }
+        machine->closePanel();
         if (!compat::quitRequested(code))
             DestroyWindow(app.window);
         return code;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "KICK: %s\n", e.what());
+        std::fprintf(stderr, "LABS ONE : %s\n", e.what());
         return 1;
     }
 }

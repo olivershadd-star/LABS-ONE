@@ -1,12 +1,25 @@
-KICK Lab pour Maschine+ : version d'essai
-Pour l'image developpeur de NI sur cle USB. Le systeme interne n'est pas touche.
-Les pads, boutons, encodeurs et LED de la machine ne sont pas encore branches.
+LABS ONE 0.10.0 pour Maschine+ : version d'essai
 
-Sur la Maschine+ (connexion : ssh root@maschine-plus.local, sans mot de passe) :
-  sh /data/kick-maschine-plus/kick.sh installer    lance KICK sur les deux ecrans
-  sh /data/kick-maschine-plus/kick.sh essai        quatre kicks en boucle
-  sh /data/kick-maschine-plus/kick.sh journal      messages en cas de probleme
-  sh /data/kick-maschine-plus/kick.sh arreter      rend la machine a la demo NI
-  sh /data/kick-maschine-plus/kick.sh demarrage    KICK a chaque allumage
+Pour l'image developpeur de NI sur cle USB. Le systeme interne de la machine
+n'est pas touche : sans la cle, la Maschine+ redemarre comme avant.
 
-Commence avec le volume bas. Projets et samples : /data/kick
+INSTALLER
+1. Allume la Maschine+ sur la cle USB, branchee au meme reseau que le PC.
+2. Decompresse ce ZIP sur le PC.
+3. Double-clique sur INSTALLER.bat et attends "C'est fini".
+
+Baisse le volume avant le premier son.
+
+SUR LA MACHINE
+CHANNEL        les pistes et leur chaine de modules
+PLUG-IN        les reglages du module choisi
+MIXER          le mixeur des pistes
+A a H          les blocs de la piste ; avec SHIFT, le choix de la piste
+FILE           projets, et "Eteindre la Maschine+"
+BROWSER        les samples ; mets les tiens dans /data/labs-one/samples
+
+REVENIR A LA DEMO NI
+Depuis le PC :  ssh root@maschine-plus.local "sh /data/labs-one-installation/labs-one.sh arreter"
+
+PAS ENCORE BRANCHE
+L'entree audio, la pression des pads, la pedale et l'editeur de sample aux encodeurs.

@@ -7,7 +7,7 @@ void readHostedProject() {
     importedProject.clear();
     projectDirty = false;
     resetProjectUi();
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     padGroup = snapshot.group;
     programSelected = snapshot.program;
     const auto& sequence = snapshot.sequences[snapshot.sequence];
@@ -36,10 +36,10 @@ std::wstring choose(bool save, bool project, const std::filesystem::path& initia
     dialog.hwndOwner = window;
     dialog.lpstrFile = name.data();
     dialog.nMaxFile = DWORD(name.size());
-    dialog.lpstrFilter = project ? (save ? L"Projet KICK Lab (*.kicklab)\0*.kicklab\0\0"
-                                         : L"Projets KICK (*.kicklab;*.kickPrj)\0*.kicklab;*.kickPrj\0\0")
+    dialog.lpstrFilter = project ? (save ? L"Projet LABS ONE (*.labsone)\0*.labsone\0\0"
+                                         : L"Projets (*.labsone;*.kicklab;*.kickPrj)\0*.labsone;*.kicklab;*.kickPrj\0\0")
                                  : L"Audio WAV (*.wav)\0*.wav\0\0";
-    dialog.lpstrDefExt = project ? L"kicklab" : L"wav";
+    dialog.lpstrDefExt = project ? L"labsone" : L"wav";
     dialog.lpstrInitialDir = initialText.empty() ? nullptr : initialText.c_str();
     dialog.Flags =
         OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
@@ -71,7 +71,7 @@ void load(const std::wstring& path) {
     if (path.empty())
         return;
     std::string error;
-    if (engine.load(selected, utf8(path), error)) {
+    if (engine().load(selected, utf8(path), error)) {
         markProjectDirty();
         status = L"WAV chargé sur le pad " + padName(selected) + L". Conversion à 48 kHz si nécessaire.";
         play(selected);
@@ -104,7 +104,7 @@ void updateProjectTitle() {
                       : !importedProject.empty() ? importedProject.filename().wstring()
                                                  : L"Nouveau projet";
     SetWindowTextW(window,
-                   (L"KICK Lab " LABS_VERSION L" — " + name + (projectDirty ? L" *" : L"")).c_str());
+                   (L"LABS ONE " LABS_VERSION L" — " + name + (projectDirty ? L" *" : L"")).c_str());
 }
 
 void markProjectDirty() {
@@ -119,7 +119,7 @@ void markProjectDirty() {
 bool writeProjectFile(const std::filesystem::path& destination) {
     std::string error;
     const auto temporary = lab::midi_files::sidecar(destination, L".writing");
-    const bool saved = engine.save(temporary.u8string(), error);
+    const bool saved = rack.save(temporary.u8string(), error);
     if (saved && MoveFileExW(temporary.c_str(), destination.c_str(),
                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
@@ -127,22 +127,21 @@ bool writeProjectFile(const std::filesystem::path& destination) {
         error = "Impossible de remplacer le fichier du projet.";
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);
-    MessageBoxW(window, wide(error).c_str(), L"Enregistrer le projet KICK", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(window, wide(error).c_str(), L"Enregistrer le projet", MB_OK | MB_ICONINFORMATION);
     return false;
 }
 
 bool saveProjectAs() {
     const auto suggested = !currentProject.empty()    ? currentProject.filename().wstring()
-                           : !importedProject.empty() ? importedProject.stem().wstring() + L".kicklab"
-                                                      : L"Nouveau-projet.kicklab";
+                           : !importedProject.empty() ? importedProject.stem().wstring() + L".labsone"
+                                                      : L"Nouveau-projet.labsone";
     const auto folder = currentProject.empty() ? importedProject.parent_path() : currentProject.parent_path();
     const auto p = choose(true, true, folder, suggested);
     if (p.empty())
         return false;
-    if (!importedProject.empty() &&
-        _wcsicmp(std::filesystem::path(p).extension().c_str(), L".kicklab") != 0) {
-        MessageBoxW(window, L"Choisis un nom qui se termine par .kicklab pour enregistrer le projet importé.",
-                    L"Enregistrer le projet KICK", MB_OK | MB_ICONINFORMATION);
+    if (_wcsicmp(std::filesystem::path(p).extension().c_str(), L".labsone") != 0) {
+        MessageBoxW(window, L"Choisis un nom qui se termine par .labsone.",
+                    L"Enregistrer le projet", MB_OK | MB_ICONINFORMATION);
         return false;
     }
     if (!writeProjectFile(p))
@@ -172,7 +171,7 @@ bool confirmDiscard() {
     const int answer = MessageBoxW(
         window,
         L"Le projet contient des modifications non enregistrées.\n\nOui : enregistrer avant de continuer\nNon : abandonner les modifications\nAnnuler : rester dans le projet",
-        L"Projet KICK modifié", MB_YESNOCANCEL | MB_ICONWARNING);
+        L"Projet modifié", MB_YESNOCANCEL | MB_ICONWARNING);
     if (answer == IDCANCEL)
         return false;
     if (answer == IDYES)
@@ -186,7 +185,7 @@ void resetProjectUi() {
         browser.previewError.clear();
     waveInput.stop(window);
     waveInput.clear();
-    engine.clearLoopCapture();
+    engine().clearLoopCapture();
     looperBars = 1;
     looperReverse = false;
     surface = lab::SurfaceState{};
@@ -196,7 +195,7 @@ void resetProjectUi() {
     colorAllPads = false;
     duplicateSourceSequence = -1;
     padMode = 0;
-    engine.setRecordArmed(false);
+    engine().setRecordArmed(false);
     selectLatch = soloLatch = muteLatch = recordArmed = automationWrite = sequencerView = stepFollow = false;
     songChoice = songSelected = programSelected = 0;
     songRepeats = 1;
@@ -237,10 +236,13 @@ void newProject() {
     if (!confirmDiscard())
         return;
     audio.stop();
-    engine.stop();
+    engine().stop();
     drainMidiOutput();
-    engine.resetProject();
+    track = 0;
+    trackViews = {};
+    rack.reset();
     resetProjectUi();
+    adoptTrack();
     currentProject.clear();
     importedProject.clear();
     projectDirty = false;
@@ -254,17 +256,34 @@ void newProject() {
 bool openProjectPath(const std::filesystem::path& path, std::vector<std::string>& warnings,
                      std::string& error) {
     const bool original = _wcsicmp(path.extension().c_str(), L".kickprj") == 0;
+    bool imported = original;
     const auto source = path.u8string();
     if (original) {
-        if (!engine.importKickProject(source, error, warnings, library.u8string()))
+        // Try the file on a spare engine: a refused import must not empty the session.
+        auto trial = std::make_unique<lab::Engine>();
+        if (!trial->importKickProject(source, error, warnings, library.u8string()))
             return false;
-    } else if (!engine.open(source, error, library.u8string()))
-        return false;
+        trial.reset();
+        track = 0;
+        rack.reset();
+        if (!rack.conductor().importKickProject(source, error, warnings, library.u8string()))
+            return false;
+    } else {
+        releaseHeldNotes();
+        if (!rack.open(source, error, warnings, imported, library.u8string()))
+            return false;
+    }
+    track = 0;
+    trackViews = {};
+    readTracks();
+    for (int index = 0; index < lab::Tracks; ++index)
+        if (shownTracks[size_t(index)].instrument == lab::Instrument::Sampler)
+            trackViews[size_t(index)].padMode = 1;
     resetProjectUi();
-    importedProject = original ? path : std::filesystem::path{};
-    currentProject = original ? std::filesystem::path{} : path;
-    projectDirty = original;
-    const auto snapshot = engine.snapshot();
+    importedProject = imported ? path : std::filesystem::path{};
+    currentProject = imported ? std::filesystem::path{} : path;
+    projectDirty = imported;
+    const auto snapshot = engine().snapshot();
     padGroup = snapshot.group;
     programSelected = snapshot.program;
     const auto& sequence = snapshot.sequences[snapshot.sequence];
@@ -275,9 +294,11 @@ bool openProjectPath(const std::filesystem::path& path, std::vector<std::string>
     updateProjectTitle();
     if (host)
         host->projectEdited(true);
-    status = original ? L"Projet KICK importé · FILE → Enregistrer pour créer un .kicklab."
+    status = imported ? L"Ancien projet ouvert · FILE → Enregistrer crée un projet LABS ONE."
                       : L"Projet chargé : " + currentProject.filename().wstring() +
-                            L" · presse STEP ou KICK pour reprendre l’édition.";
+                            L".";
+    if (!smoke)
+        showTracks();
     return true;
 }
 
@@ -291,14 +312,14 @@ void openProject() {
     std::string error;
     std::vector<std::string> warnings;
     if (!openProjectPath(path, warnings, error)) {
-        MessageBoxW(window, wide(error).c_str(), L"Ouvrir le projet KICK", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(window, wide(error).c_str(), L"Ouvrir le projet", MB_OK | MB_ICONINFORMATION);
         return;
     }
     if (!warnings.empty()) {
         std::wstring message = L"Projet ouvert. Points à vérifier après l’import :";
         for (const auto& warning : warnings)
             message += L"\n\n• " + wide(warning);
-        MessageBoxW(window, message.c_str(), L"Import .kickPrj", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(window, message.c_str(), L"Ancien projet", MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -306,19 +327,19 @@ void clearCurrentPattern() {
     if (MessageBoxW(window, L"Effacer toutes les notes du pattern actuellement sélectionné ?",
                     L"Effacer le pattern", MB_YESNO | MB_ICONWARNING) != IDYES)
         return;
-    engine.clearPattern();
+    engine().clearPattern();
     markProjectDirty();
     status = L"Pattern courant effacé. Les autres patterns et les samples sont conservés.";
 }
 
 void exportCurrentPattern(bool song = false) {
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (song && !snapshot.songLength) {
         status = L"Ajoute une séquence dans Song Editor avant d'exporter.";
         return;
     }
     const std::wstring suggested =
-        song ? L"KICK-Song.wav" : L"KICK-Bloc-" + std::wstring(1, wchar_t(L'A' + snapshot.group)) + L".wav";
+        song ? L"LABS-ONE-Song.wav" : L"LABS-ONE-Bloc-" + std::wstring(1, wchar_t(L'A' + snapshot.group)) + L".wav";
     const auto destination = choose(true, false, currentProject.parent_path(), suggested);
     if (destination.empty())
         return;
@@ -329,8 +350,8 @@ void exportCurrentPattern(bool song = false) {
     const auto previousCursor = SetCursor(LoadCursor(nullptr, IDC_WAIT));
     audio.stop();
     std::string error;
-    const bool exported = song ? engine.exportSongWav(utf8(destination), error)
-                               : engine.exportCurrentPatternWav(utf8(destination), error);
+    const bool exported = song ? engine().exportSongWav(utf8(destination), error)
+                               : engine().exportCurrentPatternWav(utf8(destination), error);
     audio.start(audioId);
     SetCursor(previousCursor);
     if (!exported) {
@@ -351,7 +372,7 @@ void saveCurrentKit() {
     if (destination.empty())
         return;
     std::string error;
-    if (!engine.saveKit(destination.u8string(), library.u8string(), error, snapshot.sequence)) {
+    if (!engine().saveKit(destination.u8string(), library.u8string(), error, snapshot.sequence)) {
         MessageBoxW(window, wide(error).c_str(), L"Sauvegarder le kit", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -364,13 +385,13 @@ void loadKit() {
     if (source.empty())
         return;
     std::string error;
-    if (!engine.openKit(source.u8string(), library.u8string(), error, workspaceSnapshot().sequence)) {
+    if (!engine().openKit(source.u8string(), library.u8string(), error, workspaceSnapshot().sequence)) {
         MessageBoxW(window, wide(error).c_str(), L"Charger un kit", MB_OK | MB_ICONINFORMATION);
         return;
     }
     markProjectDirty();
     selectPad(selected);
-    const auto snapshot = engine.snapshot();
+    const auto snapshot = engine().snapshot();
     if (snapshot.programs[snapshot.program].keyZones)
         showSurfaceKeygroups();
     else
@@ -385,10 +406,20 @@ void project(bool save) {
         openProject();
 }
 
+// LABS ONE runs on Maschine+ itself, which has no other way to switch off cleanly.
+bool onDevice = false;
+void powerOff() {
+#ifndef _WIN32
+    status = L"La machine s'éteint.";
+    if (std::system("systemctl poweroff") != 0)
+        status = L"L'extinction a été refusée.";
+#endif
+}
+
 void fileMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 909, L"Nouveau projet...");
-    AppendMenuW(menu, MF_STRING, 910, L"Ouvrir un projet KICK...");
+    AppendMenuW(menu, MF_STRING, 910, L"Ouvrir un projet...");
     AppendMenuW(menu, MF_STRING, 911, L"Enregistrer");
     AppendMenuW(menu, MF_STRING, 913, L"Enregistrer sous...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -401,11 +432,19 @@ void fileMenu() {
     AppendMenuW(menu, MF_STRING, 914, L"Effacer le pattern courant...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 912, L"Ouvrir la Factory Sample Library");
+    if (onDevice) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, 920, L"Éteindre la Maschine+...");
+    }
     POINT p;
     GetCursorPos(&p);
     int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, window, nullptr);
     DestroyMenu(menu);
-    if (choice == 909)
+    if (choice == 920) {
+        if (confirmDiscard() && MessageBoxW(window, L"Éteindre la machine ?", L"Maschine+",
+                                            MB_YESNO | MB_ICONWARNING) == IDYES)
+            powerOff();
+    } else if (choice == 909)
         newProject();
     else if (choice == 910)
         openProject();

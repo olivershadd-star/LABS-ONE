@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <atomic>
+#include <thread>
 #include <vector>
 using namespace lab;
 namespace fs = std::filesystem;
@@ -287,6 +289,54 @@ static void testOldProject(const fs::path& project) {
     CHECK(peakOf(run(*rack, 400)) > .05f);
 }
 
+// The interface changes everything while the sound runs.
+static void testLive(const fs::path& output, const fs::path& kit) {
+    auto rack = std::make_unique<Rack>();
+    loadPad(rack->conductor(), kit, 0, "01-Kick.wav");
+    for (int step = 0; step < 16; step += 2)
+        rack->conductor().toggle(0, step);
+    std::atomic<bool> alive{true};
+    std::atomic<float> peak{0.f};
+    std::thread audio([&] {
+        std::array<float, Block * 2> block;
+        while (alive) {
+            rack->render(block.data());
+            for (float x : block)
+                peak = std::max(peak.load(), std::isfinite(x) ? std::abs(x) : 1000.f);
+        }
+    });
+    rack->conductor().setPlaying(true);
+    std::string error;
+    std::vector<std::string> warnings;
+    bool imported = false;
+    const auto path = (output / "direct.labsone").u8string();
+    auto snapshot = std::make_unique<Snapshot>();
+    for (int round = 0; round < 40; ++round) {
+        const int track = rack->addTrack(round % 2 ? Instrument::Sampler : Instrument::DrumKit, error);
+        CHECK(track > 0);
+        loadPad(rack->engine(track), kit, 0, "09-Rim.wav");
+        rack->engine(track).triggerVelocity(0, 0, 100);
+        rack->setModule(track, round % ModuleSlots, ModuleType(1 + round % 6), 0, error);
+        rack->moveModule(track, 0, 1 + round % 5);
+        rack->setGroupAll(round % 8);
+        rack->engine(track).snapshotInto(*snapshot);
+        rack->status();
+        if (round % 10 == 4)
+            CHECK(rack->save(path, error));
+        if (round % 10 == 9)
+            CHECK(rack->open(path, error, warnings, imported));
+        else if (round % 4 == 3)
+            rack->removeTrack(1);
+        if (rack->track(7).used)
+            for (int extra = 4; extra < Tracks; ++extra)
+                rack->removeTrack(extra);
+        rack->conductor().setPlaying(true);
+    }
+    alive = false;
+    audio.join();
+    CHECK(peak > .01f && peak <= 1.f);
+}
+
 static void measure(const fs::path& kit) {
     std::string error;
     auto rack = std::make_unique<Rack>();
@@ -344,7 +394,9 @@ int main(int count, char** arguments) {
     fs::copy_file(fs::u8path(arguments[3]), output / "ancien" / "ancien.kicklab");
     fs::copy(kit, output / "ancien" / "demo-kit");
     testOldProject(output / "ancien" / "ancien.kicklab");
-    measure(kit);
+    testLive(output, kit);
+    if (count < 5)
+        measure(kit);
     std::puts(failures ? "DES TESTS ONT ÉCHOUÉ" : "Rack : tout est bon");
     return failures ? 1 : 0;
 }
