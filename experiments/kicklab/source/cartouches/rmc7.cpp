@@ -12,8 +12,8 @@
 namespace cart {
 using namespace mcr7;
 const std::vector<LabsProduct> products = {
-    {"rmc7.synthe", "RMC7", "Synthé", "groovebox, 328 sons", LABS_INSTRUMENT},
-    {"rmc7.kit", "RMC7 Batterie", "Batterie", "16 pads, 20 kits", LABS_INSTRUMENT},
+    {"rmc7.synthe", "RMC7", "Synthé", "groovebox", LABS_INSTRUMENT},
+    {"rmc7.kit", "RMC7 Batterie", "Batterie", "16 pads, synthèse", LABS_INSTRUMENT},
     {"rmc7.scatter", "Scatter", "Rythme", "RMC7, cassures", LABS_EFFECT},
     {"rmc7.fx.1", "Super Filter", "Filtre", "RMC7", LABS_EFFECT},
     {"rmc7.fx.2", "Multi Mode Filter", "Filtre", "RMC7", LABS_EFFECT},
@@ -279,6 +279,10 @@ public:
                 engine.noteOn(message.getNoteNumber(), message.getVelocity());
             else if (message.isNoteOff())
                 engine.noteOff(message.getNoteNumber());
+            else if (message.isPitchWheel())
+                engine.pitchBend(float(message.getPitchWheelValue() - 8192) / 8192.f);
+            else if (message.isControllerOfType(1))
+                engine.modWheel(float(message.getControllerValue()) / 127.f);
             else if (message.isAllNotesOff())
                 engine.allNotesOff();
         }

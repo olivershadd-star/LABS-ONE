@@ -58,6 +58,9 @@ struct Rack::Strip {
     float peak = 0.f;
     std::array<double, CurveLanes> smoothed{};
     double drivenLevel = -1., drivenPan = -2., noteQuarters = 0.;
+    std::array<std::atomic<int>, 2> wheels{8192, 0}; // pitch bend 0..16383, modulation 0..127
+    std::array<int, 2> sentWheels{8192, 0};
+    std::array<SynthNote, MaxSynthNotes + 2> played;
     PlayPosition last;
 
     std::shared_ptr<Device>& at(int slot) { return slot < 0 ? source : chain[size_t(slot)]; }
@@ -148,8 +151,8 @@ int Rack::freeUid(const Strip& strip) const {
     return uid;
 }
 
-int Rack::addTrack(Instrument instrument, std::string& error) {
-    int track = 1;
+int Rack::addTrack(Instrument instrument, std::string& error, int at) {
+    int track = at > 0 && at < Tracks && !engines[size_t(at)] ? at : 1;
     while (track < Tracks && engines[size_t(track)])
         ++track;
     if (track == Tracks) {
@@ -417,13 +420,13 @@ int Rack::chainLength(int track) {
             count = slot + 1;
     return count;
 }
-int Rack::addDeviceTrack(const std::string& id, std::string& error) {
+int Rack::addDeviceTrack(const std::string& id, std::string& error, int at) {
     if (id == "kick" || id == "sampler")
-        return addTrack(id == "kick" ? Instrument::DrumKit : Instrument::Sampler, error);
+        return addTrack(id == "kick" ? Instrument::DrumKit : Instrument::Sampler, error, at);
     auto made = Catalogue::get().make(id, error);
     if (!made)
         return -1;
-    const int track = addTrack(Instrument::Sampler, error);
+    const int track = addTrack(Instrument::Sampler, error, at);
     if (track < 0)
         return -1;
     engines[size_t(track)]->setSynth(true);
@@ -468,6 +471,10 @@ bool Rack::setInstrumentDevice(int track, const std::string& id, std::string& er
                            scene.values.end());
     if (strip.motion.lfo.target.device == uid)
         strip.motion.lfo.target = {};
+    for (auto& macro : strip.motion.macros)
+        macro.ways.erase(std::remove_if(macro.ways.begin(), macro.ways.end(),
+                                        [&](const auto& way) { return way.target.device == uid; }),
+                         macro.ways.end());
     if (strip.settings.name == instrumentName(strip.settings.instrument) || strip.settings.name == strip.settings.source.name)
         strip.settings.name = made->info().name;
     strip.settings.instrument = Instrument::Cartridge;
@@ -561,6 +568,23 @@ double Rack::targetBase(int track, MotionTarget target) {
         return target.parameter == 0 ? strip.settings.level / MaxLevel : (strip.settings.pan + 1.) * .5;
     auto* device = strip.byUid(target.device);
     return device ? device->get(target.parameter) : 0.;
+}
+void Rack::setWheel(int track, int wheel, double position) {
+    if (track >= 0 && track < Tracks && wheel >= 0 && wheel < 2)
+        strips[size_t(track)]->wheels[size_t(wheel)] =
+            int(std::lround(std::clamp(position, 0., 1.) * (wheel ? 127. : 16383.)));
+}
+void Rack::setMacro(int track, int index, double value) {
+    if (track < 0 || track >= Tracks || index < 0 || index >= TrackMacros)
+        return;
+    std::vector<TrackMacro::Way> ways;
+    value = std::clamp(value, 0., 1.);
+    editMotion(track, [&](TrackMotion& motion) {
+        motion.macros[size_t(index)].value = value;
+        ways = motion.macros[size_t(index)].ways;
+    });
+    for (const auto& way : ways)
+        setTargetBase(track, way.target, way.low + (way.high - way.low) * value);
 }
 void Rack::setTargetBase(int track, MotionTarget target, double value) {
     if (track < 0 || track >= Tracks || !target)
@@ -810,6 +834,7 @@ void Rack::mix(float* bus, const MixContext& context) {
         if (discontinuity)
             origin = context.quarters;
         lastQuarters = context.quarters;
+        place = context.quarters;
     }
     // In Song mode every track follows the block of the conductor.
     const bool songStarts = context.playing && context.songPlaying && !wasSong;
@@ -869,6 +894,14 @@ void Rack::renderTrack(int track, const Round& round) {
         notes = strip.notes.data();
         noteCount = needsSynth(strip.settings) ? engine.readSynthNotes(strip.notes.data()) : 0;
     }
+    for (int wheel = 0; wheel < 2; ++wheel)
+        if (const int value = strip.wheels[size_t(wheel)]; value != strip.sentWheels[size_t(wheel)] && strip.source) {
+            if (notes != strip.played.data())
+                std::copy_n(notes, noteCount, strip.played.data());
+            notes = strip.played.data();
+            strip.played[size_t(noteCount++)] = {0, wheel ? ModulationNote : BendNote, value};
+            strip.sentWheels[size_t(wheel)] = value;
+        }
     processStrip(track, audio, round.clock, round.audible[size_t(track)], engine.position(), notes, noteCount);
     strip.load += .02 * (cost(start) - strip.load);
 }
@@ -1283,6 +1316,14 @@ void Rack::writeStrip(std::ostream& file, Strip& strip, Engine* engine) {
     for (int index = 0; index < MotionScenes; ++index)
         for (const auto& value : motion.scenes[size_t(index)].values)
             file << "SCENE " << index << ' ' << target(value.target) << ' ' << value.value << '\n';
+    for (int index = 0; index < TrackMacros; ++index) {
+        const auto& macro = motion.macros[size_t(index)];
+        if (macro.ways.empty())
+            continue;
+        file << "MACRO " << index << ' ' << std::quoted(macro.name) << ' ' << macro.value << '\n';
+        for (const auto& way : macro.ways)
+            file << "WAY " << index << ' ' << target(way.target) << ' ' << way.low << ' ' << way.high << '\n';
+    }
     if (!engine)
         return;
     const auto shown = engine->snapshot();
@@ -1314,8 +1355,9 @@ void Rack::writeStrip(std::ostream& file, Strip& strip, Engine* engine) {
 // Without an engine: the devices and the motion. With one: what belongs to the
 // patterns. Stops after the first line that is not a record and gives it back.
 bool Rack::readStrip(std::istream& file, std::string& line, Strip& strip, Engine* engine, std::string& error) {
-    static const std::array<const char*, 13> known = {"TRIM",   "SPEED",   "ROUNDS",    "DEVICE", "CURVE", "LFO",   "LOCK",
-                                                      "SCENES", "SCENE",   "LENGTH",    "PADLOCK", "CONDITION", "FROZEN"};
+    static const std::array<const char*, 15> known = {"TRIM",   "SPEED",   "ROUNDS",    "DEVICE", "CURVE", "LFO",   "LOCK",
+                                                      "SCENES", "SCENE",   "LENGTH",    "PADLOCK", "CONDITION", "FROZEN",
+                                                      "MACRO",  "WAY"};
     while (std::getline(file, line)) {
         std::istringstream row(line);
         std::string tag;
@@ -1435,6 +1477,19 @@ bool Rack::readStrip(std::istream& file, std::string& line, Strip& strip, Engine
             motion.sceneA = std::clamp(motion.sceneA, 0, MotionScenes - 1);
             motion.sceneB = std::clamp(motion.sceneB, 0, MotionScenes - 1);
             motion.blend = std::clamp(motion.blend, 0., 1.);
+        } else if (tag == "MACRO") {
+            int index = 0;
+            TrackMacro macro;
+            if (!(row >> index >> std::quoted(macro.name) >> macro.value) || index < 0 || index >= TrackMacros)
+                return broken();
+            strip.motion.macros[size_t(index)] = macro;
+        } else if (tag == "WAY") {
+            int index = 0;
+            TrackMacro::Way way;
+            if (!(row >> index) || index < 0 || index >= TrackMacros || !target(way.target) || !(row >> way.low >> way.high))
+                return broken();
+            if (auto& ways = strip.motion.macros[size_t(index)].ways; way.target && ways.size() < size_t(MacroWays))
+                ways.push_back(way);
         } else if (tag == "SCENE") {
             int index = 0;
             SceneValue value;

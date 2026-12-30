@@ -833,6 +833,7 @@ struct ProjectFile;
 struct SynthNote {
     int frame = 0, note = -1, velocity = 0;
 };
+constexpr int BendNote = -2, ModulationNote = -3; // the wheels: velocity is their position
 constexpr int MaxSynthNotes = 512;
 // What the conductor (track 1 of LABS ONE) tells the other tracks for one block.
 struct MixContext {

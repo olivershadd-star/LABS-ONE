@@ -543,6 +543,8 @@ private:
             slot.voice->active = false;
     }
     void play(const SynthNote& note) {
+        if (note.note < -1)
+            return; // the wheels
         if (note.note < 0) {
             for (auto& slot : slots)
                 slot.voice->release();

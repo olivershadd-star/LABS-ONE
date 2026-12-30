@@ -57,7 +57,8 @@ typedef struct LabsSound {
     char family[64];
 } LabsSound;
 
-/* Velocity 0 releases the note; note -1 stops every note. */
+/* Velocity 0 releases the note; note -1 stops every note. Note -2 is the pitch
+ * wheel (velocity 0 to 16383) and note -3 the modulation wheel (0 to 127). */
 typedef struct LabsNote {
     int frame, note, velocity;
 } LabsNote;

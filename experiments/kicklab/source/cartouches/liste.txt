@@ -3,8 +3,8 @@ swarm|swarm|0|SWARM|Synthé|leads, nappes|INSTRUMENTS|41
 morphor|morphor|0|MORPHOR|Synthé|leads, mélodies|INSTRUMENTS|22
 modular|modular|0|MODULAR|Synthé|basses, textures|INSTRUMENTS|230
 sxt|sxt|0|MODULE-SXT|Synthé|tout, moteur Surge|INSTRUMENTS|251
-rmc7|rmc7.synthe|0|RMC7|Synthé|groovebox, 328 sons|RMC7|328
-rmc7|rmc7.kit|0|RMC7 Batterie|Batterie|16 pads, 20 kits|RMC7|20
+rmc7|rmc7.synthe|0|RMC7|Synthé|groovebox|RMC7|328
+rmc7|rmc7.kit|0|RMC7 Batterie|Batterie|16 pads, synthèse|RMC7|20
 rmc7|rmc7.scatter|1|Scatter|Rythme|RMC7, cassures|RMC7|0
 rmc7|rmc7.fx.1|1|Super Filter|Filtre|RMC7|RMC7|0
 rmc7|rmc7.fx.2|1|Multi Mode Filter|Filtre|RMC7|RMC7|0

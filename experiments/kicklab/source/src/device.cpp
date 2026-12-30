@@ -180,9 +180,9 @@ void Device::render(float* audio, const SynthNote* notes, int count, const Modul
     bool busy = false;
     if (description.instrument) {
         for (int index = 0; index < count; ++index)
-            if (notes[index].note < 0)
+            if (notes[index].note == -1)
                 heldNotes = 0;
-            else
+            else if (notes[index].note >= 0)
                 heldNotes = std::max(0, heldNotes + (notes[index].velocity > 0 ? 1 : -1));
         busy = count > 0 || heldNotes > 0;
     } else

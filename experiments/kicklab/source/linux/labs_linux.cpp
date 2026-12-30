@@ -427,15 +427,21 @@ public:
             app.fill(dc, {0, 0, ScreenWidth, ScreenHeight}, app.themeBackground);
             if (page.open && page.display == display)
                 paintPage(dc);
+            else if (app.facadeShown()) {
+                compat::setMinimumTextSize(dc, 0);
+                App::FacadeCanvas canvas(app, dc, 0, 0, 1.);
+                app.face->paint(canvas, display);
+            }
             else if (app.tab == 1)
                 paintSampleEditor(dc, display, snapshot);
             else
                 paintDisplay(dc, display, snapshot);
             compat::destroyDc(dc);
         }
-        paintStatus();
+        if (!app.facadeShown())
+            paintStatus();
         if (surface)
-            surface->setLights(lights(snapshot));
+            surface->setLights(app.facadeShown() && !page.open ? facadeLights() : lights(snapshot));
         if (framebuffers.size() == 1 && framebuffers[0]->columns() >= 2 * ScreenWidth) {
             framebuffers[0]->show(screens[0]);
             framebuffers[0]->show(screens[1], ScreenWidth);
@@ -603,10 +609,11 @@ private:
             quickPads = nullptr; // the command may change or remove the track
         }
         run(c);
-        lab::Engine* direct = surface && app.padsPlayDirectly() ? &app.engine() : nullptr;
+        const bool ready = app.facadeShown() ? app.face->playsDirectly() : app.padsPlayDirectly();
+        lab::Engine* direct = surface && ready ? &app.engine() : nullptr;
         std::lock_guard lock(quickMutex);
         quickPads = direct;
-        quickVelocity = app.fixedVelocity;
+        quickVelocity = app.facadeShown() ? app.face->fixedVelocity() : app.fixedVelocity;
     }
     void run(const Control& c) {
         app.paintSnapshotDirty = true;
@@ -621,10 +628,16 @@ private:
                     app.dispatch({lab::SurfaceAction::QLinkTurn, c.index % 4, c.value, c.index / 4});
                     break;
                 case Control::Fine:
+                    if (app.facadeShown()) {
+                        app.face->knob(c.index, c.value / 1000.);
+                        break;
+                    }
                     if (const int steps = knobSteps(c))
                         app.dispatch({lab::SurfaceAction::QLinkTurn, c.index % 4, steps, c.index / 4});
                     break;
                 case Control::Touch:
+                    if (app.facadeShown())
+                        app.face->touch(c.index, c.value != 0);
                     app.touchedKnob = c.value ? c.index : app.touchedKnob == c.index ? -1 : app.touchedKnob;
                     travel[size_t(c.index)] = 0;
                     break;
@@ -660,6 +673,30 @@ private:
         const int steps = rest / size;
         rest -= steps * size;
         return steps;
+    }
+    std::array<uint8_t, panel::Leds> facadeLights() {
+        using namespace panel;
+        std::array<uint8_t, Leds> result{};
+        const auto value = [](lab::Facade::Lamp lamp) {
+            if (lamp.state == lab::Facade::Lamp::Off)
+                return uint8_t(0);
+            const State state = lamp.state == lab::Facade::Lamp::Bright ? Bright : lamp.state == lab::Facade::Lamp::Flash ? Flash : Dim;
+            return led(nearest(lamp.colour >> 16 & 255, lamp.colour >> 8 & 255, lamp.colour & 255), state);
+        };
+        const auto labels = [&](int soft) { return !app.face->softLabel(soft).empty(); };
+        for (const auto& button : Buttons)
+            if (button.led >= 0) {
+                const bool soft = button.target >= Target::Soft1 && button.target <= Target::Soft8;
+                result[size_t(button.led)] = soft ? (labels(int(button.target) - int(Target::Soft1)) ? led(White, Dim) : uint8_t(0))
+                                                  : value(app.face->lamp(button.target));
+            }
+        for (const auto& button : MoreButtons)
+            result[size_t(button.led)] = value(app.face->lamp(button.target));
+        for (int id = 0; id < 16; ++id)
+            result[size_t(LedPads + id)] = value(app.face->padLamp(padIndex(id)));
+        for (int i = 0; i < StripLeds; ++i)
+            result[size_t(LedStrip + i)] = value(app.face->stripLamp(i / double(StripLeds - 1)));
+        return result;
     }
     static uint8_t colourOf(COLORREF colour) {
         return panel::nearest(GetRValue(colour), GetGValue(colour), GetBValue(colour));

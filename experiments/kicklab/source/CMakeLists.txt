@@ -7,7 +7,7 @@ add_library(kicklab_engine STATIC
     src/engine.cpp src/sample_library.cpp src/kick_project_import.cpp src/host_audio.cpp vendor/tinyxml2/tinyxml2.cpp
     src/airwindows_bank_1.cpp src/airwindows_bank_2.cpp src/airwindows_bank_3.cpp
     src/airwindows_bank_4.cpp src/airwindows_bank_5.cpp src/airwindows_bank_6.cpp
-    src/airwindows_bank_7.cpp src/rack.cpp src/device.cpp src/motion.cpp src/workers.cpp)
+    src/airwindows_bank_7.cpp src/rack.cpp src/device.cpp src/facade.cpp src/facade_pages.cpp src/motion.cpp src/workers.cpp)
 # The modules come from MODULAR, which needs C++20. Its headers stay in this library.
 add_library(labs_modules STATIC src/modules.cpp src/synth.cpp)
 set_target_properties(labs_modules PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -121,5 +121,12 @@ if(MSVC)
     target_compile_options(LabsOne-Device-Test PRIVATE /utf-8)
     target_link_options(LabsOne-Device-Test PRIVATE /STACK:67108864)
 endif()
+add_executable(LabsOne-Facade-Test tests/facade_test.cpp)
+target_link_libraries(LabsOne-Facade-Test PRIVATE kicklab_engine)
+if(MSVC)
+    target_compile_options(LabsOne-Facade-Test PRIVATE /utf-8)
+    target_link_options(LabsOne-Facade-Test PRIVATE /STACK:67108864)
+endif()
+add_test(NAME Facade COMMAND LabsOne-Facade-Test - "${CMAKE_CURRENT_SOURCE_DIR}/demo-kit" "${CMAKE_CURRENT_BINARY_DIR}/facade-output")
 add_executable(LabsOne-Make-Demo EXCLUDE_FROM_ALL tests/make_demo.cpp)
 target_link_libraries(LabsOne-Make-Demo PRIVATE kicklab_engine)

@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <utility>
 #include "engine.hpp"
+#include "facade.hpp"
 #include "rack.hpp"
 #include "audio_queue.hpp"
 #include "control_surface.hpp"
@@ -508,6 +509,10 @@ public:
             closeMidi();
             closeMidiOutput();
             audio.stop();
+            // The machines leave before their libraries.
+            face.reset();
+            rack.reset();
+            lab::Catalogue::get().close();
         }
         if (scaledWallpaper)
             DeleteObject(scaledWallpaper);
@@ -518,6 +523,7 @@ public:
     }
     void initialise(HWND h) {
         window = h;
+        startFacade();
         if (host) {
             hostRevision = host->restoredRevision();
             readHostedProject();
@@ -544,7 +550,9 @@ public:
             status += (midiProfileLoaded ? L" · Profil MIDI chargé, entrée MIDI déconnectée."
                                          : L" · Aucun profil MIDI chargé.");
         autoConnectMidiOutput();
-        if (!smoke)
+        if (facade)
+            face->reset();
+        else if (!smoke)
             showTracks();
         updateProjectTitle();
         SetTimer(h, 1, 16, nullptr);
@@ -745,6 +753,8 @@ public:
             engine().release(p);
     }
     void dispatch(const lab::SurfaceEvent& event, LiveKeys* mouseInput = nullptr) {
+        if (facadeDispatch(event))
+            return;
         LiveKeys* held = nullptr;
         if (event.action == lab::SurfaceAction::PadPress && event.index >= 0 &&
             event.index < lab::SurfacePads) {
@@ -1000,6 +1010,10 @@ public:
 #include "ribbon_ui.inc"
 #include "library_ui.inc"
     void click(int x, int y, bool right) {
+        if (facadeShown()) {
+            facadeDown(x, y, right);
+            return;
+        }
         if (brandHomeBox().contains(x, y)) {
             showTracks();
             return;
@@ -1108,6 +1122,11 @@ public:
         }
         const auto& s = *paintSnapshot;
         padGroup = editBlock >= 0 ? editBlock : s.group;
+        if (facadeShown()) {
+            readTracks(false);
+            paintFacade(dc);
+            return;
+        }
         if (tab == 1) {
             button(dc, {1414, 16, 158, 34}, L"RETOUR", true);
             const int editorDc = SaveDC(dc);
@@ -1142,6 +1161,7 @@ public:
 #include "ui_settings.inc"
 #include "app_project.inc"
 #include "ui_maschine_panel.inc"
+#include "facade_host.inc"
 };
 LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
     auto* app = reinterpret_cast<App*>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -1208,6 +1228,8 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             app->pollLibraryImport();
             app->pollBrowserPreview();
             app->drainMidiOutput();
+            if (app->facade && app->face)
+                app->face->tick();
             if (app->smoke) {
                 if (app->smokeStep < App::InteractionSmokeSteps)
                     app->advanceInteractionSmokeTest();
@@ -1264,6 +1286,10 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case WM_MOUSEMOVE: {
             int x = GET_X_LPARAM(l) * DesignWidth / app->width,
                 y = GET_Y_LPARAM(l) * DesignHeight / app->height;
+            if (app->facadeShown()) {
+                app->facadeMove(x, y);
+                return 0;
+            }
             if (app->ribbonDrag) {
                 app->moveRibbon(x);
                 InvalidateRect(h, nullptr, FALSE);
@@ -1288,6 +1314,10 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 app->midiPickerRelease = 0;
                 app->midiMenu();
                 InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
+            if (app->facadeShown() && (msg == WM_LBUTTONUP || app->facadeRight)) {
+                app->facadeUp();
                 return 0;
             }
             if (msg == WM_RBUTTONUP)
@@ -1326,6 +1356,10 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             ScreenToClient(h, &point);
             int x = point.x * DesignWidth / app->width, y = point.y * DesignHeight / app->height;
+            if (app->facadeShown()) {
+                app->facadeWheel(x, y, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1);
+                return 0;
+            }
             if (!app->surfaceWheel(x, y, GET_WHEEL_DELTA_WPARAM(w)) &&
                 !app->editorWheel(x, y, GET_WHEEL_DELTA_WPARAM(w)))
                 app->dispatch({lab::SurfaceAction::TempoDelta, 0, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1});
@@ -1333,6 +1367,16 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             return 0;
         }
         case WM_KEYDOWN:
+            if (app->facadeShown() && (GetKeyState(VK_CONTROL) & 0x8000) && (w == 'Z' || w == 'Y' || w == 'S')) {
+                if (w == 'S')
+                    app->saveProject(false);
+                else {
+                    app->face->button(lab::MidiCommandTarget::Shift, true);
+                    app->face->pad(w == 'Z' ? 0 : 1, 100);
+                    app->face->button(lab::MidiCommandTarget::Shift, false);
+                }
+                return 0;
+            }
             if ((GetKeyState(VK_CONTROL) & 0x8000) && (w == 'C' || w == 'V' || w == 'Z')) {
                 if (w == 'Z')
                     app->undoWorkspaceEdit();

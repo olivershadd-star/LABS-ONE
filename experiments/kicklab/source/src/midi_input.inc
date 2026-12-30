@@ -524,6 +524,8 @@ void midiKeyboardData(int type, int note, int velocity, unsigned sourceKey) {
 }
 
 void dispatchMidiCommand(int target, bool pressed) {
+    if (facadeCommand(target, pressed))
+        return;
     using T = lab::MidiCommandTarget;
     switch (static_cast<T>(target)) {
         case T::PlayPause:

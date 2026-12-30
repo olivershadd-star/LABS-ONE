@@ -93,7 +93,7 @@ public:
     void render(float* interleaved) { engines[0]->render(interleaved); }
 
     // Returns the new track, or -1 when the eight tracks are used.
-    int addTrack(Instrument instrument, std::string& error);
+    int addTrack(Instrument instrument, std::string& error, int at = -1); // at: a free letter
     bool removeTrack(int track); // track 0 always stays
     void setInstrument(int track, Instrument instrument);
     void setSynth(int track, const SynthSettings& settings);
@@ -113,7 +113,7 @@ public:
     void reset();
 
     // Devices. `slot` is -1 for the instrument, then 0 to ChainSlots - 1.
-    int addDeviceTrack(const std::string& id, std::string& error);
+    int addDeviceTrack(const std::string& id, std::string& error, int at = -1);
     bool setInstrumentDevice(int track, const std::string& id, std::string& error);
     std::shared_ptr<Device> device(int track, int slot);
     int chainLength(int track); // effects are kept side by side
@@ -131,6 +131,9 @@ public:
     TrackMotion motion(int track);
     double targetBase(int track, MotionTarget target);
     void setTargetBase(int track, MotionTarget target, double value);
+    // The touch strip: 0 bends the pitch (0..1, .5 at rest), 1 is the modulation.
+    void setWheel(int track, int wheel, double position);
+    void setMacro(int track, int index, double value);
     TargetText targetText(int track, MotionTarget target);
     std::string targetValue(int track, MotionTarget target, double value);
 
@@ -149,6 +152,7 @@ public:
     std::array<TrackSettings, Tracks> settings();
     TrackSettings track(int index);
     std::array<TrackStatus, Tracks> status();
+    double quarters() const { return place; } // of the conductor, since it started
 
     bool save(const std::string& path, std::string& error);
     // Reads LABS ONE projects of every version, and KICK projects.
@@ -183,6 +187,7 @@ private:
     std::array<std::unique_ptr<FreezeJob>, Tracks> jobs;
     std::array<double, Tracks> steadyTempo{};
     std::mutex mutex; // settings, processors and follower engines
+    std::atomic<double> place{0.};
     bool wasPlaying = false, wasSong = false;
     double origin = 0., lastQuarters = 0.;
     int songSequence = -1;

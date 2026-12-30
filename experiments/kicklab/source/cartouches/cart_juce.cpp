@@ -394,7 +394,11 @@ const LabsCartridge table = {
         for (int index = 0; index < count; ++index) {
             const auto& note = notes[index];
             const int at = juce::jlimit(0, frames - 1, note.frame);
-            if (note.note < 0)
+            if (note.note == -2)
+                me.midi.addEvent(juce::MidiMessage::pitchWheel(1, juce::jlimit(0, 16383, note.velocity)), at);
+            else if (note.note == -3)
+                me.midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, juce::jlimit(0, 127, note.velocity)), at);
+            else if (note.note < 0)
                 me.midi.addEvent(juce::MidiMessage::allNotesOff(1), at);
             else if (note.velocity > 0)
                 me.midi.addEvent(juce::MidiMessage::noteOn(1, std::min(note.note, 127),

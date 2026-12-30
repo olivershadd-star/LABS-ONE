@@ -37,6 +37,9 @@ bool TrackMotion::empty() const {
     for (const auto& scene : scenes)
         if (!scene.values.empty())
             return false;
+    for (const auto& macro : macros)
+        if (!macro.ways.empty())
+            return false;
     return !lfo.target && lfo.depth == 0.;
 }
 

@@ -175,7 +175,7 @@ struct Event {
         Knob,     // index, value: thousandths of a turn
         Encoder,  // value: steps
         Touch,    // index, value 0 or 1
-        Strip     // value 0..1000
+        Strip     // value 0..1000, -1 when the finger leaves
     } kind;
     int index = 0, value = 0;
 };
@@ -197,7 +197,7 @@ private:
     std::array<int, 8> knobs{};
     std::array<bool, 16> held{};
     int encoder = 0, stripTop = 1023;
-    bool known = false;
+    bool known = false, fingerDown = false;
     static int u16(const uint8_t* p) { return p[0] | p[1] << 8; }
     // Positions wrap around; a very large change is a wrap.
     static int movement(int now, int before, int period) {
@@ -242,6 +242,9 @@ private:
         stripTop = std::max(stripTop, finger);
         if (known && finger)
             send({Event::Strip, 0, finger * 1000 / stripTop});
+        else if (known && fingerDown)
+            send({Event::Strip, 0, -1}); // the finger is gone
+        fingerDown = finger != 0;
         known = true;
     }
     void pads(const uint8_t* d, size_t size) {

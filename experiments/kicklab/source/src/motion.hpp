@@ -11,7 +11,7 @@
 
 namespace lab {
 
-constexpr int CurveLanes = 8, MotionScenes = 8, CurvePoints = 256, MaxStepLocks = 2048;
+constexpr int CurveLanes = 8, MotionScenes = 8, TrackMacros = 8, MacroWays = 8, CurvePoints = 256, MaxStepLocks = 2048;
 // Devices have positive numbers. These are the other places that can move.
 constexpr int StripTarget = 0, PadTarget = 1000; // PadTarget + pad; parameter: PadLockParameter
 constexpr int NoTarget = -1;
@@ -67,6 +67,16 @@ struct SceneValue {
 struct MotionScene {
     std::vector<SceneValue> values;
 };
+// One knob that moves several settings of the track, each in its own range.
+struct TrackMacro {
+    std::string name;
+    double value = 0.;
+    struct Way {
+        MotionTarget target;
+        double low = 0., high = 1.;
+    };
+    std::vector<Way> ways;
+};
 struct TrackMotion {
     std::array<std::vector<StepLock>, 16> locks; // one list for each pattern
     std::array<Curve, CurveLanes> curves;
@@ -74,6 +84,7 @@ struct TrackMotion {
     std::array<MotionScene, MotionScenes> scenes;
     int sceneA = 0, sceneB = 1;
     double blend = 0.;
+    std::array<TrackMacro, TrackMacros> macros;
     bool empty() const;
 };
 

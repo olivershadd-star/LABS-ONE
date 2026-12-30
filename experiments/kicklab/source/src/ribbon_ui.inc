@@ -7,6 +7,12 @@ Box ribbonSceneBox(int scene) const {
 }
 
 void setRibbonPosition(double position) {
+    if (facadeShown()) {
+        face->strip(position);
+        return;
+    }
+    if (position < 0.)
+        return;
     if (!engine().setBlockSlidePosition(position)) {
         auto slide = engine().snapshot().blockSlide;
         slide.enabled = true;
