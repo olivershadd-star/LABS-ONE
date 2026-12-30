@@ -584,7 +584,10 @@ Facade::Screens Facade::steps() {
             tiles.rows[size_t(tileOf(pad))] = {std::to_string(pad + 1), one.condition && full ? conditionName(one.condition)
                                                                         : count               ? std::to_string(count) + " régl."
                                                                                               : ""};
-            tiles.colours[size_t(tileOf(pad))] = at >= sequence().playedSteps() ? 0x151517 : full ? colour() : Dark;
+            bool other = false; // the same step holds other notes: dim, like the pad
+            if (melodic() && !full && at < sequence().playedSteps())
+                sequence().editMelody().forMelodyNotes(at, [&](int, const StepEvent&) { other = true; });
+            tiles.colours[size_t(tileOf(pad))] = at >= sequence().playedSteps() ? 0x151517 : full ? colour() : other ? mix(colour(), Dark, .65) : Dark;
             if (shown->playing && shown->playBar == shown->viewBar && shown->step == pad)
                 tiles.playing = tileOf(pad);
         }
@@ -1190,7 +1193,7 @@ Facade::Screens Facade::filePage() {
     std::vector<Row> rows;
     for (const auto& project : projectsShown)
         rows.push_back({project.name, ""});
-    const std::vector<Row> ways = {{"Exporter le morceau", "WAV"}, {"Exporter chaque piste", "WAV"}, {"Quitter LABS ONE", ""}, {"Éteindre la machine", ""}};
+    const std::vector<Row> ways = {{"Exporter le morceau", "WAV"}, {"Exporter chaque piste", "WAV"}, {host.leaveName(), ""}, {"Éteindre la machine", ""}};
     projectAt = std::clamp(projectAt, 0, std::max(0, int(fileSide ? ways.size() : rows.size()) - 1));
     if (rows.empty()) {
         s.panels[0].type = Panel::Words;

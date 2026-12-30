@@ -1,4 +1,4 @@
-# LABS ONE 0.11.4
+# LABS ONE 0.12.0
 
 Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version d'essai.
 
@@ -11,13 +11,13 @@ Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version 
 
 [Toutes les versions](https://github.com/olivershadd-star/LABS-ONE/releases) · [Mode d'emploi](LABS-ONE.md)
 
-![LABS ONE sur Windows, projet de démo ouvert](docs/LABS-ONE-0.11.png)
+![LABS ONE sur Windows](docs/LABS-ONE-0.12.png)
 
 ## Installer sur Windows
 
 1. Décompresse le ZIP dans un dossier.
 2. Lance `LabsOne.exe`.
-3. **FILE → Ouvrir un projet**, choisis `LABS-ONE-Demo.labsone`, puis **PLAY**.
+3. **FILE → OUVRIR**, choisis `LABS-ONE-Demo.labsone`, puis **PLAY**.
 
 ## Installer sur Maschine+
 
@@ -31,17 +31,18 @@ Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version 
 
 LABS ONE va dans `/ni`, le dossier que NI réserve aux programmes de l'utilisateur. Le système de NI et tes projets Maschine ne sont pas modifiés. Le même installateur marche avec l'image développeur sur clé USB.
 
-La version Maschine+ a été essayée avec une surface simulée, pas encore sur une vraie machine.
+La 0.11.4 tourne sur une vraie Maschine+. La 0.12 a été essayée avec une surface simulée.
 
-![Les deux écrans de Maschine+](docs/LABS-ONE-0.11-ecrans.png)
+![Les deux écrans de Maschine+](docs/LABS-ONE-0.12-ecrans.png)
 
 ## Ce qu'il y a dedans
 
-- **8 pistes**, chacune avec ses blocs A à H et sa voie de mixage.
-- **3 instruments** : Drum Kit, Sampler et **MODULAR** (30 sons de départ, 14 types d'oscillateurs).
-- **11 modules, 26 modèles** : Filtre, Disto, Double corps, Granulaire, Ring mod, Bitcrusher, FM, EQ, Delay, Reverb, Chorus, repris de MODULAR, MORPHOR, RMC7, KICK et ANKS FX SUITE.
-- **Le séquenceur de KICK** : patterns jusqu'à 100 mesures, probabilités, répétitions, Song.
-- **Les pistes réparties sur les cœurs** du processeur, quatre au maximum, avec une jauge au total et par piste.
+- **8 pistes, A à H**, chacune avec sa machine, sa chaîne d'effets et sa voie de mixage.
+- **9 machines** : KICK, Sampler, SWARM, MORPHOR, MODULAR, MODULE-SXT, RMC7 (synthé et batterie) et BBD LAB, avec tous leurs réglages et leurs sons.
+- **Plus de 300 effets**, sur n'importe quelle piste : KICK, ANKS FX, RMC7, briques de MODULAR et de BBD LAB, GRANIT, BEAT JUGGLING.
+- **Le séquenceur de KICK et KINETAKT** : la note jouée est la note écrite, réglages par pas, conditions, roulements, scènes.
+- **8 courbes par piste**, à dessiner ou à écrire avec des mots.
+- **Le gel** : une piste gelée ne calcule plus, et se dégèle quand tu veux.
 
 Les anciens projets LABS ONE et KICK s'ouvrent. [Ce qui change dans cette version](NOTES-DE-VERSION.md)
 

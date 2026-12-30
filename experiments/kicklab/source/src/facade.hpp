@@ -59,6 +59,7 @@ public:
     virtual std::string sampleFolder() { return {}; }          // the root of the relative paths of a kit
     virtual void sampling(int /*track*/, int /*pad*/) {}       // records and cuts a sample
     virtual std::vector<HostSetting> settings(int /*tab*/) { return {}; }
+    virtual std::string leaveName() { return "Quitter LABS ONE"; }
     virtual bool confirm(const std::string&) { return true; }
     virtual bool askName(const std::string&, std::string&) { return false; }
     virtual void trackChosen(int) {}
@@ -248,6 +249,7 @@ private:
         int stop = 0, page = 0, depth = TrackLevel, pad = 0;
         std::vector<int> notes{48};
         int root = 0, scale = 1, octave = 3, chord = 0, chordMode = 0, inversion = 0;
+        bool played = false; // else STEP starts with a note of the pattern
     };
     std::array<TrackMemory, Tracks> memory;
     TrackMemory& here() { return memory[size_t(current)]; }
@@ -404,6 +406,7 @@ private:
     void patternPad(int pad);
     void remember(bool always = true);
     void undo(std::deque<Undo>& from, std::deque<Undo>& to);
+    void adoptNote();
     std::vector<int> writtenNotes() const;
     bool eventAtStep(int step, StepEvent& event) const; // of the written note
     void editStep(int step, const std::function<void(StepEvent&)>& job);

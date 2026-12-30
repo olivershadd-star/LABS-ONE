@@ -1,27 +1,33 @@
-**Le programme peut démarrer sur une vraie Maschine+.** Version d'essai, pour Windows et pour Maschine+.
+**Toutes tes machines dans LABS ONE, et une façade comme celle de Maschine.** Version d'essai, pour Windows et pour Maschine+.
 
-- Dans la 0.11.3, l'installation réussissait mais LABS ONE ne démarrait pas : il cherchait une pièce du système au mauvais endroit.
+**Les machines, entières**
 
-**Apporté par la 0.11.3 : un vrai installateur**
+- **SWARM, MORPHOR, MODULAR, MODULE-SXT, RMC7** (synthé et batterie) et **BBD LAB** : avec tous leurs réglages et leurs sons d'usine, huit potards par page.
+- **Plus de 300 effets sur étagères**, pour n'importe quelle piste et dans l'ordre que tu veux : les 200 de KICK, les 23 d'ANKS FX, ceux de RMC7 et son Scatter, les briques de MODULAR et de BBD LAB, GRANIT, et les platines de BEAT JUGGLING.
+- **Un effet s'écoute avant d'être gardé** : tu tournes, tu entends, GARDER ou ANNULER.
+- **Les sons sont mis au même volume.**
+- **RECETTE** garde une chaîne entière, avec ses réglages et ses courbes, pour la reposer sur une autre piste.
 
-- **`LABS-ONE-Maschine.exe`** : une seule fenêtre. Elle trouve la Maschine+, montre le mot de passe en clair, puis installe ou relance LABS ONE. Elle remplace `INSTALLER.bat` et `LANCER.bat`.
-- Elle prévient quand un VPN bloque la machine : coupe-le le temps de l'installation.
-- LABS ONE lui-même ne change pas.
+**La façade**
 
-**Pour installer** : Maschine+ en version 2.4.0, **SSH** sur **ON** dans la page ADVANCED.
+- **A à H** choisissent la piste. L'encodeur parcourt la chaîne, **PAGE** les pages de la machine. Rien n'est caché dans un sous-écran.
+- **MIXER** montre les huit pistes ; encodeur vers le bas, les pads 1 à 8 puis 9 à 16.
+- En **STEP**, un pas vide est éteint. **SHIFT + pads** fait ce qui est écrit sur la machine.
 
-**Apporté par la 0.11**
+**Écrire**
 
-- **Instrument MODULAR** : ses 30 sons, 14 types d'oscillateurs, 24 réglages, six notes à la fois. BROWSER ouvre les sons, le son choisi s'entend tout de suite sur les pads.
-- **5 nouveaux modules** : Double corps, Granulaire, Ring mod, Bitcrusher et FM. Il y en a onze, avec 26 modèles.
-- **Les pistes se partagent les cœurs du processeur**, quatre au maximum.
-- **Les notes des synthés d'un projet 0.9 s'entendent de nouveau**, sur des pistes MODULAR avec un son de départ. Les réglages de l'ancien synthé ne sont pas repris.
-- **Projet de démo refait**, avec deux pistes MODULAR.
+- **La note que tu joues est celle que STEP écrit**, les accords aussi.
+- Comme KINETAKT : un réglage par pas, des conditions, des roulements, une longueur et une vitesse par piste, un LFO, et deux scènes que la bande tactile mélange.
+- **AUTO** : huit courbes par piste, à dessiner, à choisir parmi des formes, ou à écrire avec des mots.
+
+**Le gel**
+
+- **LOCK + la lettre** gèle une piste : ses machines ne calculent plus. Le même geste la dégèle, avec tous ses réglages.
 
 **À savoir**
 
-- L'installation marche sur une vraie Maschine+. Le programme lui-même n'y a pas encore été vu en marche.
-- LABS ONE va dans `/ni`, le dossier que NI réserve aux programmes de l'utilisateur. Le système de NI et tes projets Maschine ne sont pas modifiés.
-- Enregistre ton projet Maschine avant de lancer LABS ONE : Maschine s'arrête pendant ce temps.
-- Un projet enregistré avec la 0.11 ne s'ouvre pas dans la 0.10.
-- Les versions précédentes restent téléchargeables dans la liste des versions.
+- Un projet de la 0.11 s'ouvre. Un projet de la 0.12 ne s'ouvre pas dans la 0.11.
+- Si tu changes le tempo, une piste gelée le dit : il faut la geler de nouveau.
+- L'installation sur Maschine+ se fait comme avant, avec `LABS-ONE-Maschine.exe`. Elle est plus longue : il y a plus de choses à envoyer.
+- Tout a été essayé sur PC et sur une surface simulée, pas encore sur une vraie Maschine+.
+- Les versions précédentes restent téléchargeables.

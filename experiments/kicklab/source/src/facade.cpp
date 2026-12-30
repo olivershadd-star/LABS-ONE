@@ -239,6 +239,17 @@ void Facade::useLane() {
     engine().selectMelodyTrack(isKick(current) ? chosenPad : -1);
     stale = true;
 }
+// Before anything is played on a track, STEP takes the commonest note of its pattern.
+void Facade::adoptNote() {
+    if (!used(current) || here().played || !melodic() || isKit(current))
+        return;
+    std::array<int, 128> count{};
+    for (int step = 0; step < sequence().playedSteps(); ++step)
+        sequence().editMelody().forMelodyNotes(step, [&](int note, const StepEvent&) { ++count[size_t(std::clamp(note, 0, 127))]; });
+    const auto most = std::max_element(count.begin(), count.end());
+    if (*most)
+        here().notes = {int(most - count.begin())};
+}
 std::vector<int> Facade::writtenNotes() const {
     if (!melodic())
         return {};
@@ -1365,6 +1376,7 @@ void Facade::choose(int track) {
     if (used(track)) {
         useLane();
         engine().setRecordArmed(recordArmed);
+        adoptNote();
     }
     if (mode == View::Machine || mode == View::Browser)
         mode = View::Plug;
@@ -1696,6 +1708,7 @@ void Facade::button(Button target, bool pressed) {
     case Button::Step:
         padNotes = isKick(current) && (pads == PadMode::Keys || pads == PadMode::Chords);
         setPadMode(PadMode::Step);
+        adoptNote();
         stepTab = 0;
         open(View::Step);
         break;
@@ -2490,7 +2503,7 @@ void Facade::pressPad(int index, int velocity) {
     if (down[size_t(Button::Select)]) {
         selectPad(index);
         if (!isKit(current))
-            here().notes = {noteOf(index)};
+            here().notes = {noteOf(index)}, here().played = true;
         return;
     }
     if (down[size_t(Button::Mute)] && isKick(current)) {
@@ -2578,6 +2591,7 @@ void Facade::pressPad(int index, int velocity) {
                        : sixteenVelocities     ? MelodyNotes{here().notes.empty() ? 48 : here().notes.front(), -1, -1, -1}
                                                : MelodyNotes{noteOf(index), -1, -1, -1};
     // The note that is played is the note that STEP writes.
+    here().played = true;
     here().notes.clear();
     for (const int note : notes)
         if (note >= 0)

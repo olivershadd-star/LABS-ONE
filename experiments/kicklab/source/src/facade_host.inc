@@ -191,6 +191,7 @@ public:
         app.paintSnapshotDirty = true;
         app.openSampleEditor();
     }
+    std::string leaveName() override { return app.returnsToMaschine() ? "Revenir à Maschine" : "Quitter LABS ONE"; }
     bool confirm(const std::string& question) override {
         return MessageBoxW(app.window, wide(question).c_str(), L"LABS ONE", MB_YESNO | MB_ICONWARNING) == IDYES;
     }
