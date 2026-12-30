@@ -1,0 +1,4 @@
+{
+    global: labs_cartridge;
+    local: *;
+};

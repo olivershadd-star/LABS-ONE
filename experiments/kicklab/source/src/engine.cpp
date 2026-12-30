@@ -845,7 +845,7 @@ struct Engine::Impl {
     struct TimedEvent {
         StepEvent event;
         double remaining = 0, interval = 0;
-        int pad = 0, note = -1;
+        int pad = 0, note = -1, step = 0;
     };
     std::array<TimedEvent, 2 * (Pads + (Pads + 1) * MelodyPolyphony)> timedEvents{};
     int timedCount = 0, earlyStep = -1;
@@ -887,6 +887,102 @@ struct Engine::Impl {
     }
     bool offlineRender = false;
     bool restarted = false;
+    int loop = 0, loopStart = 0;
+    bool silent = false;
+    std::atomic<bool> fill{false}, conditionMet{false};
+    std::atomic<const Engine*> neighbour{nullptr};
+    PlayPosition position;
+    // Lane 16 holds the notes; the others are the pads.
+    std::array<bool, Pads + 1> metByLane{};
+    std::array<int, Pads + 1> metStep{};
+    std::array<bool, Pads> lockedPads{}, drivenPads{}, movedPads{};
+    std::array<std::array<double, int(PadLockParameter::Count)>, Pads> driven{};
+    double loopFrames = 0.;
+    // The settings of the pad, then what the curves and the LFO ask.
+    void restPad(int pad) {
+        players[pad]->edit = state.edits[pad];
+        if (drivenPads[pad])
+            for (int parameter = 0; parameter < int(PadLockParameter::Count); ++parameter)
+                if (std::isfinite(driven[pad][parameter]))
+                    if (auto* value = lockTarget(players[pad]->edit, PadLockParameter(parameter)))
+                        *value = driven[pad][parameter];
+    }
+    static double* lockTarget(PadEdit& edit, PadLockParameter parameter) {
+        switch (parameter) {
+        case PadLockParameter::Pitch:
+            return &edit.semitones;
+        case PadLockParameter::Start:
+            return &edit.start;
+        case PadLockParameter::End:
+            return &edit.end;
+        case PadLockParameter::Level:
+            return &edit.gain;
+        case PadLockParameter::Attack:
+            return &edit.attack;
+        case PadLockParameter::Hold:
+            return &edit.hold;
+        case PadLockParameter::Decay:
+            return &edit.decay;
+        case PadLockParameter::Sustain:
+            return &edit.sustain;
+        case PadLockParameter::Release:
+            return &edit.release;
+        case PadLockParameter::Cutoff:
+            return &edit.cutoffHz;
+        case PadLockParameter::Resonance:
+            return &edit.resonance;
+        case PadLockParameter::FilterDepth:
+            return &edit.filterDepth;
+        case PadLockParameter::PitchDepth:
+            return &edit.pitchDepth;
+        default:
+            return nullptr;
+        }
+    }
+    void applyPadLocks(const SequenceData& sequence, int pad, int step) {
+        bool locked = false;
+        for (const auto& lock : sequence.padLocks) {
+            if (lock.pad != pad || lock.step != step)
+                continue;
+            if (!locked)
+                restPad(pad);
+            locked = true;
+            if (auto* value = lockTarget(players[pad]->edit, PadLockParameter(lock.parameter)))
+                *value = lock.value;
+        }
+        if (!locked && lockedPads[pad])
+            restPad(pad);
+        lockedPads[pad] = locked;
+        auto& edit = players[pad]->edit;
+        if (locked && edit.end < edit.start + .001)
+            edit.end = std::min(1., edit.start + .001);
+    }
+    // Asked once for each step of a lane, whatever the number of its notes.
+    bool passes(int condition, int lane, int step) {
+        if (condition <= ConditionNone || condition >= ConditionCount)
+            return true;
+        const int asked = step + 1 + (loop & 0xffff) * MaxSequenceSteps;
+        if (metStep[lane] == asked)
+            return metByLane[lane];
+        bool met = true;
+        int a = 0, b = 0;
+        if (conditionCycle(condition, a, b))
+            met = loop % b == a - 1;
+        else if (condition <= ConditionNotFill)
+            met = fill.load() == (condition == ConditionFill);
+        else if (condition <= ConditionNotPrevious)
+            met = metByLane[lane] == (condition == ConditionPrevious);
+        else if (condition <= ConditionNotNeighbour) {
+            const auto* left = neighbour.load();
+            const bool other = lane > 0 && lane < Pads ? metByLane[lane - 1] : left && left->impl->conditionMet.load();
+            met = other == (condition == ConditionNeighbour);
+        } else
+            met = (loop == 0) == (condition == ConditionFirst);
+        metStep[lane] = asked;
+        metByLane[lane] = met;
+        conditionMet = met;
+        return met;
+    }
     int nextStep = 0;
     int recordingSequence = -1, recordingStep = -1;
     double recordingClock = 0;
@@ -1207,6 +1303,8 @@ struct Engine::Impl {
         return selected;
     }
     void triggerPad(int pad, int pitch, int velocity, bool extendedPitch = false, int delay = 0) {
+        if (silent)
+            return;
         if (midiProgram()) {
             startMidiNote(midiPadNote(pad, pitch), velocity, 1, 0, -1, delay);
             return;
@@ -1381,6 +1479,8 @@ struct Engine::Impl {
     }
     int triggerTrack(int track, int note, const StepEvent& event, double interval, int delay,
                      uint64_t token = 0, int root = -1) {
+        if (silent)
+            return track;
         const auto& sequence = state.sequences[state.sequence];
         if (root < 0)
             root = sequence.rootNote;
@@ -1442,6 +1542,8 @@ struct Engine::Impl {
         routedPrograms[track] = -1;
     }
     void triggerAudioRegion(const AudioRegion& region, int duration, int delay) {
+        if (silent)
+            return;
         const auto& route = state.sequences[state.sequence].tracks[region.pad];
         const bool routed = route.programOverride >= 0;
         const int program = routed ? route.programOverride : state.program;
@@ -2112,8 +2214,13 @@ void Engine::toggle(int p, int step, int sequenceIndex, int bar) {
         return;
     if (sequence.mode == PerformanceMode::Drum) {
         sequence.drum[p].set(absolute, !sequence.drum[p][absolute]);
-        if (!sequence.drum[p][absolute])
+        if (!sequence.drum[p][absolute]) {
             sequence.drumEvents[p].set(absolute, {});
+            auto& locks = sequence.padLocks;
+            locks.erase(std::remove_if(locks.begin(), locks.end(),
+                                       [&](const PadLock& item) { return item.pad == p && item.step == absolute; }),
+                        locks.end());
+        }
     } else {
         const int note = sequencerNote(sequence, p);
         impl->cancelMelodyNote(sequenceIndex, absolute, sequence.editMelodyTrack, note);
@@ -2135,6 +2242,7 @@ void Engine::setStepEvent(int track, int absoluteStep, const StepEvent& requeste
     event.velocity = std::clamp(event.velocity, 1, 127);
     event.probability = std::clamp(event.probability, 0, 100);
     event.ratchet = std::clamp(event.ratchet, 1, 8);
+    event.condition = std::clamp(event.condition, 0, ConditionCount - 1);
     event.length = std::clamp(event.length, 1, 16);
     event.timingOffset = std::clamp(event.timingOffset, -TimingOffsetLimit, TimingOffsetLimit);
     std::lock_guard<std::mutex> lock(impl->mutex);
@@ -2253,6 +2361,7 @@ void Engine::clearPattern() {
     sequence.drumEvents = {};
     sequence.trackAutomation = {};
     sequence.effectAutomation = {};
+    sequence.padLocks.clear();
 }
 void Engine::demoPattern() {
     std::lock_guard<std::mutex> lock(impl->mutex);
@@ -2266,8 +2375,10 @@ void Engine::demoPattern() {
     sequence.drumEvents = {};
     sequence.trackAutomation = {};
     sequence.effectAutomation = {};
+    sequence.padLocks.clear();
     sequence.bars = 1;
     sequence.loopFirst = sequence.loopEnd = 0;
+    sequence.lengthSteps = 0;
     impl->state.viewBar = 0;
     for (int s : {0, 4, 8, 12})
         sequence.drum[0].set(s, true);
@@ -2440,6 +2551,9 @@ static int recordingQuantum(const TimeSignature& meter, int division) {
     return std::max(1, grid / std::max(4, division));
 }
 static int nextGridStep(int bar, int step, const SequenceData& sequence, bool song) {
+    if (sequence.lengthSteps > 0 &&
+        (bar - sequence.firstPlaybackBar(song)) * sequence.meter().stepsPerBar() + step >= sequence.playedSteps(song))
+        return sequence.firstPlaybackBar(song) * Steps;
     if (step < sequence.meter().stepsPerBar())
         return bar * Steps + step;
     const int next = bar + 1;
@@ -2957,6 +3071,7 @@ void Engine::setSequenceBars(int bars, int index) {
     auto& s = impl->state;
     auto& sequence = s.sequences[index];
     sequence.bars = std::clamp(bars, 1, MaxBars);
+    sequence.lengthSteps = 0;
     if (sequence.loopEnd) {
         sequence.loopEnd = std::min(sequence.loopEnd, sequence.bars);
         sequence.loopFirst = std::min(sequence.loopFirst, sequence.loopEnd - 1);
@@ -3572,10 +3687,12 @@ void Engine::followHost(double bpm, bool playing, double quarterNotes, bool disc
         const double quarters = meter.quarterNotes();
         const int first = sequence.firstPlaybackBar();
         const int bars = sequence.endPlaybackBar() - first;
-        const double cycle = bars * quarters;
+        const double cycle = sequence.playedSteps() * quarters / steps;
+        impl->loop = impl->loopStart = std::max(0, int(std::floor(quarterNotes / cycle + 1e-9)));
         const double phase = std::fmod(std::fmod(quarterNotes, cycle) + cycle, cycle);
         const int bar = std::min(bars - 1, int(phase / quarters)) + first;
         const double framesPerQuarter = Rate * 60. / state.hostTempo;
+        impl->loopFrames = phase * framesPerQuarter;
         double remaining = (phase - (bar - first) * quarters) * framesPerQuarter;
         int step = 0;
         for (; step < steps - 1; ++step) {
@@ -4045,6 +4162,11 @@ void Engine::renderBlock(float* out, RenderMode mode) {
     const auto advancing = [&]() {
         return s.playing && !counting;
     };
+    for (int pad = 0; pad < Pads; ++pad)
+        if ((impl->drivenPads[pad] || impl->movedPads[pad]) && !impl->lockedPads[pad]) {
+            impl->restPad(pad);
+            impl->movedPads[pad] = impl->drivenPads[pad];
+        }
     const bool transportWasPlaying = advancing();
     const double quartersAtStart = impl->transportQuarters;
     int clickOffset = -1;
@@ -4091,6 +4213,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                         impl->resetRoutedVoice(track);
                 } else {
                     s.sequence = s.song[s.songPosition].sequence;
+                    impl->loop = -1;
                     s.viewBar = s.playBar = 0;
                     incomingProgram = s.sequences[s.sequence].program;
                     impl->nextStep = 0;
@@ -4099,6 +4222,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         } else if (s.step >= 0 && s.queuedSequence >= 0) {
             s.sequence = s.queuedSequence;
             s.queuedSequence = -1;
+            impl->loop = -1;
             incomingProgram = s.sequences[s.sequence].program;
             s.viewBar = s.playBar = s.sequences[s.sequence].firstPlaybackBar();
             impl->nextStep = s.playBar * Steps;
@@ -4290,8 +4414,8 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         const auto& data = activeSequence.tracks[track];
         return !data.mute && (!anySolo || data.solo);
     };
-    auto enqueue = [&](int pad, int note, StepEvent event, double time, double interval, bool early) {
-        if (event.probability == 0)
+    auto enqueue = [&](int pad, int note, StepEvent event, double time, double interval, bool early, int at) {
+        if (event.probability == 0 || !impl->passes(event.condition, note >= 0 ? Pads : pad, at))
             return;
         if (event.probability < 100) {
             impl->randomState = impl->randomState * 1664525u + 1013904223u;
@@ -4300,12 +4424,20 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         }
         if (early)
             ++event.length;
-        impl->timedEvents[impl->timedCount++] = {event, time, interval / event.ratchet, pad, note};
+        impl->timedEvents[impl->timedCount++] = {event, time, interval / event.ratchet, pad, note, at};
     };
     if (advancing()) {
         if (stepDue) {
             auto& sequence = s.sequences[s.sequence];
             const int absolute = impl->nextStep;
+            if (s.step < 0) {
+                impl->loop = impl->loopStart;
+                impl->loopStart = 0;
+                impl->metStep.fill(0);
+            } else if (absolute == sequence.firstPlaybackBar(s.songPlaying) * Steps)
+                ++impl->loop;
+            if (absolute == sequence.firstPlaybackBar(s.songPlaying) * Steps)
+                impl->loopFrames = transitionFrame >= 0 ? -transitionFrame : -impl->untilStep;
             s.step = absolute % Steps;
             s.playBar = absolute / Steps;
             impl->applyMacroMotion(sequence, absolute);
@@ -4351,7 +4483,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                     enqueue(p, -1, event,
                             std::max(double(firstFrame),
                                      event.timingOffset * stepSamples * .01 + impl->untilStep),
-                            stepSamples, false);
+                            stepSamples, false, absolute);
             }
             for (auto* player : impl->players)
                 player->advanceMelodyGates();
@@ -4384,7 +4516,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                     enqueue(track, note, event,
                             std::max(double(firstFrame),
                                      event.timingOffset * stepSamples * .01 + impl->untilStep),
-                            stepSamples, false);
+                            stepSamples, false, absolute);
             });
             impl->nextStep = nextGridStep(s.playBar, s.step + 1, sequence, s.songPlaying);
             // At a pattern boundary the next sequence/Program can change.
@@ -4399,14 +4531,14 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                     const auto& event = sequence.drumEvents[p][next];
                     if (sequence.drum[p][next] && eligible(p) && event.timingOffset < 0)
                         enqueue(p, -1, event, stepSamples * (1. + event.timingOffset * .01) + impl->untilStep,
-                                interval, true);
+                                interval, true, next);
                 }
                 visitLanes(next, [&](int lane, int track, int note, const StepEvent& event) {
                     if (event.timingOffset < 0 &&
                         !impl->consumeMelodySuppression(s.sequence, next, lane, note))
                         enqueue(track, note, event,
                                 stepSamples * (1. + event.timingOffset * .01) + impl->untilStep, interval,
-                                true);
+                                true, next);
                 });
             }
             impl->untilStep += stepSamples;
@@ -4429,6 +4561,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
             }
             if (!eligible(pad))
                 continue;
+            impl->applyPadLocks(activeSequence, pad, item.step);
             impl->triggerTrack(pad, -1, event, item.interval, delay);
             const int routed = impl->synth ? -1 : activeSequence.tracks[pad].programOverride;
             if (routed < 0 && midi)
@@ -4456,6 +4589,20 @@ void Engine::renderBlock(float* out, RenderMode mode) {
                 auto& phase = impl->macroPhase[i];
                 phase = std::fmod(phase + s.macroMotion[i].rate * Block / Rate, 1.);
             }
+    }
+    {
+        const auto& sequence = s.sequences[s.sequence];
+        auto& at = impl->position;
+        at.playing = advancing();
+        at.sequence = s.sequence;
+        at.length = sequence.playedSteps(s.songPlaying);
+        at.loop = std::max(0, impl->loop);
+        at.absolute = s.playBar * Steps + std::max(0, s.step);
+        at.step = std::clamp(sequence.playedIndex(at.absolute, s.songPlaying), 0, std::max(0, at.length - 1));
+        at.frames = impl->loopFrames;
+        if (at.playing)
+            impl->loopFrames += Block;
+        at.fraction = impl->stepDuration > 0. ? std::clamp(1. - impl->untilStep / impl->stepDuration, 0., 1.) : 0.;
     }
     std::array<AudIO::Buffer<float>*, SendBuses> sendBuffers{};
     for (int bus = 0; bus < SendBuses; ++bus) {
@@ -6484,7 +6631,222 @@ void Engine::readPosition(int& sequence, int& step, int& playBar, int& bars, int
 double Engine::patternQuarters() {
     std::lock_guard<std::mutex> lock(impl->mutex);
     const auto& sequence = impl->state.sequences[impl->state.sequence];
-    return (sequence.endPlaybackBar() - sequence.firstPlaybackBar()) * sequence.meter().quarterNotes();
+    return sequence.playedSteps() * sequence.meter().quarterNotes() / sequence.meter().stepsPerBar();
+}
+PlayPosition Engine::position() const {
+    return impl->position;
+}
+void Engine::setSequenceLength(int steps, int sequence) {
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    auto& state = impl->state;
+    auto& target = state.sequences[sequence < 0 || sequence >= Sequences ? state.sequence : sequence];
+    steps = std::clamp(steps, 0, MaxSequenceSteps);
+    if (steps > 0) { // as many bars as the steps need
+        const int perBar = target.meter().stepsPerBar();
+        target.bars = std::clamp((steps + perBar - 1) / perBar, 1, MaxBars);
+        target.loopFirst = target.loopEnd = 0;
+        if (steps == target.bars * perBar)
+            steps = 0;
+    }
+    target.lengthSteps = steps;
+    if (&target == &state.sequences[state.sequence] &&
+        target.playedIndex(impl->nextStep, state.songPlaying) >= target.playedSteps(state.songPlaying))
+        impl->nextStep = target.firstPlaybackBar(state.songPlaying) * Steps;
+}
+void Engine::setStepCondition(int sequence, int step, int pad, int note, int condition, int lane) {
+    if (sequence < 0 || sequence >= Sequences || step < 0 || step >= MaxSequenceSteps)
+        return;
+    condition = std::clamp(condition, 0, ConditionCount - 1);
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    auto& target = impl->state.sequences[sequence];
+    if (note >= 0) {
+        auto* notes = lane == -2 ? &target.editMelody() : target.melodyLane(lane);
+        if (auto* event = notes ? notes->melodyEvent(step, note) : nullptr)
+            event->condition = condition;
+    } else if (pad >= 0 && pad < Pads && target.drum[pad][step])
+        target.drumEvents[pad].entry(step).condition = condition;
+}
+void Engine::setPadLock(int sequence, int step, int pad, PadLockParameter parameter, double value) {
+    if (sequence < 0 || sequence >= Sequences || step < 0 || step >= MaxSequenceSteps || pad < 0 || pad >= Pads ||
+        parameter >= PadLockParameter::Count)
+        return;
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    auto& locks = impl->state.sequences[sequence].padLocks;
+    const auto found = std::find_if(locks.begin(), locks.end(), [&](const PadLock& item) {
+        return item.step == step && item.pad == pad && item.parameter == int(parameter);
+    });
+    if (!std::isfinite(value)) {
+        if (found != locks.end())
+            locks.erase(found);
+    } else if (found != locks.end())
+        found->value = value;
+    else if (locks.size() < 1024)
+        locks.push_back({step, pad, int(parameter), value});
+}
+void Engine::clearPadLocks(int sequence, int step, int pad) {
+    if (sequence < 0 || sequence >= Sequences)
+        return;
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    auto& locks = impl->state.sequences[sequence].padLocks;
+    locks.erase(std::remove_if(locks.begin(), locks.end(),
+                               [&](const PadLock& item) {
+                                   return (step < 0 || item.step == step) && (pad < 0 || item.pad == pad);
+                               }),
+                locks.end());
+}
+void Engine::drivePad(int pad, PadLockParameter parameter, double units) {
+    if (pad < 0 || pad >= Pads || parameter >= PadLockParameter::Count)
+        return;
+    if (!impl->drivenPads[pad]) {
+        impl->driven[pad].fill(std::nan(""));
+        impl->drivenPads[pad] = true;
+    }
+    impl->driven[pad][size_t(parameter)] = units;
+}
+void Engine::clearDrivenPads() {
+    impl->drivenPads.fill(false);
+}
+double padLockValue(const PadEdit& edit, PadLockParameter parameter) {
+    auto copy = edit;
+    switch (parameter) {
+    case PadLockParameter::Pitch:
+        return copy.semitones;
+    case PadLockParameter::Start:
+        return copy.start;
+    case PadLockParameter::End:
+        return copy.end;
+    case PadLockParameter::Level:
+        return copy.gain;
+    case PadLockParameter::Attack:
+        return copy.attack;
+    case PadLockParameter::Hold:
+        return copy.hold;
+    case PadLockParameter::Decay:
+        return copy.decay;
+    case PadLockParameter::Sustain:
+        return copy.sustain;
+    case PadLockParameter::Release:
+        return copy.release;
+    case PadLockParameter::Cutoff:
+        return copy.cutoffHz;
+    case PadLockParameter::Resonance:
+        return copy.resonance;
+    case PadLockParameter::FilterDepth:
+        return copy.filterDepth;
+    case PadLockParameter::PitchDepth:
+        return copy.pitchDepth;
+    default:
+        return 0.;
+    }
+}
+namespace {
+struct LockRange {
+    const char* name;
+    double low, high;
+};
+const LockRange& lockRange(PadLockParameter parameter) {
+    static const std::array<LockRange, size_t(PadLockParameter::Count)> ranges = {{{"HAUTEUR", -24., 24.},
+                                                                                   {"DÉBUT", 0., .999},
+                                                                                   {"FIN", 0., 1.},
+                                                                                   {"NIVEAU", 0., 2.},
+                                                                                   {"ATTAQUE", 0., 1.},
+                                                                                   {"TENUE", 0., 1.},
+                                                                                   {"CHUTE", 0., 1.},
+                                                                                   {"MAINTIEN", 0., 1.},
+                                                                                   {"RELÂCHE", 0., 1.},
+                                                                                   {"FRÉQUENCE", 20., 20000.},
+                                                                                   {"RÉSONANCE", 0., 1.},
+                                                                                   {"ENV FILTRE", -1., 1.},
+                                                                                   {"ENV HAUT.", -48., 48.},
+                                                                                   {"—", 0., 1.}}};
+    return ranges[size_t(std::clamp(int(parameter), 0, int(PadLockParameter::Count) - 1))];
+}
+bool shortTime(PadLockParameter parameter) {
+    return parameter == PadLockParameter::Attack || parameter == PadLockParameter::Hold ||
+           parameter == PadLockParameter::Decay || parameter == PadLockParameter::Release;
+}
+} // namespace
+double padLockUnits(PadLockParameter parameter, double ratio) {
+    const auto& range = lockRange(parameter);
+    ratio = std::clamp(ratio, 0., 1.);
+    if (parameter == PadLockParameter::Cutoff)
+        return range.low * std::pow(range.high / range.low, ratio);
+    if (shortTime(parameter)) // more room for the short times
+        return ratio * ratio * ratio;
+    return range.low + (range.high - range.low) * ratio;
+}
+double padLockRatio(PadLockParameter parameter, double units) {
+    const auto& range = lockRange(parameter);
+    units = std::clamp(units, range.low, range.high);
+    if (parameter == PadLockParameter::Cutoff)
+        return std::log(units / range.low) / std::log(range.high / range.low);
+    if (shortTime(parameter))
+        return std::cbrt(units);
+    return (units - range.low) / (range.high - range.low);
+}
+const char* padLockName(PadLockParameter parameter) {
+    return lockRange(parameter).name;
+}
+std::string padLockText(PadLockParameter parameter, double units) {
+    char text[32];
+    switch (parameter) {
+    case PadLockParameter::Pitch:
+    case PadLockParameter::PitchDepth:
+        std::snprintf(text, sizeof text, "%+.1f", units);
+        break;
+    case PadLockParameter::Cutoff:
+        std::snprintf(text, sizeof text, units >= 1000. ? "%.1f kHz" : "%.0f Hz", units >= 1000. ? units / 1000. : units);
+        break;
+    case PadLockParameter::Level:
+        if (units <= 0.)
+            return "Muet";
+        std::snprintf(text, sizeof text, "%+.1f dB", 20. * std::log10(units));
+        break;
+    default:
+        if (shortTime(parameter))
+            std::snprintf(text, sizeof text, "%.0f ms", units * 1000.);
+        else
+            std::snprintf(text, sizeof text, "%.0f %%", units * 100.);
+    }
+    return text;
+}
+void Engine::setFill(bool held) {
+    impl->fill = held;
+}
+void Engine::setNeighbour(const Engine* left) {
+    impl->neighbour = left;
+}
+void Engine::setSilent(bool silent) {
+    std::scoped_lock lock(impl->mutex, impl->audioMutex);
+    if (silent && !impl->silent) {
+        impl->stopMidiVoices();
+        for (auto* player : impl->players) {
+            player->stop();
+            player->stopMelody();
+            player->stopRegions();
+        }
+        for (int track = 0; track < Pads; ++track)
+            impl->resetRoutedVoice(track);
+    }
+    impl->silent = silent;
+}
+bool conditionCycle(int condition, int& a, int& b) {
+    int code = condition - ConditionCycleFirst;
+    if (code < 0)
+        return false;
+    for (b = 2; b <= 8; code -= b, ++b)
+        if (code < b) {
+            a = code + 1;
+            return true;
+        }
+    return false;
+}
+std::string conditionName(int condition) {
+    static const char* const names[] = {"—", "FILL", "!FILL", "PRÉ", "!PRÉ", "VOISIN", "!VOISIN", "1ER", "!1ER"};
+    int a = 0, b = 0;
+    if (conditionCycle(condition, a, b))
+        return std::to_string(a) + ":" + std::to_string(b);
+    return names[std::clamp(condition, 0, int(ConditionNotFirst))];
 }
 void Engine::jumpToSequence(int sequence) {
     selectSequence(sequence);

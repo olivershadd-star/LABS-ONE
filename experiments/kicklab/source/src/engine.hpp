@@ -267,11 +267,69 @@ struct StepEvent {
     int ratchet = 1;
     int length = 1;
     int timingOffset = 0;
+    int condition = 0; // see StepCondition; LABS ONE projects write it apart
     bool operator==(const StepEvent& other) const {
         return velocity == other.velocity && probability == other.probability && ratchet == other.ratchet &&
-               length == other.length && timingOffset == other.timingOffset;
+               length == other.length && timingOffset == other.timingOffset && condition == other.condition;
     }
 };
+// The conditions of KINETAKT, with its numbers. From CycleFirst they are the
+// pairs A:B: the step plays at the A-th of every B rounds of the pattern.
+enum StepCondition {
+    ConditionNone,
+    ConditionFill,
+    ConditionNotFill,
+    ConditionPrevious,
+    ConditionNotPrevious,
+    ConditionNeighbour,
+    ConditionNotNeighbour,
+    ConditionFirst,
+    ConditionNotFirst,
+    ConditionCycleFirst
+};
+inline constexpr int ConditionCount = ConditionCycleFirst + 2 + 3 + 4 + 5 + 6 + 7 + 8;
+bool conditionCycle(int condition, int& a, int& b);
+std::string conditionName(int condition);
+// Settings of a pad that one step can replace.
+enum class PadLockParameter {
+    Pitch,
+    Start,
+    End,
+    Level,
+    Attack,
+    Hold,
+    Decay,
+    Sustain,
+    Release,
+    Cutoff,
+    Resonance,
+    FilterDepth,
+    PitchDepth,
+    Drift,
+    Count
+};
+struct PadLock {
+    int step = 0, pad = 0, parameter = 0;
+    double value = 0.; // in the unit of PadEdit
+    bool operator==(const PadLock& other) const {
+        return step == other.step && pad == other.pad && parameter == other.parameter && value == other.value;
+    }
+};
+// Where the sequencer is, for the thread that has just rendered it.
+struct PlayPosition {
+    bool playing = false;
+    int sequence = 0, absolute = 0; // the step as it is stored
+    int step = 0, length = 16;      // the same, counted from the start of the loop
+    int loop = 0;
+    double fraction = 0.; // of the step
+    double frames = 0.;   // since the start of the loop, at the first frame of the block
+};
+// The value of a lock between 0 and 1, as the knobs show it.
+double padLockUnits(PadLockParameter parameter, double ratio);
+double padLockRatio(PadLockParameter parameter, double units);
+const char* padLockName(PadLockParameter parameter);
+std::string padLockText(PadLockParameter parameter, double units);
+double padLockValue(const struct PadEdit& edit, PadLockParameter parameter);
 inline constexpr int MelodyPolyphony = 8;
 inline constexpr int PadChordVoices = 4;
 using MelodyNotes = std::array<int, PadChordVoices>;
@@ -615,6 +673,16 @@ struct SequenceData : MelodyLane {
     std::array<TrackAutomation, Pads> trackAutomation{};
     std::array<EffectAutomationLane, MaxEffectAutomationLanes> effectAutomation{};
     std::array<AutomationPoints, CustomQLinks> macroAutomation{};
+    int lengthSteps = 0; // 0: every bar. Otherwise the loop ends after so many steps.
+    std::vector<PadLock> padLocks;
+    // Steps that the loop plays, and the same for one of them.
+    int playedSteps(bool song = false) const {
+        const int all = (endPlaybackBar(song) - firstPlaybackBar(song)) * meter().stepsPerBar();
+        return lengthSteps > 0 && !song && !loopEnd ? std::min(lengthSteps, all) : all;
+    }
+    int playedIndex(int absolute, bool song = false) const {
+        return (absolute / Steps - firstPlaybackBar(song)) * meter().stepsPerBar() + absolute % Steps;
+    }
     SequenceData() {
         for (int track = 0; track < Pads; ++track) {
             tracks[track].name = "Track " + std::to_string(track + 1);
@@ -807,6 +875,20 @@ public:
     void readPosition(int& sequence, int& step, int& playBar, int& bars, int& queued);
     double patternQuarters();
     void jumpToSequence(int sequence); // at once, and shows its block
+    PlayPosition position() const; // only for the thread that renders
+    void setSequenceLength(int steps, int sequence = -1);
+    // `lane` is the track of the notes; -2: the one that is edited.
+    void setStepCondition(int sequence, int step, int pad, int note, int condition, int lane = -2);
+    // A value that is not finite removes the lock.
+    void setPadLock(int sequence, int step, int pad, PadLockParameter parameter, double value);
+    void clearPadLocks(int sequence, int step, int pad);
+    void setFill(bool held);
+    // The sequencer goes on without a sound: the track is frozen.
+    void setSilent(bool silent);
+    void setNeighbour(const Engine* left); // of the condition NEI
+    // Audio thread: moves a setting of a pad until clearDrivenPads.
+    void drivePad(int pad, PadLockParameter parameter, double units);
+    void clearDrivenPads();
     void setSamplerDefaults();
     // The notes of the sequencer, the pads and the keyboard go to a synth.
     void setSynth(bool synth);
