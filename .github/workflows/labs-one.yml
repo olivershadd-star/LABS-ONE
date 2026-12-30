@@ -78,13 +78,80 @@ jobs:
             $source/linux/maschine-plus/labs-one.service \
             $source/linux/maschine-plus/labs-one-interne.service $package/labs-one/
           cp -r $source/demo-kit $package/labs-one/
-          cp $source/linux/maschine-plus/LISEZ-MOI.txt $source/linux/maschine-plus/*.bat $package/
-          cp LABS-ONE.md $package/Mode-emploi.md
           cp $source/LICENSE $package/labs-one/Licences/LABS-ONE-AGPL.txt
           cp NOTICES.md $source/vendor/modular/THIRD_PARTY_NOTICES.md $package/labs-one/Licences/
           cp -r $source/vendor/modular/third_party/surge/licenses $package/labs-one/Licences/Surge
           cp $source/vendor/AudIO/airwindows/LICENSE $package/labs-one/Licences/Airwindows-MIT.txt
           cp $source/linux/fonts/LICENSE-Apache-2.0.txt $package/labs-one/Licences/OpenSans-Apache-2.0.txt
+          tar -C $package --owner=0 --group=0 -czf labs-one.tar.gz labs-one
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fichiers
+          path: labs-one.tar.gz
+          if-no-files-found: error
+
+  installeur:
+    needs: maschine-plus
+    # Installs on Maschine+ from Windows. Tried with what the user has: .NET Framework, the clipboard, the window, and a
+    # Linux behind a real SSH server that asks for a password.
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fichiers
+          path: installeur/
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build installeur/Installeur.csproj -c Release -o sortie
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory seul, preuves | Out-Null
+          Copy-Item sortie/LABS-ONE-Maschine.exe seul/
+          Get-ChildItem seul
+      - name: A machine to install on, with a random password
+        shell: pwsh
+        run: |
+          $mot = -join (1..16 | ForEach-Object { [char[]]'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' | Get-Random })
+          "MOT_ESSAI=$mot" | Out-File -Append $env:GITHUB_ENV
+          curl.exe -sSfL -o u.tar.gz https://cloud-images.ubuntu.com/wsl/releases/22.04/current/ubuntu-jammy-wsl-amd64-wsl.rootfs.tar.gz
+          wsl --set-default-version 1
+          wsl --import machine C:\machine u.tar.gz --version 1
+          (Get-Content installeur/fausse-machine.sh -Raw).Replace("`r", '') | Set-Content -NoNewline fausse.sh
+          wsl -d machine -u root -- bash fausse.sh $mot
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process wsl -ArgumentList '-d','machine','-u','root','--','/usr/sbin/sshd','-D' -WindowStyle Hidden
+          Start-Sleep 5
+          Test-NetConnection 127.0.0.1 -Port 22 | Select-Object TcpTestSucceeded
+      - name: Install with the window, alone in its folder
+        shell: powershell
+        run: |
+          Set-Clipboard $env:MOT_ESSAI
+          $p = Start-Process "seul\LABS-ONE-Maschine.exe" -ArgumentList '--hote','127.0.0.1','--essai',"$pwd\preuves" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host 'trop long' }
+          Get-Content preuves\journal.txt -Encoding UTF8 -ErrorAction SilentlyContinue
+          wsl -d machine -u root -- bash -c 'ls -la /ni /ni/labs-one; cat /tmp/appels; LABS_HOME=/ni/labs-one LABS_AUDIO=none /ni/labs-one/LabsOne --mesure | tail -5'
+          Write-Host "code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preuves
+          path: preuves/
+      - name: Assemble
+        shell: pwsh
+        run: |
+          $package = "dist/LABS-ONE-Maschine-Plus"
+          New-Item -ItemType Directory -Force $package | Out-Null
+          Copy-Item seul/LABS-ONE-Maschine.exe "$package/"
+          Copy-Item experiments/kicklab/source/linux/maschine-plus/LISEZ-MOI.txt "$package/"
+          Copy-Item LABS-ONE.md "$package/Mode-emploi.md"
+          tar -xzf installeur/labs-one.tar.gz labs-one/Licences
+          Copy-Item labs-one/Licences "$package/Licences" -Recurse
+          Copy-Item installeur/LICENCE-MIT.txt "$package/Licences/Installeur-MIT.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: LABS-ONE-Maschine-Plus
@@ -95,7 +162,7 @@ jobs:
   # their tests, as for KINETAKT and RMC7.
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [windows, maschine-plus]
+    needs: [windows, installeur]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,6 +170,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: LABS-ONE-*
           path: packages
       - name: Publish both ZIP files
         env:

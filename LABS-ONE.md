@@ -1,4 +1,4 @@
-# Mode d'emploi de LABS ONE 0.11.2
+# Mode d'emploi de LABS ONE 0.11.3
 
 LABS ONE est une groovebox. Tu montes un morceau avec des **pistes** ; chaque piste a un **instrument**, une **chaîne de modules** et une voie de mixage. La même application tourne sur Windows et sur Maschine+.
 
@@ -8,7 +8,7 @@ C'est une version d'essai.
 
 **Windows.** Décompresse `LABS-ONE-Windows-x64.zip` et lance `LabsOne.exe`. Garde les dossiers qui l'accompagnent. **FILE → Ouvrir un projet** ouvre `LABS-ONE-Demo.labsone`, puis **PLAY**.
 
-**Maschine+.** Pas besoin de clé USB : LABS ONE s'installe dans la machine, sans toucher au système de NI. Mets **SSH** sur **ON** dans **SETTINGS → SYSTEM → ADVANCED**, décompresse `LABS-ONE-Maschine-Plus.zip` et suis `LISEZ-MOI.txt`.
+**Maschine+.** Pas besoin de clé USB : LABS ONE s'installe dans la machine, sans toucher au système de NI. Mets **SSH** sur **ON** dans **SETTINGS → SYSTEM → ADVANCED**, décompresse `LABS-ONE-Maschine-Plus.zip` et ouvre `LABS-ONE-Maschine.exe`.
 
 ## Les deux écrans
 
@@ -101,7 +101,7 @@ Ce qui coûte le plus : les notes tenues ensemble sur une piste MODULAR, surtout
 - Pose un doigt sur un encodeur : son réglage s'allume et grossit.
 - **A à H** clignotent quand un bloc attend son tour. En tenant **SHIFT**, ils prennent la couleur des pistes.
 - Les blocs, les pas et les notes s'allument dans la couleur de la piste.
-- **FILE → Revenir à Maschine** ferme LABS ONE et rend la machine à Maschine. Pour relancer LABS ONE : `LANCER.bat`, sur le PC.
+- **FILE → Revenir à Maschine** ferme LABS ONE et rend la machine à Maschine. Pour relancer LABS ONE : `LABS-ONE-Maschine.exe` sur le PC, bouton **RELANCER**.
 - **FILE → Éteindre la Maschine+** éteint proprement la machine. Elle se rallume toujours sur Maschine.
 - **Tes sons** : crée un dossier `LABS ONE` sur la carte SD, sans la formater. Il apparaît dans **BROWSER**, dossier `Carte SD`, au lancement suivant. LABS ONE le lit sans pouvoir le modifier.
 - Tes samples vont dans `/data/labs-one/samples`, tes projets sont dans `/data/labs-one`.

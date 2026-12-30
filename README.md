@@ -1,4 +1,4 @@
-# LABS ONE 0.11.2
+# LABS ONE 0.11.3
 
 Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version d'essai.
 
@@ -24,10 +24,10 @@ Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version 
 **Sans clé USB.** Il faut la version 2.4.0 ou plus, et la machine reliée à ta box.
 
 1. Sur la machine : **SETTINGS → SYSTEM → ADVANCED**, mets **SSH** sur **ON** et note le mot de passe affiché.
-2. Sur le PC : décompresse le ZIP et double-clique sur `INSTALLER.bat`.
-3. Tape le mot de passe. LABS ONE prend la place de Maschine.
+2. Sur le PC : décompresse le ZIP et ouvre `LABS-ONE-Maschine.exe`, colle le mot de passe et clique sur **INSTALLER LABS ONE**. Coupe ton VPN le temps de l'installation.
+3. LABS ONE prend la place de Maschine.
 
-**FILE → Revenir à Maschine** rend la machine à Maschine. Éteindre et rallumer aussi. Les fois suivantes, lance `LANCER.bat`.
+**FILE → Revenir à Maschine** rend la machine à Maschine. Éteindre et rallumer aussi. Les fois suivantes, ouvre le même programme et clique sur **RELANCER**.
 
 LABS ONE va dans `/ni`, le dossier que NI réserve aux programmes de l'utilisateur. Le système de NI et tes projets Maschine ne sont pas modifiés. Le même installateur marche avec l'image développeur sur clé USB.
 
