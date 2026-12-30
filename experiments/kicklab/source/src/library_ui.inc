@@ -390,7 +390,8 @@ void manageLibrary(int display, Box anchor) {
     AppendMenuW(menu, MF_STRING | busy, Restore, L"Restaurer le dernier WAV retiré");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, Refresh, L"Actualiser");
-    POINT p{anchor.x * width / DesignWidth, (anchor.y + anchor.h) * height / DesignHeight};
+    const auto place = view();
+    POINT p{LONG(place.x + anchor.x * place.w / DesignWidth), LONG(place.y + (anchor.y + anchor.h) * place.h / DesignHeight)};
     ClientToScreen(window, &p);
     const int command =
         TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, window, nullptr);

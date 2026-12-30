@@ -1108,11 +1108,29 @@ public:
             fill(dc, {0, 0, width, height}, themeBackground);
         DeleteDC(layer);
     }
+    // Where the 1600 x 900 drawing goes in the window. The new front keeps its proportions.
+    Box view() const {
+        if (!facade || width <= 0 || height <= 0)
+            return {0, 0, std::max(1, width), std::max(1, height)};
+        const double scale = std::min(width / double(DesignWidth), height / double(DesignHeight));
+        const int w = std::max(1, int(DesignWidth * scale)), h = std::max(1, int(DesignHeight * scale));
+        return {(width - w) / 2, (height - h) / 2, w, h};
+    }
+    int designX(int x) const {
+        const auto place = view();
+        return (x - place.x) * DesignWidth / place.w;
+    }
+    int designY(int y) const {
+        const auto place = view();
+        return (y - place.y) * DesignHeight / place.h;
+    }
     void paint(HDC dc) {
         paintWindowBackground(dc);
+        const auto place = view();
         SetMapMode(dc, MM_ANISOTROPIC);
         SetWindowExtEx(dc, DesignWidth, DesignHeight, nullptr);
-        SetViewportExtEx(dc, width, height, nullptr);
+        SetViewportExtEx(dc, place.w, place.h, nullptr);
+        SetViewportOrgEx(dc, place.x, place.y, nullptr);
         if (paintSnapshotDirty || !engine().refreshRuntimeSnapshot(*paintSnapshot)) {
             if (tab == 0 && editBlock >= 0)
                 engine().snapshotInto(*paintSnapshot, editBlock, editMeasure);
@@ -1182,7 +1200,7 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             return 0;
         case WM_GETMINMAXINFO: {
             auto* m = reinterpret_cast<MINMAXINFO*>(l);
-            m->ptMinTrackSize = {960, 680};
+            m->ptMinTrackSize = {960, app->facade ? 560 : 680};
             return 0;
         }
         case WM_ERASEBKGND:
@@ -1258,8 +1276,8 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 SetFocus(h);
             app->paintSnapshotDirty = true;
             try {
-                app->click(GET_X_LPARAM(l) * DesignWidth / std::max(1, app->width),
-                           GET_Y_LPARAM(l) * DesignHeight / std::max(1, app->height), msg == WM_RBUTTONDOWN);
+                app->click(app->designX(GET_X_LPARAM(l)),
+                           app->designY(GET_Y_LPARAM(l)), msg == WM_RBUTTONDOWN);
             } catch (const std::exception& error) {
                 app->status = L"Erreur de commande : " + wide(error.what());
                 app->smokeFailed = app->smoke;
@@ -1272,8 +1290,8 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case WM_LBUTTONDBLCLK:
             app->paintSnapshotDirty = true;
             try {
-                app->doubleClick(GET_X_LPARAM(l) * DesignWidth / std::max(1, app->width),
-                                 GET_Y_LPARAM(l) * DesignHeight / std::max(1, app->height));
+                app->doubleClick(app->designX(GET_X_LPARAM(l)),
+                                 app->designY(GET_Y_LPARAM(l)));
             } catch (const std::exception& error) {
                 app->status = L"Erreur de double-clic : " + wide(error.what());
                 app->smokeFailed = app->smoke;
@@ -1284,8 +1302,8 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         case WM_MOUSEMOVE: {
-            int x = GET_X_LPARAM(l) * DesignWidth / app->width,
-                y = GET_Y_LPARAM(l) * DesignHeight / app->height;
+            int x = app->designX(GET_X_LPARAM(l)),
+                y = app->designY(GET_Y_LPARAM(l));
             if (app->facadeShown()) {
                 app->facadeMove(x, y);
                 return 0;
@@ -1355,7 +1373,7 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             app->paintSnapshotDirty = true;
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             ScreenToClient(h, &point);
-            int x = point.x * DesignWidth / app->width, y = point.y * DesignHeight / app->height;
+            int x = app->designX(point.x), y = app->designY(point.y);
             if (app->facadeShown()) {
                 app->facadeWheel(x, y, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1);
                 return 0;
@@ -1416,7 +1434,7 @@ LRESULT CALLBACK procedure(HWND h, UINT msg, WPARAM w, LPARAM l) {
             wchar_t path[32768];
             POINT point{};
             DragQueryPoint(drop, &point);
-            int x = point.x * DesignWidth / app->width, y = point.y * DesignHeight / app->height;
+            int x = app->designX(point.x), y = app->designY(point.y);
             if (app->tab == 0 && !app->sequencerView && app->padMode != 3) {
                 for (int p = 0; p < 16; ++p)
                     if (app->padBox(p).contains(x, y))
@@ -1544,9 +1562,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
         c.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
         RegisterClassW(&c);
         RECT r{0, 0, DesignWidth, DesignHeight};
-        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        // The whole front fits in the screen, whatever its size, above the taskbar.
+        RECT screen{0, 0, DesignWidth, DesignHeight}, border{};
+#ifdef _WIN32
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen, 0);
+#endif
+        AdjustWindowRect(&border, WS_OVERLAPPEDWINDOW, FALSE);
+        const int aroundX = border.right - border.left, aroundY = border.bottom - border.top;
+        const double fit = std::min({1., (screen.right - screen.left - aroundX) / double(DesignWidth),
+                                     (screen.bottom - screen.top - aroundY) / double(DesignHeight)});
+        r.right = std::max(320, int(DesignWidth * fit)) + aroundX;
+        r.bottom = std::max(180, int(DesignHeight * fit)) + aroundY;
         HWND h = CreateWindowExW(0, c.lpszClassName, L"LABS ONE " LABS_VERSION, WS_OVERLAPPEDWINDOW,
-                                 CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr,
+                                 int(screen.left + (screen.right - screen.left - r.right) / 2),
+                                 int(screen.top + (screen.bottom - screen.top - r.bottom) / 2), r.right, r.bottom, nullptr,
                                  nullptr, instance, &app);
         if (!h)
             throw std::runtime_error("Impossible de créer la fenêtre Windows.");

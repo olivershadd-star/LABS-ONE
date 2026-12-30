@@ -37,11 +37,9 @@ for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Mill
 Start-Sleep 3
 $h = $p.MainWindowHandle
 if ($h -eq 0) { throw 'pas de fenetre' }
-$null = [F]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1616, 939, 4)
-Start-Sleep 1
 [F]::Photo($h, "$images/1-depart.png")
 [F]::Click($h, 694, 564); Start-Sleep 1; [F]::Photo($h, "$images/2-machines.png") # C
-[F]::Click($h, 1335, 28); Start-Sleep 3; [F]::Photo($h, "$images/3-chargee.png")  # CHARGER
+[F]::Click($h, 1335, 28); Start-Sleep 5; [F]::Photo($h, "$images/3-chargee.png")  # CHARGER
 [F]::Click($h, 1450, 498); [F]::Click($h, 1073, 844); [F]::Click($h, 1365, 752); Start-Sleep 1 # STEP, pads 1 and 7
 [F]::Click($h, 482, 762); Start-Sleep 2; [F]::Photo($h, "$images/4-pas.png") # PLAY
 [F]::Click($h, 139, 151); Start-Sleep 1; [F]::Photo($h, "$images/5-mixeur.png")

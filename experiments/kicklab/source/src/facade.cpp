@@ -1515,7 +1515,7 @@ void Facade::button(Button target, bool pressed) {
         switch (target) {
         case Button::Auto:
             if (was && !usedHold)
-                open(mode == View::Curves ? View::Plug : View::Curves);
+                open(!used(current) ? View::Machine : mode == View::Curves ? View::Plug : View::Curves);
             else if (was)
                 say("Ton geste est devenu une courbe. AUTO pour la retoucher.");
             recordingLane = -1;
@@ -1571,6 +1571,13 @@ void Facade::button(Button target, bool pressed) {
         roleTrack = -1;
         if (target == Button::Enter)
             return;
+    }
+    // An empty track has nothing to play or to write: first its machine.
+    if (!used(current) && (target == Button::Step || target == Button::Keyboard || target == Button::Chords || target == Button::Auto ||
+                           target == Button::Events || target == Button::Variation || target == Button::Macro)) {
+        open(View::Machine);
+        say("La piste " + letterOf(current) + " est vide. Choisis d'abord sa machine.");
+        return;
     }
     switch (target) {
     case Button::Plugin:
