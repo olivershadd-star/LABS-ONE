@@ -99,13 +99,13 @@ jobs:
           Copy-Item "$source/vendor/modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
           Copy-Item "$source/vendor/AudIO/airwindows/LICENSE" "$package/Licences/Airwindows-MIT.txt"
       - name: Open the package as the user does
-        shell: pwsh
+        shell: powershell
         run: |
           Copy-Item dist/LABS-ONE-Windows-x64 essai -Recurse
           & experiments/kicklab/source/tests/fenetre-windows.ps1 "$pwd/essai/LabsOne.exe" "$pwd/photos"
       - name: Small copies of the pictures in the log of a trial
         if: always() && github.ref != 'refs/heads/main'
-        shell: pwsh
+        shell: powershell
         run: |
           Add-Type -AssemblyName System.Drawing
           foreach ($f in Get-ChildItem photos/*.png) {

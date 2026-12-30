@@ -1,7 +1,7 @@
 # Opens the packaged program as the user does, clicks on its front and keeps pictures of it.
 param([string]$programme, [string]$images)
 Add-Type -AssemblyName System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Console, System.Runtime -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Drawing;
 public static class F {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
@@ -30,7 +30,9 @@ public static class F {
 }
 '@
 New-Item -ItemType Directory -Force $images | Out-Null
+$ErrorActionPreference = 'Stop'
 $p = Start-Process $programme -PassThru
+$null = $p.Handle
 for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh() }
 Start-Sleep 3
 $h = $p.MainWindowHandle
