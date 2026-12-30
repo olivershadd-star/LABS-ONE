@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>LABS-ONE-Maschine</AssemblyName>
+    <RootNamespace>LabsOne</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Version>0.11.3</Version>
+    <Company>ANKS Labs</Company>
+    <Product>LABS ONE</Product>
+    <AssemblyTitle>LABS ONE pour Maschine+</AssemblyTitle>
+    <DebugType>none</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <PackageReference Include="SSH.NET" Version="2024.2.0" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <EmbeddedResource Include="labs-one.tar.gz" LogicalName="labs-one.tar.gz" />
+  </ItemGroup>
+  <!-- One file to download: the libraries travel inside the program. -->
+  <Target Name="EmbedLibraries" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''" LogicalName="%(Filename).dll" />
+    </ItemGroup>
+  </Target>
+</Project>

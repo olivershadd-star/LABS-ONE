@@ -1,0 +1,72 @@
+name: Installeur Maschine+
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [installeur]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # What the user has: .NET Framework, the clipboard, the window, and a
+    # Linux behind a real SSH server that asks for a password.
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Files for Maschine+
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh release download labs-one-v0.11.2 -R "$GITHUB_REPOSITORY" -p LABS-ONE-Maschine-Plus.zip -D paquet
+          cd paquet && unzip -q LABS-ONE-Maschine-Plus.zip && d=$(dirname "$(find . -name LabsOne -type f)")
+          cp ../experiments/kicklab/source/linux/maschine-plus/labs-one* "$d/"
+          tar -C "$(dirname "$d")" --owner=0 --group=0 -czf ../installeur/labs-one.tar.gz "$(basename "$d")"
+          tar -tzf ../installeur/labs-one.tar.gz | head -40
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build installeur/Installeur.csproj -c Release -o sortie
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory seul, preuves | Out-Null
+          Copy-Item sortie/LABS-ONE-Maschine.exe seul/
+          Get-ChildItem seul
+      - name: A machine to install on, with a random password
+        shell: pwsh
+        run: |
+          $mot = -join (1..16 | ForEach-Object { [char[]]'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789' | Get-Random })
+          "MOT_ESSAI=$mot" | Out-File -Append $env:GITHUB_ENV
+          curl.exe -sSfL -o u.tar.gz https://cloud-images.ubuntu.com/wsl/releases/22.04/current/ubuntu-jammy-wsl-amd64-wsl.rootfs.tar.gz
+          wsl --set-default-version 1
+          wsl --import machine C:\machine u.tar.gz --version 1
+          (Get-Content installeur/fausse-machine.sh -Raw).Replace("`r", '') | Set-Content -NoNewline fausse.sh
+          wsl -d machine -u root -- bash fausse.sh $mot
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process wsl -ArgumentList '-d','machine','-u','root','--','/usr/sbin/sshd','-D' -WindowStyle Hidden
+          Start-Sleep 5
+          Test-NetConnection 127.0.0.1 -Port 22 | Select-Object TcpTestSucceeded
+      - name: Install with the window, alone in its folder
+        shell: powershell
+        run: |
+          Set-Clipboard $env:MOT_ESSAI
+          $p = Start-Process "seul\LABS-ONE-Maschine.exe" -ArgumentList '--hote','127.0.0.1','--essai',"$pwd\preuves" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host 'trop long' }
+          Get-Content preuves\journal.txt -Encoding UTF8 -ErrorAction SilentlyContinue
+          wsl -d machine -u root -- bash -c 'ls -la /ni /ni/labs-one; cat /tmp/appels; LABS_HOME=/ni/labs-one LABS_AUDIO=none /ni/labs-one/LabsOne --mesure | tail -5'
+          Write-Host "code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preuves
+          path: preuves/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LABS-ONE-Maschine
+          path: seul/
