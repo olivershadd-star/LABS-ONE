@@ -15,7 +15,7 @@ struct Swarm : Owned<SwarmProcessor> {
     }
     void load(int index) override { real.loadFactoryPreset(index); }
     void write(Book& book) override {
-        book.section("SWARM");
+        book.section("ESSAIMS");
         book.page("ESSAIM A", LABS_PICTURE_WAVE,
                   {"tuneA|ACCORD", "densityA|DENSITÉ", "detuneA|DÉSACCORD", "widthA|LARGEUR", "shapeA|FORME",
                    "pulseA|IMPULSION", "motionA|MOUVEMENT", "centerA|CENTRE"});
@@ -25,18 +25,22 @@ struct Swarm : Owned<SwarmProcessor> {
         book.page("MÉLANGE", LABS_PICTURE_MACRO,
                   {"mix|A / B", "lifeA|VIE A", "lifeB|VIE B", "bassSplit|FRONTIÈRE", "bassLevel|GRAVE",
                    "soundGain|NIVEAU", "velocityLevel|VÉLOCITÉ", "output|SORTIE"});
+        book.section("FILTRE");
         book.page("FILTRE", LABS_PICTURE_FILTER,
                   {"cutoff|COUPURE", "resonance|RÉSONANCE", "filterCharacter|CARACTÈRE", "filterPush|POUSSER",
                    "voiceFilter|PAR NOTE", "filterMode|MODE", "keyTrack|CLAVIER", "wheelCutoff|MOLETTE"});
+        book.section("ENVELOPPES");
         book.page("ENVELOPPES", LABS_PICTURE_ENVELOPE,
                   {"attack|ATTAQUE", "decay|DÉCLIN", "sustain|TENUE", "release|RELÂCHE", "filterEnv|VERS FILTRE",
                    "filterDecay|DÉCLIN F.", "velocityShape|VÉL. FORME", "glide|GLISSE"});
+        book.section("MATIÈRE");
         book.page("SALETÉ", LABS_PICTURE_DRIVE,
                   {"drive|DRIVE", "driveShape|FORME", "driveBite|MORDANT", "driveTone|LISSAGE", "driveMix|SALE / NET",
                    "voiceMode|JEU", "unison|UNISSON", "unisonDetune|ÉCART"});
         book.page("MÉTAL ET TÔLE", LABS_PICTURE_GRAIN,
                   {"metalMix|MÉTAL", "metalMode|ANNEAU / FM", "metalRatio|RAPPORT", "metalDecay|DÉCLIN",
                    "plateMix|TÔLE", "plateSize|TAILLE", "plateDecay|RÉSONANCE", "unisonWidth|LARG. UNI."});
+        book.section("MOUVEMENT");
         book.page("LFO", LABS_PICTURE_LFO,
                   {"lfoRate|VITESSE", "lfoWave|ONDE", "lfoDepth|VERS FILTRE", "lfoMix|VERS MÉL.", "lfoShape|VERS FORME",
                    "lfoDetune|VERS DÉSAC.", "lfoPoly|PAR NOTE", "bendRange|MOLETTE"});
@@ -48,6 +52,7 @@ struct Swarm : Owned<SwarmProcessor> {
                    "voiceBudget|VOIX", "oscQuality|QUALITÉ"});
         book.page("MOUVEMENT FIN", LABS_PICTURE_LFO,
                   {"panMotionA|PLACE A", "ampMotionA|NIVEAU A", "panMotionB|PLACE B", "ampMotionB|NIVEAU B"});
+        book.section("EFFETS");
         book.page("CHORUS ET DÉLAI", LABS_PICTURE_DELAY,
                   {"chorusMix|CHORUS", "chorusRate|VITESSE", "chorusDepth|PROFOND.", "", "delayMix|DÉLAI",
                    "delayTime|TEMPS", "delayFeedback|RETOUR"});
@@ -59,7 +64,8 @@ struct Swarm : Owned<SwarmProcessor> {
         // The strips of the loop tracks: LABS ONE has its own tracks.
         book.hideStarting("mix");
         book.hideStarting("master_");
-        book.rest();
+        book.section("RÉGLAGES");
+        book.rest("RÉGLAGES");
     }
 };
 } // namespace

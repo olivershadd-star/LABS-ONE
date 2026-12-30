@@ -14,6 +14,75 @@
 #include <dlfcn.h>
 #endif
 
+namespace {
+// Loudness as broadcasters measure it (ITU-R BS.1770, 48 kHz): the loudest 400 ms.
+struct Loudness {
+    double z[2][4]{};
+    std::vector<double> squares;
+    void add(const float* audio, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            double sum = 0;
+            for (int c = 0; c < 2; ++c) {
+                auto* s = z[c];
+                const double a = audio[i * 2 + c] + 1.69065929318241 * s[0] - .73248077421585 * s[1];
+                const double shelf = 1.53512485958697 * a - 2.69169618940638 * s[0] + 1.19839281085285 * s[1];
+                s[1] = s[0];
+                s[0] = a;
+                const double b = shelf + 1.99004745483398 * s[2] - .99007225036621 * s[3];
+                const double out = b - 2 * s[2] + s[3];
+                s[3] = s[2];
+                s[2] = b;
+                sum += out * out;
+            }
+            squares.push_back(sum);
+        }
+    }
+    double loudest() const {
+        const size_t window = 19200;
+        double sum = 0, best = 0;
+        for (size_t i = 0; i < squares.size(); ++i) {
+            sum += squares[i];
+            if (i >= window)
+                sum -= squares[i - window];
+            best = std::max(best, sum);
+        }
+        return -.691 + 10 * std::log10(best / window + 1e-12);
+    }
+};
+// Decibels that bring a sound to the common level of LABS ONE.
+double trimOf(const LabsCartridge& cart, void* self, bool kit) {
+    Loudness loudness;
+    float peak = 0;
+    std::vector<float> audio(512);
+    LabsClock clock{124., 0., 1};
+    const int blocks = 48000 * 4 / 256;
+    const LabsNote stop{0, -1, 0};
+    for (int block = 0; block < blocks; ++block) {
+        LabsNote note{0, 0, 0};
+        int count = 0;
+        if (kit) {
+            if (block % 47 == 0 && block / 47 < 16)
+                note = {0, 36 + block / 47, 100}, count = 1;
+        } else if (block % 187 == 0)
+            note = {0, 36 + 12 * (block / 187 % 3), 100}, count = 1;
+        else if (block % 187 == 170)
+            note = {0, 36 + 12 * (block / 187 % 3), 0}, count = 1;
+        std::fill(audio.begin(), audio.end(), 0.f);
+        clock.quarters += 256. / 48000. * 124. / 60.;
+        cart.process(self, audio.data(), 256, &note, count, &clock);
+        loudness.add(audio.data(), 256);
+        for (float sample : audio)
+            peak = std::max(peak, std::fabs(sample));
+    }
+    std::vector<float> tail(512);
+    cart.process(self, tail.data(), 256, &stop, 1, &clock);
+    const double level = loudness.loudest();
+    if (level < -70)
+        return 0;
+    return std::max(-24., std::min({18., (kit ? -16. : -18.) - level, -20 * std::log10(peak + 1e-6)}));
+}
+} // namespace
+
 int main(int argc, char** argv) {
     if (argc < 2)
         return 2;
@@ -34,6 +103,41 @@ int main(int argc, char** argv) {
     }
 #endif
     const auto& cart = *entry();
+    if (what == "manifeste") { // the lines of liste.txt; argv[3] is the shelf
+        std::string file = argv[1];
+        file = file.substr(file.find_last_of("/\\") + 1);
+        file = file.substr(0, file.find('.'));
+        for (int product = 0; product < cart.products(); ++product) {
+            const auto& info = *cart.product(product);
+            void* self = cart.create(product, 48000, 256);
+            if (!self)
+                return 1;
+            std::printf("%s|%s|%d|%s|%s|%s|%s|%d\n", file.c_str(), info.id, info.kind == LABS_EFFECT, info.name, info.family,
+                        info.text, argc > 3 ? argv[3] : "", cart.sounds(self));
+            cart.destroy(self);
+        }
+        cart.finish();
+        return 0;
+    }
+    if (what == "niveaux") { // the lines of niveaux.txt
+        for (int product = 0; product < cart.products(); ++product) {
+            const auto& info = *cart.product(product);
+            if (info.kind == LABS_EFFECT)
+                continue;
+            void* self = cart.create(product, 48000, 256);
+            const std::string id = info.id;
+            std::printf("%s", info.id);
+            for (int sound = 0; self && sound < cart.sounds(self); ++sound) {
+                cart.load(self, sound);
+                std::printf(" %.1f", trimOf(cart, self, id.size() > 4 && id.substr(id.size() - 4) == ".kit"));
+            }
+            std::printf("\n");
+            if (self)
+                cart.destroy(self);
+        }
+        cart.finish();
+        return 0;
+    }
     for (int product = 0; product < cart.products(); ++product) {
         const auto& info = *cart.product(product);
         const auto begin = std::chrono::steady_clock::now();

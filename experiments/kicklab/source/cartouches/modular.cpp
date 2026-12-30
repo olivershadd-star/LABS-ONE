@@ -206,6 +206,26 @@ struct Modular : Owned<ModularProcessor> {
                     return brickLabel({}, target.second).substring(0, 20);
         return "MACRO " + juce::String(index + 1);
     }
+#ifdef LABS_BBD
+    // BBD Lab left MODULAR before this list existed.
+    std::vector<std::pair<juce::String, juce::String>> details(int slot) const {
+        const int type = real.moduleType(slot);
+        std::vector<std::pair<juce::String, juce::String>> fields;
+        for (const auto& field : anks::rackFields)
+            if (modular_control::detailField(field, type, false) ||
+                (type == anks::Module::Filter && modular_control::detailField(field, type, true)))
+                fields.emplace_back(field.id, field.label);
+        for (const auto& field : anks::lightFields)
+            if (field.group == type)
+                fields.emplace_back(field.id, field.label);
+        for (const auto& field : anks::lifeFields)
+            if (field.group == type)
+                fields.emplace_back(field.id, field.label);
+        return fields;
+    }
+#else
+    auto details(int slot) const { return real.moduleDetailFields(slot); }
+#endif
     void write(Book& book) override {
 #ifdef LABS_BBD
         book.section("BBD LAB");
@@ -214,7 +234,7 @@ struct Modular : Owned<ModularProcessor> {
 #endif
         juce::StringArray macros;
         for (int index = 0; index < 8; ++index)
-            macros.add(ModularProcessor::macroParameterId(index) + "|" + macroLabel(index));
+            macros.add("macro" + juce::String(index + 1) + "|" + macroLabel(index));
         book.page("MACROS", LABS_PICTURE_MACRO, macros);
         book.page("SOURCE", LABS_PICTURE_WAVE,
                   {"source_mode|SOURCE", "zcr_source|ZCR", "zcr_preset|SON ZCR", "noise_level|BRUIT", "noise_color|COULEUR",
@@ -245,7 +265,7 @@ struct Modular : Owned<ModularProcessor> {
             book.section(title);
             const auto p = "m" + juce::String(slot + 1) + "_";
             juce::StringArray knobs;
-            for (const auto& field : real.moduleDetailFields(slot))
+            for (const auto& field : details(slot))
                 if (field.first != "mix" && field.first != "level" && field.first != "dsp_v2" && field.first != "filter_mode")
                     knobs.add(p + field.first + "|" + brickLabel(field.first, field.second));
             knobs.insert(std::min(6, knobs.size()), p + fr("mix|MÉLANGE"));

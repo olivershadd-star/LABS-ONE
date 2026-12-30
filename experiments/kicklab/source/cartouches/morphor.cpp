@@ -53,10 +53,11 @@ struct Morphor : Owned<MonSyntheProcessor> {
                 book.hide(oscp::id(slot, other, knob));
     }
     void write(Book& book) override {
-        book.section("MORPHOR");
+        book.section("JOUER");
         book.page("MACROS", LABS_PICTURE_MACRO,
                   {"macro1|MACRO 1", "macro2|MACRO 2", "macro3|MACRO 3", "macro4|MACRO 4", "cutoff|COUPURE", "tbAmt|TIMBRE",
                    "life|VIE", "master|SORTIE"});
+        book.section("OSCILLATEURS");
         oscillator(book, 0);
         oscillator(book, 1);
         book.page("UNISSON ET SUB", LABS_PICTURE_WAVE,
@@ -65,12 +66,14 @@ struct Morphor : Owned<MonSyntheProcessor> {
         book.page("FM ET ANNEAU", LABS_PICTURE_WAVE,
                   {"fmAmount|FM B > A", "fmMode|MODE", "fmRatio|RAPPORT", "fmEnv|ENV", "ringAmount|ANNEAU", "amAmount|AM",
                    "oscSync|SYNCHRO", "phaseMode|PHASE"});
+        book.section("MATIÈRE");
         book.page("CORDE", LABS_PICTURE_SPACE,
                   {"strLevel|NIVEAU", "strDecay|DURÉE", "strDamp|AMORTI", "strPos|POSITION", "strBright|BRILLANCE",
                    "strTune|ACCORD"});
         book.pages("CORPS", LABS_PICTURE_SPACE,
                    {"rsLevel|NIVEAU", "rsMat|MATIÈRE", "rsDecay|DURÉE", "rsDamp|AMORTI", "rsPos|FRAPPE", "rsStretch|INHARMO.",
                     "rsBurst|CHOC", "rsBright|DURETÉ", "rsFeed|ENTRÉE OSC", "rsDry|SON DIRECT", "rsTune|ACCORD"});
+        book.section("FILTRES");
         book.page("FILTRE 1", LABS_PICTURE_FILTER,
                   {"filterType|TYPE", "cutoff|FRÉQUENCE", "resonance|RÉSONANCE", "drive|DRIVE", "fltExtra|FORME",
                    "fltEnvAmount|ENV", "fltKey|CLAVIER", "chainOrd|ORDRE"});
@@ -83,6 +86,7 @@ struct Morphor : Owned<MonSyntheProcessor> {
                       {p + "Type|TYPE", p + "Freq|" + fr("FRÉQUENCE"), p + "Res|" + fr("RÉSONANCE"), p + "A|A", p + "B|B",
                        p + "C|C", p + "Env|ENV", p + "Mix|" + fr("MÉLANGE")});
         }
+        book.section("ENVELOPPES");
         book.page("ENVELOPPES", LABS_PICTURE_ENVELOPE,
                   {"attack|ATTAQUE", "decay|DÉCLIN", "sustain|TENUE", "release|RELÂCHE", "fltAttack|F. ATTAQUE",
                    "fltDecay|F. DÉCLIN", "fltSustain|F. TENUE", "fltRelease|F. RELÂCHE"});
@@ -92,6 +96,7 @@ struct Morphor : Owned<MonSyntheProcessor> {
         book.page("TIMBRE ET JEU", LABS_PICTURE_MACRO,
                   {"tbAmt|TIMBRE", "tbDecay|DURÉE", "tbEnd|FIN", "tbVel|VÉLOCITÉ", "velAmp|VÉL. VOLUME", "velFilter|VÉL. FILTRE",
                    "mono|MONO", "bendRange|MOLETTE"});
+        book.section("MODULATION");
         for (int index = 0; index < 8; ++index) {
             const bool drawn = index >= 4;
             const auto n = juce::String(index % 4 + 1);
@@ -111,6 +116,7 @@ struct Morphor : Owned<MonSyntheProcessor> {
             }
             book.page((drawn ? "DESSIN " : "LFO ") + n + " CIBLES", LABS_PICTURE_LFO, targets);
         }
+        book.section("EFFETS");
         for (int slot = 1; slot <= 4; ++slot) {
             const auto p = "fx" + juce::String(slot);
             book.page("EFFET " + juce::String(slot), LABS_PICTURE_DRIVE,
@@ -144,7 +150,8 @@ struct Morphor : Owned<MonSyntheProcessor> {
             for (int step = 1; step <= 32; ++step)
                 book.hide(juce::String(draw) + juce::String(step));
         book.hideStarting("seq");
-        book.rest();
+        book.section("RÉGLAGES");
+        book.rest("RÉGLAGES");
     }
 };
 } // namespace

@@ -1,0 +1,90 @@
+# file|id|kind|name|family|text|shelf|sounds
+swarm|swarm|0|SWARM|Synthé|leads, nappes|INSTRUMENTS|41
+morphor|morphor|0|MORPHOR|Synthé|leads, mélodies|INSTRUMENTS|22
+modular|modular|0|MODULAR|Synthé|basses, textures|INSTRUMENTS|230
+sxt|sxt|0|MODULE-SXT|Synthé|tout, moteur Surge|INSTRUMENTS|251
+rmc7|rmc7.synthe|0|RMC7|Synthé|groovebox, 328 sons|RMC7|328
+rmc7|rmc7.kit|0|RMC7 Batterie|Batterie|16 pads, 20 kits|RMC7|20
+rmc7|rmc7.scatter|1|Scatter|Rythme|RMC7, cassures|RMC7|0
+rmc7|rmc7.fx.1|1|Super Filter|Filtre|RMC7|RMC7|0
+rmc7|rmc7.fx.2|1|Multi Mode Filter|Filtre|RMC7|RMC7|0
+rmc7|rmc7.fx.3|1|Step Filter|Filtre|RMC7, au tempo|RMC7|0
+rmc7|rmc7.fx.4|1|Isolator|Filtre|RMC7, 3 bandes|RMC7|0
+rmc7|rmc7.fx.5|1|Overdrive|Disto|RMC7|RMC7|0
+rmc7|rmc7.fx.6|1|Distortion|Disto|RMC7|RMC7|0
+rmc7|rmc7.fx.7|1|Fuzz|Disto|RMC7|RMC7|0
+rmc7|rmc7.fx.8|1|HMS Distortion|Disto|RMC7|RMC7|0
+rmc7|rmc7.fx.9|1|Saturator|Saturation|RMC7|RMC7|0
+rmc7|rmc7.fx.10|1|Warm Saturator|Saturation|RMC7|RMC7|0
+rmc7|rmc7.fx.11|1|Bit Crusher|Lo-Fi|RMC7|RMC7|0
+rmc7|rmc7.fx.12|1|LoFi Compress|Lo-Fi|RMC7|RMC7|0
+rmc7|rmc7.fx.13|1|Délai|Délai|RMC7|RMC7|0
+rmc7|rmc7.fx.14|1|Tape Echo|Délai|RMC7, bande|RMC7|0
+rmc7|rmc7.fx.15|1|Reverse Delay|Délai|RMC7, à l'envers|RMC7|0
+rmc7|rmc7.fx.16|1|DJFX Looper|Rythme|RMC7|RMC7|0
+rmc7|rmc7.fx.17|1|BPM Looper|Rythme|RMC7, au tempo|RMC7|0
+rmc7|rmc7.fx.18|1|Slicer|Rythme|RMC7, hachoir|RMC7|0
+rmc7|rmc7.fx.19|1|Ring Modulator|Glitch|RMC7|RMC7|0
+rmc7|rmc7.fx.20|1|Chorus|Modulation|RMC7|RMC7|0
+rmc7|rmc7.fx.21|1|Flanger|Modulation|RMC7|RMC7|0
+rmc7|rmc7.fx.22|1|Phaser|Modulation|RMC7|RMC7|0
+rmc7|rmc7.fx.23|1|Auto Wah|Filtre|RMC7|RMC7|0
+rmc7|rmc7.fx.24|1|Tremolo|Modulation|RMC7, au tempo|RMC7|0
+rmc7|rmc7.fx.25|1|Auto Pan|Modulation|RMC7, au tempo|RMC7|0
+rmc7|rmc7.fx.26|1|Compressor|Dynamique|RMC7|RMC7|0
+rmc7|rmc7.fx.27|1|Limiter|Dynamique|RMC7|RMC7|0
+rmc7|rmc7.fx.28|1|3 Band EQ|Filtre|RMC7|RMC7|0
+rmc7|rmc7.fx.29|1|Pitch Shifter|Glitch|RMC7|RMC7|0
+bbd|bbd|0|BBD LAB|Synthé|ligne à étages|INSTRUMENTS|0
+granit|granit|1|GRANIT|Grain|grains, gel|MACHINES|65
+platines|platines|1|Platines|Rythme|passe-passe sur la boucle|MACHINES|14
+briques|modular.brique.corps|1|Double corps|Résonance|MODULAR|MODULAR|0
+briques|modular.brique.filtre|1|Filtre / EQ|Filtre|MODULAR|MODULAR|0
+briques|modular.brique.saturation|1|Disto / Saturation|Disto|MODULAR|MODULAR|0
+briques|modular.brique.granulaire|1|Granulaire|Grain|MODULAR|MODULAR|0
+briques|modular.brique.delai|1|Délai|Délai|MODULAR|MODULAR|0
+briques|modular.brique.chorus|1|Chorus|Rythme|MODULAR|MODULAR|0
+briques|modular.brique.decalage|1|Décalage de fréquence|Glitch|MODULAR|MODULAR|0
+briques|modular.brique.gel|1|Gel spectral|Grain|MODULAR|MODULAR|0
+briques|modular.brique.semimod|1|Semi-modulaire|Filtre|MODULAR|MODULAR|0
+briques|modular.brique.anneau|1|Ring mod|Glitch|MODULAR|MODULAR|0
+briques|modular.brique.crusher|1|Bitcrusher|Lo-Fi|MODULAR|MODULAR|0
+briques|modular.brique.phaser|1|Phaser|Rythme|MODULAR|MODULAR|0
+briques|modular.brique.peigne|1|Peigne|Résonance|MODULAR|MODULAR|0
+briques|modular.brique.fm|1|FM|Glitch|MODULAR|MODULAR|0
+briques|modular.brique.table|1|Table d'onde|Glitch|MODULAR|MODULAR|0
+briques|modular.brique.surge.onde|1|Surge Waveshaper|Disto|MODULAR|MODULAR|0
+briques|modular.brique.surge.monstre|1|Surge Treemonster|Glitch|MODULAR|MODULAR|0
+briques|modular.brique.surge.rotatif|1|Surge Rotary|Rythme|MODULAR|MODULAR|0
+briques|modular.brique.surge.peignes|1|Surge Combulator|Résonance|MODULAR|MODULAR|0
+briques|modular.brique.lpg|1|Porte passe-bas|Filtre|MODULAR|MODULAR|0
+briques|modular.brique.slew|1|Texture slew|Lo-Fi|MODULAR|MODULAR|0
+briques|modular.brique.memoire|1|Saturation à mémoire|Disto|MODULAR|MODULAR|0
+briques|modular.brique.bande|1|Bande|Saturation|MODULAR|MODULAR|0
+bbdbriques|bbd.brique.bbd.core|1|BBD Core|Délai|LABO|BBD LAB|0
+bbdbriques|bbd.brique.bbd.ligne|1|BBD Engine|Résonance|LABO|BBD LAB|0
+bbdbriques|bbd.brique.bbd.filtre|1|BBD Filter Lab|Filtre|LABO|BBD LAB|0
+bbdbriques|bbd.brique.bbd.sortie|1|BBD Out|Espace|LABO|BBD LAB|0
+anksfx|anksfx.ring|1|Ring|Glitch|voix, cloches|ANKS FX|0
+anksfx|anksfx.shaper|1|Shaper|Disto|basses, leads|ANKS FX|0
+anksfx|anksfx.shift|1|Shift|Glitch|batteries, nappes|ANKS FX|0
+anksfx|anksfx.gate|1|Gate|Rythme|nappes tenues|ANKS FX|0
+anksfx|anksfx.formant|1|Formant|Filtre|voyelles|ANKS FX|0
+anksfx|anksfx.phasemod|1|PhaseMod|Rythme|arpèges|ANKS FX|0
+anksfx|anksfx.resonator|1|Resonator|Résonance|percussions|ANKS FX|0
+anksfx|anksfx.grain|1|Grain|Grain|textures|ANKS FX|0
+anksfx|anksfx.stutter|1|Stutter|Rythme|breakbeats|ANKS FX|0
+anksfx|anksfx.tape|1|Tape|Lo-Fi|boucles usées|ANKS FX|0
+anksfx|anksfx.crush|1|Crush|Lo-Fi|tout|ANKS FX|0
+anksfx|anksfx.tripledrive|1|Triple Drive|Disto|tout|ANKS FX|0
+anksfx|anksfx.tracker|1|Tracker|Outil|sub sous le kick|ANKS FX|0
+anksfx|anksfx.filter|1|Filter|Filtre|tout|ANKS FX|0
+anksfx|anksfx.doublefilter|1|Double Filter|Filtre|tout|ANKS FX|0
+anksfx|anksfx.triplefold|1|Triple Fold|Disto|synthés, basses|ANKS FX|0
+anksfx|anksfx.multibanddrive|1|Multiband Drive|Disto|batteries, basses|ANKS FX|0
+anksfx|anksfx.sandwich|1|Sandwich|Disto|lignes 303|ANKS FX|0
+anksfx|anksfx.crushdrive|1|Crush Drive|Lo-Fi|batteries|ANKS FX|0
+anksfx|anksfx.satchain|1|Saturation Chain|Saturation|finition|ANKS FX|0
+anksfx|anksfx.octavefuzz|1|Octave Fuzz|Disto|basses, guitares|ANKS FX|0
+anksfx|anksfx.feedbackdrive|1|Feedback Drive|Disto|larsen|ANKS FX|0
+anksfx|anksfx.exciter|1|Exciter|Saturation|voix, charleys|ANKS FX|0

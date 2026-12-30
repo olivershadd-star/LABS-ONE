@@ -164,7 +164,7 @@ void Book::rest(const char* name) {
             left.add(ids[index]);
     if (sectionIndex < 0)
         section(name);
-    pages(name, LABS_PICTURE_WAVE, left);
+    pages(fr(name), LABS_PICTURE_WAVE, left);
 }
 
 namespace {
@@ -311,8 +311,13 @@ const LabsCartridge table = {
         juce::String text;
         if (index >= 0 && index < all.size()) {
             text = of(self).machine->words(identifier(all[index]), value);
-            if (text.isEmpty())
+            if (text.isEmpty()) {
                 text = tidy(all[index]->getText(value, 24));
+                if (text.equalsIgnoreCase("on"))
+                    text = "Oui";
+                else if (text.equalsIgnoreCase("off") || text.equalsIgnoreCase("none") || text == "---")
+                    text = "Non";
+            }
             const auto unit = all[index]->getLabel();
             if (unit.isNotEmpty() && !text.endsWithIgnoreCase(unit))
                 text << " " << unit;
