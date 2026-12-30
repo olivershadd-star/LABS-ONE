@@ -18,24 +18,22 @@ button stop
 button browser
 shot $work/displays.png
 button tempo
-knob 1 7
+turn 7
 print
+button tempo
+button shift 1
 button file
-turn 3
-button push
+button shift 0
 wait 100
 button soft4
-wait 100
+wait 200
 button file
-button push
-wait 100
+button soft5
+wait 200
 print
 button file
-turn 1
-button push
-turn 60
-button push
-wait 100
+button soft6
+wait 300
 print
 quit
 END

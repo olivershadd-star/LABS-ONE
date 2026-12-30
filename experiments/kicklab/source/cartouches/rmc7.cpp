@@ -468,7 +468,16 @@ void effectPages(Book& book, const MfxSlot& slot, bool choose, const juce::Strin
         knobs.add("mfx.type|EFFET");
     for (int i = 0; i < info.numParams; ++i)
         knobs.add("mfx." + juce::String(i) + "|" + french(info.params[i].name));
-    book.pages(title, LABS_PICTURE_SPACE, knobs);
+    // Filters 1-3, isolator, distortions, delays and loopers, modulations, wah, dynamics, equalizer, pitch.
+    const int type = slot.type.load();
+    const auto picture = type <= 3 || type == 23    ? LABS_PICTURE_FILTER
+                         : type == 4 || type == 28  ? LABS_PICTURE_EQ
+                         : type <= 12               ? LABS_PICTURE_DRIVE
+                         : type <= 17               ? LABS_PICTURE_DELAY
+                         : type <= 25               ? LABS_PICTURE_LFO
+                         : type <= 27               ? LABS_PICTURE_ENVELOPE
+                                                    : LABS_PICTURE_WAVE;
+    book.pages(title, picture, knobs);
     for (int i = 0; i < kMfxParams; ++i)
         book.hide("mfx." + juce::String(i));
 }

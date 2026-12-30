@@ -419,6 +419,7 @@ private:
     void captureScene(int side);
     std::vector<MotionTarget> targetChoices();
     MotionTarget nextTarget(MotionTarget now, int way);
+    MotionTarget usualTarget(); // of a new curve: the last knob, a filter, or the level
     std::string targetLabel(MotionTarget target);
     void queueAll(int index);
     void selectPad(int pad);

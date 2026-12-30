@@ -944,6 +944,18 @@ std::vector<MotionTarget> Facade::targetChoices() {
             unique.push_back(target);
     return unique;
 }
+MotionTarget Facade::usualTarget() {
+    if (lastTarget)
+        return lastTarget;
+    for (int slot = -1; slot < ChainSlots; ++slot)
+        if (const auto device = rack.device(current, slot))
+            for (const auto& one : device->pages())
+                if (one.picture == Picture::Filter)
+                    for (int knob = 0; knob < PageKnobs; ++knob)
+                        if (const int parameter = one.parameters[size_t(knob)]; parameter >= 0 && !device->steps(parameter))
+                            return {device->uid(), parameter};
+    return {StripTarget, 0};
+}
 MotionTarget Facade::nextTarget(MotionTarget now, int way) {
     const auto all = targetChoices();
     const auto found = std::find(all.begin(), all.end(), now);
@@ -2191,6 +2203,8 @@ void Facade::loadMachine() {
         }
         if (const auto device = rack.device(current, -1); device && device->sounds())
             rack.loadSound(current, -1, 0);
+        else if (info.id == "bbd") // no sounds, so no measured level
+            rack.setTrim(current, 6.);
         say(info.name + (info.sounds ? " est chargé. BROWSER ouvre ses " + std::to_string(info.sounds) + " sons." : " est chargé."), 4.);
     }
     host.changed();
@@ -2937,7 +2951,10 @@ Curve Facade::laneCurve() const {
     return rack.motion(current).curves[size_t(lane)];
 }
 void Facade::editLane(const std::function<void(Curve&)>& job) {
+    const bool aimed = bool(laneCurve().target);
     rack.editMotion(current, [&](TrackMotion& motion) { job(motion.curves[size_t(lane)]); });
+    if (const auto target = laneCurve().target; target && !aimed && laneCurve().data)
+        say("Cette ligne bouge : " + targetLabel(target) + ". CIBLE en choisit un autre.");
     host.changed();
 }
 void Facade::touchCurve(double value) {
@@ -2946,6 +2963,7 @@ void Facade::touchCurve(double value) {
         return;
     }
     const double bars = laneCurve().bars;
+    const auto target = usualTarget();
     editLane([&](Curve& curve) {
         CurveData data;
         if (curve.data)
@@ -2965,7 +2983,7 @@ void Facade::touchCurve(double value) {
         } else
             setCurvePoint(data, point / 16, value);
         if (!curve.target)
-            curve.target = lastTarget;
+            curve.target = target;
         curve.words.clear();
         curve.data = std::make_shared<const CurveData>(data);
     });
@@ -2988,7 +3006,7 @@ void Facade::curvePad(int index) {
         say("Ligne verrouillée. VERROU pour la rouvrir.");
         return;
     }
-    const auto target = lastTarget;
+    const auto target = usualTarget();
     if (curveTab == 1) {
         editLane([&](Curve& curve) {
             curve.data = std::make_shared<const CurveData>(curveShape(index));

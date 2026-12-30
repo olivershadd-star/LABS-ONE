@@ -771,6 +771,7 @@ Facade::Screens Facade::curves() {
                           [this, height](double turns) {
                               if (laneCurve().locked)
                                   return;
+                              const auto aim = usualTarget();
                               editLane([&](Curve& c) {
                                   CurveData data;
                                   if (c.data)
@@ -781,7 +782,7 @@ Facade::Screens Facade::curves() {
                                   c.data = std::make_shared<const CurveData>(data);
                                   c.words.clear();
                                   if (!c.target)
-                                      c.target = lastTarget;
+                                      c.target = aim;
                               });
                           }),
                    target,

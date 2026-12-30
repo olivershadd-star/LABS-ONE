@@ -7,8 +7,8 @@ program, kit, work = sys.argv[1:4]
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work + "/home")
 shutil.copytree(kit, work + "/home/demo-kit")
-BUTTON = dict(PLAY=45, STEP=27, PAD_MODE=24, SHIFT=6, B=9, MIXER=52, CHANNEL=56, BUTTON_1=64, BUTTON_5=68, BUTTON_8=7,
-              PUSH=0, RIGHT=3, MUTE=37, STOP=47, KEYBOARD=25)
+BUTTON = dict(PLAY=45, STEP=27, PAD_MODE=24, SHIFT=6, B=9, MIXER=52, CHANNEL=56, BUTTON_4=67, BUTTON_8=7,
+              PUSH=0, RIGHT=3, MUTE=37, STOP=47, KEYBOARD=25, BROWSER=58, FILE=60)
 down, knobs, encoder, strip = set(), [990] + [500] * 7, 0, 0  # encoder 1 crosses its wrap
 lines = []
 
@@ -57,13 +57,17 @@ def pad(number, velocity=3000):
 controls(300)                       # first report: the reference, no command
 press("STEP"); pad(1); pad(9)       # two steps
 press("PLAY", 900); press("STOP")
-press("CHANNEL")
-press("BUTTON_1", 100); turn(1); press("PUSH", 150)   # + PISTE, second row: Sampler
-down.add(BUTTON["SHIFT"]); controls(); press("B"); down.discard(BUTTON["SHIFT"]); controls()
-press("BUTTON_5", 100)              # AJOUTER
-turn(1); press("PUSH"); turn(1); press("PUSH", 120)    # Disto, second model
+press("B", 100); turn(1); press("BUTTON_8", 200)       # an empty letter: the machines, then Sampler
+
+
+def shifted(name, wait=60):
+    down.add(BUTTON["SHIFT"]); controls(); press(name, wait); down.discard(BUTTON["SHIFT"]); controls()
+
+
+press("RIGHT", 100); shifted("BROWSER", 100)           # the free place of the chain: the effects
+turn(3); press("BUTTON_8", 150)                        # the third one of KICK is kept
 knob(0, 200)
-press("CHANNEL", 200)
+shifted("FILE", 200); press("BUTTON_4", 300)           # SHIFT + FILE saves, OK keeps the name
 open(work + "/reports", "w").write("\n".join(lines) + "\n")
 fifo = work + "/controls"
 os.mkfifo(fifo)
@@ -72,7 +76,7 @@ process = subprocess.Popen([program, "--control", fifo, "--panel-file", work + "
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 time.sleep(sum(int(l.split()[1]) for l in lines if l.startswith("wait")) / 1000 + 1.5)
 with open(fifo, "w") as f:
-    f.write("print\nshot %s/displays.png\nbutton file\nturn 3\nbutton push\nwait 300\nbutton soft4\nwait 300\nquit\n" % work)
+    f.write("print\nshot %s/displays.png\nquit\n" % work)
 output, _ = process.communicate(timeout=30)
 print(output)
 failures = []
@@ -87,12 +91,10 @@ check(process.returncode == 0, "le programme s'est arrêté en erreur")
 saved = [f for f in os.listdir(work + "/home") if f.endswith(".labsone")]
 check(saved, "projet non enregistré")
 project = open(work + "/home/" + saved[0], encoding="utf-8").read() if saved else ""
-check(project.startswith("LABSONE 2\nTRACKS 2\n"), "la seconde piste n'existe pas")
-second = re.search(r'^TRACK 1 (\d+) "([^"]*)" [^\n]*\nMODULES 6\n([^\n]*)', project, re.M)
-check(second and second.group(1) == "1" and second.group(2) == "Sampler", "la piste 2 n'est pas un Sampler")
-module = second.group(3).split() if second else []
-check(module[:3] == ["2", "1", "1"], "le module Disto n'est pas chargé : %s" % module[:3])
-check(module and 0.55 < float(module[4]) < 0.75, "l'encodeur 1 n'a pas réglé le drive : %s" % module[4:5])
+check(project.startswith("LABSONE 3\nTRACKS 2\n"), "la seconde piste n'existe pas")
+check(re.search(r'^TRACK 1 1 "Sampler"', project, re.M), "la piste B n'est pas un Sampler")
+effect = re.search(r'^DEVICE 0 "([a-z0-9]+\.[^"]*)" [^\n]*', project, re.M)
+check(effect, "l'effet n'est pas dans la chaîne")
 drum = re.search(r"^DRUM (\d+)", project, re.M)
 check(drum and int(drum.group(1)) == (1 | 1 << 8), "les pas 1 et 9 ne sont pas programmés : %s" % (drum and drum.group(1)))
 sound = open(work + "/sound.raw", "rb").read()

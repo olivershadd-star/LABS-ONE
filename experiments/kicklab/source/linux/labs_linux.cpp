@@ -1177,6 +1177,55 @@ private:
     }
 };
 
+// Every instrument plays two bars, and one effect of every shelf follows it.
+int tryMachines() {
+    const auto& catalogue = lab::Catalogue::get();
+    int refused = 0;
+    std::vector<float> audio(lab::Block * 2);
+    const auto shelves = catalogue.shelves();
+    size_t shelf = 0;
+    for (const auto* info : catalogue.instruments()) {
+        const auto start = std::chrono::steady_clock::now();
+        auto rack = std::make_unique<lab::Rack>();
+        std::string error;
+        const int track = rack->addDeviceTrack(info->id, error);
+        std::string effect;
+        if (track >= 0 && !shelves.empty()) {
+            const auto effects = catalogue.effects(shelves[shelf++ % shelves.size()]);
+            if (!effects.empty() && !rack->setDevice(track, 0, effects.front()->id, error))
+                effect = " (" + effects.front()->name + " refusé : " + error + ")", ++refused;
+        }
+        if (track < 0) {
+            std::printf("%s ne se charge pas : %s\n", info->name.c_str(), error.c_str());
+            ++refused;
+            continue;
+        }
+        if (info->sounds)
+            rack->loadSound(track, -1, 0);
+        const std::chrono::duration<double> loading = std::chrono::steady_clock::now() - start;
+        for (int step = 0; step < 16; step += 4)
+            for (int note : {36, 48, 51, 55})
+                rack->engine(track).addMelodyNote(0, step, note, lab::StepEvent{100, 100});
+        rack->conductor().setPlaying(true);
+        double power = 0.;
+        const auto playing = std::chrono::steady_clock::now();
+        const int blocks = 4 * lab::Rate / lab::Block;
+        for (int block = 0; block < blocks; ++block) {
+            rack->render(audio.data());
+            for (const float x : audio)
+                power += double(x) * x;
+        }
+        const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - playing;
+        const double level = 10. * std::log10(power / (double(blocks) * lab::Block * 2) + 1e-12);
+        refused += !(level > -60. && level < 3.);
+        std::printf("%-16s chargé en %.2f s, %4.1f %% d'un cœur, %5.1f dB%s\n", info->name.c_str(), loading.count(),
+                    100. * spent.count() / 4., level, effect.c_str());
+        std::fflush(stdout);
+    }
+    std::printf("%d refus\n", refused);
+    return refused ? 1 : 0;
+}
+
 int usage() {
     std::puts(
         "LabsOne [options]\n"
@@ -1186,7 +1235,7 @@ int usage() {
         "  --shot-desktop F    enregistre la surface complète puis quitte\n"
         "  --maschine-plus     écrans, pads, boutons, encodeurs et lumières de Maschine+\n"
         "  --projet FICHIER    ouvre ce projet au démarrage\n"
-        "  --mesure            temps de dessin des deux écrans\n"
+        "  --mesure            temps de dessin des deux écrans, puis essai de chaque machine\n"
         "  --smoke-test        lance le test d'interaction puis quitte\n"
         "  --list-buttons      donne le nom des boutons\n"
         "Variables : LABS_HOME (dossier des données), LABS_AUDIO (périphérique ALSA, none ou raw:FICHIER)");
@@ -1278,8 +1327,10 @@ static int run(int argc, char** argv) {
         }
         if (measure) {
             std::printf("deux écrans : %.1f ms\n", machine->drawingTime());
+            std::fflush(stdout);
+            const int answer = tryMachines();
             DestroyWindow(app.window);
-            return 0;
+            return answer;
         }
         app.onDevice = maschine;
         if (maschine || !panelFile.empty())
