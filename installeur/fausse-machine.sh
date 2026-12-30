@@ -4,6 +4,8 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 command -v sshd >/dev/null || { apt-get update -qq; apt-get install -y -qq openssh-server >/dev/null; }
 mkdir -p /ni /run/sshd
+# As on Maschine+, where the loader is in /lib.
+[ -e /lib/ld-linux-x86-64.so.2 ] || ln -s /lib64/ld-linux-x86-64.so.2 /lib/
 ssh-keygen -A
 echo "root:$1" | chpasswd
 printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-essai.conf

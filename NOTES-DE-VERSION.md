@@ -1,4 +1,8 @@
-**Un vrai installateur pour Maschine+.** Version d'essai, pour Windows et pour Maschine+.
+**Le programme peut démarrer sur une vraie Maschine+.** Version d'essai, pour Windows et pour Maschine+.
+
+- Dans la 0.11.3, l'installation réussissait mais LABS ONE ne démarrait pas : il cherchait une pièce du système au mauvais endroit.
+
+**Apporté par la 0.11.3 : un vrai installateur**
 
 - **`LABS-ONE-Maschine.exe`** : une seule fenêtre. Elle trouve la Maschine+, montre le mot de passe en clair, puis installe ou relance LABS ONE. Elle remplace `INSTALLER.bat` et `LANCER.bat`.
 - Elle prévient quand un VPN bloque la machine : coupe-le le temps de l'installation.
@@ -16,7 +20,7 @@
 
 **À savoir**
 
-- L'installateur a été essayé sur un vrai Windows, avec une machine simulée en face, pas encore avec une vraie Maschine+.
+- L'installation marche sur une vraie Maschine+. Le programme lui-même n'y a pas encore été vu en marche.
 - LABS ONE va dans `/ni`, le dossier que NI réserve aux programmes de l'utilisateur. Le système de NI et tes projets Maschine ne sont pas modifiés.
 - Enregistre ton projet Maschine avant de lancer LABS ONE : Maschine s'arrête pendant ce temps.
 - Un projet enregistré avec la 0.11 ne s'ouvre pas dans la 0.10.

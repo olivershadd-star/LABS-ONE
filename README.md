@@ -1,4 +1,4 @@
-# LABS ONE 0.11.3
+# LABS ONE 0.11.4
 
 Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version d'essai.
 

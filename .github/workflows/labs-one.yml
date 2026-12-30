@@ -74,6 +74,12 @@ jobs:
           source=experiments/kicklab/source
           mkdir -p $package/labs-one/Licences
           strip -o $package/labs-one/LabsOne build/incremental-port/LabsOne-Linux
+          # The system of NI keeps the program loader in /lib, not in /lib64.
+          sudo apt-get install -y -qq patchelf
+          patchelf --set-interpreter /lib/ld-linux-x86-64.so.2 $package/labs-one/LabsOne
+          readelf -l $package/labs-one/LabsOne | grep 'interpreter: /lib/ld-linux-x86-64.so.2'
+          # Start it in a system laid out like that of NI, without /lib64.
+          sudo sh $source/tests/comme-maschine.sh $package/labs-one
           cp demo/LABS-ONE-Demo.labsone $source/linux/maschine-plus/labs-one.sh \
             $source/linux/maschine-plus/labs-one.service \
             $source/linux/maschine-plus/labs-one-interne.service $package/labs-one/

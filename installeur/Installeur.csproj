@@ -5,7 +5,7 @@
     <AssemblyName>LABS-ONE-Maschine</AssemblyName>
     <RootNamespace>LabsOne</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>0.11.3</Version>
+    <Version>0.11.4</Version>
     <Company>ANKS Labs</Company>
     <Product>LABS ONE</Product>
     <AssemblyTitle>LABS ONE pour Maschine+</AssemblyTitle>
