@@ -40,7 +40,7 @@ C'est une version d'essai.
 ## Effets
 
 1. **PLUG-IN**, puis l'encodeur vers la droite jusqu'à la place libre, le **+**.
-2. Appuie sur l'encodeur, ou **SHIFT + BROWSER**. À gauche l'étagère, à droite l'effet.
+2. Appuie sur l'encodeur. À gauche l'étagère, à droite l'effet.
 3. Tourne : tu l'entends tout de suite. **GARDER** ou **ANNULER**.
 
 **PAR GENRE** range tous les effets ensemble, sans tenir compte de la machine d'où ils viennent. Tiens **SHIFT** : les boutons du haut déplacent, coupent ou retirent l'effet choisi.

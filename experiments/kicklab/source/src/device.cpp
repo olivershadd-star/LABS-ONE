@@ -747,6 +747,15 @@ private:
     int soundCount = 0, brickCount = 0, version = 0;
 };
 
+// One name for one kind of effect, wherever it comes from.
+static std::string commonFamily(const std::string& family) {
+    static const std::map<std::string, const char*> same = {
+        {"Ambience", "Réverbe"}, {"Reverb", "Réverbe"},     {"Espace", "Réverbe"},         {"Creative", "Disto"},
+        {"Bitcrusher", "Lo-Fi"}, {"Chorus", "Modulation"},  {"Delay", "Délai"},            {"EQ", "Égaliseur"},
+        {"Granulaire", "Grain"}, {"Ring mod", "Glitch"},    {"Double corps", "Résonance"}, {"FM", "Glitch"}};
+    const auto found = same.find(family);
+    return found == same.end() ? family : found->second;
+}
 Catalogue& Catalogue::get() {
     static Catalogue catalogue;
     return catalogue;
@@ -775,6 +784,8 @@ Catalogue::Catalogue() {
     for (int type = 1; type < int(ModuleType::Count); ++type)
         for (int model = 0; model < moduleModelCount(ModuleType(type)); ++model)
             entries.push_back(ModuleDevice::describe(makeModule(ModuleType(type), model)));
+    for (auto& entry : entries)
+        entry.family = commonFamily(entry.family);
 }
 void Catalogue::open(const std::string& wanted) {
     folder = wanted;
@@ -806,7 +817,7 @@ void Catalogue::open(const std::string& wanted) {
         std::error_code problem;
         if (!std::filesystem::exists(file, problem))
             continue;
-        read.push_back({words[1], words[3], words[4], words[5], words[6], words[2] == "0", std::atoi(words[7].c_str())});
+        read.push_back({words[1], words[3], words[2] == "0" ? words[4] : commonFamily(words[4]), words[5], words[6], words[2] == "0", std::atoi(words[7].c_str())});
         files[words[1]] = file.u8string();
     }
     entries.insert(entries.begin(), read.begin(), read.end());

@@ -115,8 +115,8 @@ Facade::Panel Facade::picturePanel(const Stop& item, const Knobs& knobs) {
     Panel panel;
     if (item.kind == Stop::Empty) {
         panel.type = Panel::Words;
-        panel.text = !used(current) ? "Piste " + letterOf(current) + " vide.\nSHIFT + BROWSER : choisis une machine."
-                                    : "Place libre.\nSHIFT + BROWSER : choisis un effet.";
+        panel.text = !used(current) ? "Piste " + letterOf(current) + " vide.\nAppuie sur l'encodeur : choisis une machine."
+                                    : "Place libre.\nAppuie sur l'encodeur : choisis un effet.";
         return panel;
     }
     if ((item.kind == Stop::PadPage && (page == 0 || page >= 4)) || (item.kind == Stop::Sample && (page == 0 || page >= 4))) {
@@ -301,7 +301,7 @@ Facade::Screens Facade::plug() {
                   "",
                   stop > 0 ? "‹" : "",
                   stop + 1 < int(all.size()) ? cut(all[size_t(stop) + 1].kind == Stop::Empty ? "+" : all[size_t(stop) + 1].name, 12) + " ›" : "",
-                  depth == MasterLevel ? "" : sounds || isKick(current) || item.kind == Stop::Sample ? "SONS" : "",
+                  depth == MasterLevel ? "" : item.kind == Stop::Empty ? (used(current) ? "EFFETS" : "MACHINES") : sounds || isKick(current) || item.kind == Stop::Sample ? "SONS" : "",
                   depth == TrackLevel && used(current) ? "RECETTE" : ""};
         s.lit = 1u << depth;
     }
@@ -324,8 +324,8 @@ Facade::Screens Facade::plug() {
     if (heldStep >= 0)
         s.rightInfo = "pas " + std::to_string(heldStep % Steps + 1);
     s.help = item.kind == Stop::Empty
-                 ? "Place libre. SHIFT + BROWSER pour y mettre " + std::string(used(current) ? "un effet." : "une machine.")
-                 : "Encodeur gauche et droite : le module suivant. PAGE : la page suivante de ce module.";
+                 ? "Place libre. Appuie sur l'encodeur, ou SHIFT + BROWSER, pour y mettre " + std::string(used(current) ? "un effet." : "une machine.")
+                 : "Encodeur gauche et droite : le module suivant. PAGE : la page suivante de ce module. Appuie sur l'encodeur : ses sons, ou un autre effet.";
     return s;
 }
 Facade::Screens Facade::machine() {

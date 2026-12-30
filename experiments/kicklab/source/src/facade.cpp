@@ -1148,6 +1148,16 @@ void Facade::push() {
             queueAll(songAt);
         break;
     case View::File: soft(5); break;
+    case View::Plug: {
+        // What can be chosen here: the sounds of an instrument, another effect, or something for a free place.
+        const auto item = stopHere();
+        if (depth == MasterLevel || frozen())
+            break;
+        const bool sounds = item.kind == Stop::Kit || item.kind == Stop::PadPage || item.kind == Stop::Sample ||
+                            (item.kind == Stop::Section && item.slot < 0 && item.device->sounds());
+        open(sounds ? View::Browser : View::Machine);
+        break;
+    }
     case View::Pages:
     case View::Channel:
     case View::Macro:
@@ -1770,7 +1780,7 @@ void Facade::soft(int index) {
         else if (index == 4 || index == 5)
             moveStop(index == 4 ? -1 : 1);
         else if (index == 6)
-            open(View::Browser);
+            open(stopHere().kind == Stop::Empty ? View::Machine : View::Browser);
         else if (index == 7)
             saveRecipe();
         break;
