@@ -794,7 +794,7 @@ Facade::Knobs Facade::plugKnobs(const Stop& item) {
             const auto edit = shown->edits[size_t(pad)];
             const auto which = page < 2 ? PadLockParameter::Level : PadLockParameter::Pitch;
             const double units = padLockValue(edit, which), ratio = padLockRatio(which, units);
-            knobs[size_t(index)] = number(cut(padName(pad), 14), padLockText(which, units), ratio, [=, this](double turns) {
+            knobs[size_t(index)] = number(cut(padName(pad), 14), padLockText(which, units), ratio, [=](double turns) {
                 const double next = padLockUnits(which, std::clamp(ratio + turns, 0., 1.));
                 auto changed = engine().padEdit(pad);
                 (which == PadLockParameter::Level ? changed.gain : changed.semitones) = next;
