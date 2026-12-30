@@ -219,7 +219,29 @@ juce::String label(const juce::String& id, const juce::String& name) {
     const auto stem = id.trimCharactersAtEnd("0123456789");
     if (const auto found = words.find(stem.toStdString()); found != words.end() && stem != id)
         return fr(found->second) + " " + id.getLastCharacters(id.length() - stem.length());
-    return capitals(name);
+    static const std::pair<const char*, const char*> parts[] = {
+        {"STAGE 1", "1"}, {"STAGE 2", "2"}, {"STAGE 3", "3"}, {"SYMMETRY", "SYMÉTRIE"}, {"TONE", "COULEUR"},
+        {"LEVEL", "NIVEAU"}, {"FOLD", "REPLI"}, {"LOW", "GRAVE"}, {"MID", "MÉDIUM"}, {"HIGH", "AIGU"}, {"CLEAN", "NET"},
+        {"MIX", "DOSAGE"}, {" DB", ""}, {" HZ", ""}, {" %", ""}};
+    auto text = capitals(name);
+    for (const auto& [from, to] : parts)
+        text = text.replace(from, fr(to));
+    return text;
+}
+// The names of the choices, in French.
+juce::String french(const juce::String& text) {
+    static const std::pair<const char*, const char*> values[] = {
+        {"Off", "Non"}, {"On", "Oui"}, {"Sine", "Sinus"}, {"Sines", "Sinus"}, {"Triangle", "Triangle"}, {"Saw", "Dent de scie"},
+        {"Square", "Carré"}, {"Noise", "Bruit"}, {"Free", "Libre"}, {"Random", "Hasard"}, {"Low Pass", "Passe-bas"},
+        {"High Pass", "Passe-haut"}, {"Band Pass", "Passe-bande"}, {"Notch", "Coupe-bande"}, {"Peak", "Bosse"},
+        {"Soft", "Doux"}, {"Hard", "Dur"}, {"Tube", "Lampe"}, {"Tape", "Bande"}, {"Fold", "Repli"}, {"Serial", "En série"},
+        {"Parallel", "En parallèle"}, {"Major", "Majeur"}, {"Minor", "Mineur"}, {"Full Wave", "Double"},
+        {"Half Wave", "Simple"}, {"Both", "Les deux"}, {"Odd", "Impaires"}, {"Even", "Paires"}, {"Trigger", "Déclenché"},
+        {"Follow", "Suivi"}, {"Unison", "Unisson"}, {"Fifth", "Quinte"}, {"Fifths", "Quintes"}, {"Octave", "Octave"}};
+    for (const auto& [from, to] : values)
+        if (text == from)
+            return fr(to);
+    return {};
 }
 struct Effect : Machine {
     explicit Effect(int product) : index(product), real(entries[product].make()) {}
@@ -229,11 +251,7 @@ struct Effect : Machine {
             auto* known = dynamic_cast<juce::HostedAudioProcessorParameter*>(parameter);
             if (!known || known->getParameterID() != id)
                 continue;
-            const auto text = parameter->getText(value, 24);
-            if (text == "Off")
-                return "Non";
-            if (text == "On")
-                return "Oui";
+            return french(parameter->getText(value, 24));
         }
         return {};
     }
