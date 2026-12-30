@@ -15,6 +15,17 @@ namespace cart {
 inline juce::String fr(const char* text) {
     return juce::String::fromUTF8(text);
 }
+// Capitals that keep their accents, whatever the language of the system.
+inline juce::String capitals(const juce::String& text) {
+    static const juce::String small = fr("éèêëàâäîïôöùûüç"), large = fr("ÉÈÊËÀÂÄÎÏÔÖÙÛÜÇ");
+    juce::String result;
+    for (auto at = text.getCharPointer(); !at.isEmpty(); ++at) {
+        const auto letter = *at;
+        const int index = small.indexOfChar(letter);
+        result += index >= 0 ? large[index] : juce::CharacterFunctions::toUpperCase(letter);
+    }
+    return result;
+}
 inline juce::StringArray list(std::initializer_list<const char*> items) {
     juce::StringArray result;
     for (const char* item : items)
@@ -80,6 +91,8 @@ public:
     virtual Sound brick(int) { return {}; }
     virtual bool place(int /*section*/, int /*brick*/) { return false; }
     virtual bool move(int /*section*/, int /*way*/) { return false; }
+    // Better words than those of the parameter, or nothing. Any thread.
+    virtual juce::String words(const juce::String& /*identifier*/, float /*value*/) { return {}; }
     // The transport seen by the machine. Some of them start their own sequencer
     // when the host plays.
     virtual bool followsTransport() const { return true; }

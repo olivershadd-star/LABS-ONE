@@ -108,7 +108,7 @@ juce::String Book::shorten(const juce::String& name) {
     auto text = name.trim();
     if (const int colon = text.lastIndexOf(" : "); colon > 0)
         text = text.substring(colon + 3);
-    return text.toUpperCase().substring(0, 24);
+    return capitals(text).substring(0, 24);
 }
 bool Book::page(const juce::String& name, int picture, const juce::StringArray& list) {
     LabsPage page{};
@@ -310,7 +310,9 @@ const LabsCartridge table = {
         auto& all = of(self).parameters;
         juce::String text;
         if (index >= 0 && index < all.size()) {
-            text = tidy(all[index]->getText(value, 24));
+            text = of(self).machine->words(identifier(all[index]), value);
+            if (text.isEmpty())
+                text = tidy(all[index]->getText(value, 24));
             const auto unit = all[index]->getLabel();
             if (unit.isNotEmpty() && !text.endsWithIgnoreCase(unit))
                 text << " " << unit;

@@ -60,9 +60,15 @@ if(DEFINED targets_${MACHINE})
     target_link_libraries(cartridge PRIVATE ${real})
     if(MACHINE STREQUAL "bbd")
         target_compile_definitions(cartridge PRIVATE LABS_BBD=1)
+        target_include_directories(cartridge PRIVATE bbd_compat)
     endif()
 else()
+    # Machines that are only a part of their project: JUCE is built with the cartridge.
+    add_subdirectory("${JUCE}" juce EXCLUDE_FROM_ALL)
     include(${MACHINE}.cmake)
+    target_compile_definitions(cartridge PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_STANDALONE_APPLICATION=0
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_VST3_CAN_REPLACE_VST2=0
+        $<IF:$<CONFIG:Debug>,DEBUG=1,NDEBUG=1>)
 endif()
 if(MSVC)
     target_compile_options(cartridge PRIVATE /utf-8 /bigobj)
