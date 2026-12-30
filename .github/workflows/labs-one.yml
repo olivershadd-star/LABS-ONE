@@ -9,7 +9,48 @@ permissions:
   contents: read
 
 jobs:
+  # Each machine becomes a cartridge, from its own repository, for both systems.
+  cartouches:
+    strategy:
+      fail-fast: false
+      matrix:
+        systeme: [ubuntu-22.04, windows-2022]
+        machine: [swarm, granit, morphor, sxt, modular, bbd, rmc7, anksfx, platines, briques, bbdbriques]
+    name: ${{ matrix.machine }} (${{ matrix.systeme }})
+    runs-on: ${{ matrix.systeme }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: garde
+        with:
+          path: cartouches
+          key: cartouche-${{ matrix.systeme }}-${{ matrix.machine }}-${{ hashFiles('experiments/kicklab/source/cartouches/**', '!experiments/kicklab/source/cartouches/*.txt') }}-${{ hashFiles('experiments/kicklab/source/cartouches/CMakeLists.txt') }}
+      - name: Build
+        if: steps.garde.outputs.cache-hit != 'true'
+        run: |
+          options=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev \
+              libxrandr-dev libxinerama-dev libxcursor-dev libxrender-dev libxcomposite-dev libxkbcommon-x11-dev
+            options=(-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12)
+          else
+            options=(-G "Visual Studio 17 2022" -A x64)
+          fi
+          bash experiments/kicklab/source/cartouches/construire.sh ${{ matrix.machine }} "$RUNNER_TEMP/w" cartouches "${options[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cartouche-${{ runner.os }}-${{ matrix.machine }}
+          path: cartouches/
+          if-no-files-found: error
+          retention-days: 3
+
   windows:
+    needs: cartouches
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -24,6 +65,23 @@ jobs:
           $process = Start-Process "$folder/LabsOne.exe" -ArgumentList "--smoke-test" -PassThru -Wait
           if (Test-Path "$folder/smoke-trace.txt") { Get-Content "$folder/smoke-trace.txt" }
           if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cartouche-Windows-*
+          path: cartouches
+          merge-multiple: true
+      - name: Play every machine and every effect
+        shell: pwsh
+        run: |
+          Copy-Item experiments/kicklab/source/cartouches/*.txt cartouches/
+          Get-ChildItem cartouches
+          cmake --build build --config Release --parallel 4 --target LabsOne-Device-Test
+          if ($LASTEXITCODE) { exit 1 }
+          $folder = "build/incremental-port/Release"
+          & "$folder/LabsOne-Device-Test.exe" cartouches essais
+          if ($LASTEXITCODE) { throw "code $LASTEXITCODE" }
+          & "$folder/LabsOne-Facade-Test.exe" cartouches experiments/kicklab/source/demo-kit essais-facade 4000
+          if ($LASTEXITCODE) { throw "code $LASTEXITCODE" }
       - name: Assemble
         shell: pwsh
         run: |
@@ -31,6 +89,7 @@ jobs:
           $source = "experiments/kicklab/source"
           New-Item -ItemType Directory -Force "$package/demo-kit", "$package/profiles", "$package/Licences" | Out-Null
           Copy-Item build/incremental-port/Release/LabsOne.exe, demo/LABS-ONE-Demo.labsone "$package/"
+          Copy-Item cartouches "$package/cartouches" -Recurse
           Copy-Item "$source/demo-kit/*.wav" "$package/demo-kit/"
           Copy-Item experiments/kicklab/profiles/README.txt "$package/profiles/"
           Copy-Item LABS-ONE.md "$package/Lire-moi.md"
@@ -46,6 +105,7 @@ jobs:
           if-no-files-found: error
 
   maschine-plus:
+    needs: cartouches
     # Ubuntu 22.04 has the glibc of Maschine+ (2.35).
     runs-on: ubuntu-22.04
     timeout-minutes: 60
@@ -61,13 +121,28 @@ jobs:
         run: |
           ulimit -s unlimited
           ctest --test-dir build --output-on-failure
-      - name: Check what the program needs from the system
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cartouche-Linux-*
+          path: cartouches
+          merge-multiple: true
+      - name: Play every machine and every effect
         run: |
-          program=build/incremental-port/LabsOne-Linux
-          objdump -p $program | grep NEEDED
-          newest=$(objdump -T $program | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
-          echo "$newest"
-          test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35
+          ulimit -s unlimited
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patchelf libasound2 libfreetype6 libfontconfig1
+          cp experiments/kicklab/source/cartouches/*.txt cartouches/
+          ls -l cartouches
+          cmake --build build --parallel 4 --target LabsOne-Device-Test
+          build/incremental-port/LabsOne-Device-Test cartouches essais
+          build/incremental-port/LabsOne-Facade-Test cartouches experiments/kicklab/source/demo-kit essais-facade 6000
+      - name: Check what the program and the machines need from the system
+        run: |
+          for program in build/incremental-port/LabsOne-Linux cartouches/*.so; do
+            newest=$(objdump -T $program | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            echo "$program : $newest" $(objdump -p $program | awk '/NEEDED/{print $2}')
+            test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35
+          done
       - name: Assemble
         run: |
           package=dist/LABS-ONE-Maschine-Plus
@@ -75,9 +150,17 @@ jobs:
           mkdir -p $package/labs-one/Licences
           strip -o $package/labs-one/LabsOne build/incremental-port/LabsOne-Linux
           # The system of NI keeps the program loader in /lib, not in /lib64.
-          sudo apt-get install -y -qq patchelf
           patchelf --set-interpreter /lib/ld-linux-x86-64.so.2 $package/labs-one/LabsOne
           readelf -l $package/labs-one/LabsOne | grep 'interpreter: /lib/ld-linux-x86-64.so.2'
+          # The machines bring the libraries that the system may not have.
+          cp -r cartouches $package/labs-one/
+          mkdir $package/labs-one/cartouches/lib
+          for file in $(for l in cartouches/*.so; do ldd $l; done | awk '/=> \//{print $3}' | sort -u | grep -v '/lib\(c\|m\|dl\|pthread\|rt\)\.so'); do
+            cp -L $file $package/labs-one/cartouches/lib/
+          done
+          for l in $package/labs-one/cartouches/*.so; do patchelf --force-rpath --set-rpath '$ORIGIN/lib' $l; done
+          for l in $package/labs-one/cartouches/lib/*; do patchelf --force-rpath --set-rpath '$ORIGIN' $l; done
+          ls -l $package/labs-one/cartouches/lib
           # Start it in a system laid out like that of NI, without /lib64.
           sudo sh $source/tests/comme-maschine.sh $package/labs-one
           cp demo/LABS-ONE-Demo.labsone $source/linux/maschine-plus/labs-one.sh \

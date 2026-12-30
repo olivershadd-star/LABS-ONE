@@ -368,7 +368,7 @@ void layFacade() {
         {{{{T::Channel, {"CHANNEL", ""}}, {T::Plugin, {"PLUG-IN", ""}}}},
          {{{T::Ideas, {"ARRANGER", ""}}, {T::Mixer, {"MIXER", ""}}}},
          {{{T::Browser, {"BROWSER", "machine"}}, {T::Sampling, {"SAMPLING", ""}}}},
-         {{{T::ScreenA, {"◄ PAGE", ""}}, {T::ScreenB, {"PAGE ►", ""}}}},
+         {{{T::ScreenA, {"‹ PAGE", ""}}, {T::ScreenB, {"PAGE ›", ""}}}},
          {{{T::FileSave, {"FILE", "enregistrer"}}, {T::Settings, {"SETTINGS", ""}}}},
          {{{T::Auto, {"AUTO", "courbes"}}, {T::Macro, {"MACRO", ""}}}}}};
     for (int row = 0; row < 6; ++row)
@@ -386,10 +386,10 @@ void layFacade() {
     const int low = FacadeTop + screenHeight + 92;
     // The encoder and its neighbours.
     facadeSpots.push_back({{62, low + 40, 78, 78}, FacadeSpot::Wheel, 0, "", ""});
-    button(80, low + 6, 42, 28, T::Up, "▲");
-    button(80, low + 124, 42, 28, T::Down, "▼");
-    button(14, low + 65, 42, 28, T::Left, "◄");
-    button(146, low + 65, 42, 28, T::Right, "►");
+    button(80, low + 6, 42, 28, T::Up, "HAUT");
+    button(80, low + 124, 42, 28, T::Down, "BAS");
+    button(14, low + 65, 42, 28, T::Left, "‹");
+    button(146, low + 65, 42, 28, T::Right, "›");
     const std::array<std::pair<T, const char*>, 8> roles = {{{T::Volume, "VOLUME"},
                                                             {T::Swing, "SWING"},
                                                             {T::NoteRepeat, "NOTE REPEAT"},
@@ -495,8 +495,10 @@ void paintFacade(HDC dc) {
             break;
         }
     }
-    text(dc, {432, 866, 440, 26}, wide(face->help()), 12, RGB(169, 168, 166), FW_NORMAL, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-    text(dc, {18, 14, 170, 24}, L"LABS ONE " LABS_VERSION, 13, logoRed, FW_BOLD);
+    text(dc, {18, 690, 396, 190}, wide(face->help()), 15, RGB(169, 168, 166), FW_NORMAL, DT_LEFT | DT_WORDBREAK);
+    paintLogo(dc, 18, 14, 34);
+    text(dc, {76, 14, 110, 18}, L"LABS ONE", 15, RGB(240, 240, 240), FW_BOLD);
+    text(dc, {76, 32, 110, 16}, LABS_VERSION, 11, RGB(150, 150, 154));
 }
 bool facadeDown(int x, int y, bool right) {
     layFacade();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Loads a cartridge, lists its parameters, pages and sounds, and plays it.
 #include "cartridge_abi.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>

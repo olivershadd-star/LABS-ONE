@@ -78,6 +78,10 @@ case "${1:-}" in
         cp "$here/LabsOne" "$home/LabsOne.nouveau"
         chmod 755 "$home/LabsOne.nouveau"
         mv "$home/LabsOne.nouveau" "$home/LabsOne"
+        rm -rf "$home/cartouches.nouveau"
+        cp -r "$here/cartouches" "$home/cartouches.nouveau"
+        rm -rf "$home/cartouches"
+        mv "$home/cartouches.nouveau" "$home/cartouches"
         cp "$here/LABS-ONE-Demo.labsone" "$here/labs-one.sh" "$here/labs-one.service" \
             "$here/labs-one-interne.service" "$home/"
         [ -d "$home/demo-kit" ] || cp -r "$here/demo-kit" "$home/"
