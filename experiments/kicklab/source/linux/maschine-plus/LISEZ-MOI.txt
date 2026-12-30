@@ -1,26 +1,44 @@
-LABS ONE 0.11.1 pour Maschine+ : version d'essai
+LABS ONE 0.11.2 pour Maschine+ : version d'essai
 
-Pour l'image developpeur de NI sur cle USB. Le systeme interne de la machine
-n'est pas touche : sans la cle, la Maschine+ redemarre comme avant.
+Sans cle USB : LABS ONE s'installe dans la machine, dans le dossier que NI
+reserve aux programmes de l'utilisateur. Le systeme de NI et tes projets
+Maschine ne sont pas modifies.
+
+CE QU'IL FAUT
+- Maschine+ en version 2.4.0 ou plus, reliee a ta box.
+- SETTINGS > SYSTEM > ADVANCED : SSH sur ON. La machine affiche un mot de
+  passe, une seule fois. Note-le.
 
 INSTALLER
-1. Allume la Maschine+ sur la cle USB, branchee au meme reseau que le PC.
-2. Decompresse ce ZIP sur le PC.
-3. Double-clique sur INSTALLER.bat et attends "C'est fini".
+1. Decompresse ce ZIP sur le PC.
+2. Enregistre ton projet Maschine et baisse le volume.
+3. Double-clique sur INSTALLER.bat et tape le mot de passe.
 
-Baisse le volume avant le premier son.
+LES FOIS SUIVANTES
+Double-clique sur LANCER.bat.
+
+REVENIR A MASCHINE
+Bouton FILE, "Revenir a Maschine". Eteindre et rallumer marche toujours.
+
+TES SONS
+Cree un dossier "LABS ONE" sur la carte SD, sans la formater, et mets-y tes
+sons. Au lancement suivant, ils sont dans BROWSER, dossier "Carte SD".
 
 SUR LA MACHINE
 CHANNEL        les pistes et leur chaine de modules
 PLUG-IN        le son de MODULAR, puis les reglages du module choisi
 MIXER          le mixeur des pistes
 A a H          les blocs de la piste ; avec SHIFT, le choix de la piste
-FILE           projets, et "Eteindre la Maschine+"
-BROWSER        les samples ; mets les tiens dans /data/labs-one/samples
-               sur une piste MODULAR, ses sons
+FILE           projets, "Revenir a Maschine", "Eteindre la Maschine+"
+BROWSER        les samples ; sur une piste MODULAR, ses sons
 
-REVENIR A LA DEMO NI
-Depuis le PC :  ssh root@maschine-plus.local "sh /data/labs-one-installation/labs-one.sh arreter"
+AVEC L'IMAGE DEVELOPPEUR SUR CLE USB
+INSTALLER.bat marche aussi : il reconnait la cle et ecrit seulement dessus.
+
+ENLEVER LABS ONE
+Depuis le PC :  ssh root@maschine-plus.local "reboot"
+puis, une fois rallumee :  ssh root@maschine-plus.local "rm -rf /ni/labs-one"
+Tes projets LABS ONE sont dans ce dossier : copie-les avant.
 
 PAS ENCORE BRANCHE
 L'entree audio, la pression des pads, la pedale et l'editeur de sample aux encodeurs.

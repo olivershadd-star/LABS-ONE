@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "workers.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -52,7 +54,7 @@ int Workers::available() {
 }
 Workers::Workers(int threads) : wake(std::make_unique<Signal>()), finished(std::make_unique<Signal>()) {
     for (int i = 0; i < threads; ++i)
-        helpers.emplace_back([this] { loop(); });
+        helpers.emplace_back([this, i] { loop(i); });
 }
 Workers::~Workers() {
     alive = false;
@@ -75,7 +77,41 @@ bool Workers::work() {
         }
     }
 }
-void Workers::loop() {
+std::vector<int> Workers::coreList(const char* text) {
+    std::vector<int> cores;
+    while (*text >= '0' && *text <= '9') {
+        char* end = nullptr;
+        const long first = std::strtol(text, &end, 10);
+        long last = first;
+        if (*end == '-')
+            last = std::strtol(end + 1, &end, 10);
+        for (long core = first; core <= last && core < 1024; ++core)
+            cores.push_back(int(core));
+        text = *end == ',' ? end + 1 : end;
+    }
+    return cores;
+}
+void Workers::settle(int place) {
+#ifndef _WIN32
+    char text[128] = {};
+    if (auto* file = std::fopen("/sys/devices/system/cpu/isolated", "r")) {
+        if (!std::fgets(text, sizeof text, file))
+            text[0] = 0;
+        std::fclose(file);
+    }
+    const auto cores = coreList(text);
+    if (place < 0 || place >= int(cores.size()))
+        return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cores[size_t(place)], &set);
+    pthread_setaffinity_np(pthread_self(), sizeof set, &set);
+#else
+    (void)place;
+#endif
+}
+void Workers::loop(int index) {
+    settle(index + 1);
 #ifdef _WIN32
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
 #else

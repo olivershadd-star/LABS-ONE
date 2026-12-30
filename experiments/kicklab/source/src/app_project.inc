@@ -408,6 +408,10 @@ void project(bool save) {
 
 // LABS ONE runs on Maschine+ itself, which has no other way to switch off cleanly.
 bool onDevice = false;
+// Started from the system of NI, which comes back when LABS ONE ends.
+bool returnsToMaschine() const {
+    return onDevice && std::getenv("LABS_RETOUR");
+}
 void powerOff() {
 #ifndef _WIN32
     status = L"La machine s'éteint.";
@@ -434,6 +438,8 @@ void fileMenu() {
     AppendMenuW(menu, MF_STRING, 912, L"Ouvrir la Factory Sample Library");
     if (onDevice) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (returnsToMaschine())
+            AppendMenuW(menu, MF_STRING, 921, L"Revenir à Maschine");
         AppendMenuW(menu, MF_STRING, 920, L"Éteindre la Maschine+...");
     }
     POINT p;
@@ -444,6 +450,9 @@ void fileMenu() {
         if (confirmDiscard() && MessageBoxW(window, L"Éteindre la machine ?", L"Maschine+",
                                             MB_YESNO | MB_ICONWARNING) == IDYES)
             powerOff();
+    } else if (choice == 921) {
+        if (confirmDiscard())
+            DestroyWindow(window);
     } else if (choice == 909)
         newProject();
     else if (choice == 910)

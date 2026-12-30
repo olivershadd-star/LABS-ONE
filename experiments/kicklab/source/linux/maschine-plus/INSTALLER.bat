@@ -5,33 +5,45 @@ if not "%~1"=="" set HOTE=%~1
 echo.
 echo  LABS ONE pour Maschine+
 echo.
-echo  La Maschine+ est allumee sur la cle USB de l'image developpeur,
-echo  et branchee sur le meme reseau que ce PC.
-echo.
-ping -n 1 %HOTE% >nul 2>nul
+where ssh >nul 2>nul
 if errorlevel 1 (
-    echo  La machine ne repond pas au nom %HOTE%.
-    echo  Son adresse est ecrite sur la page System de la demo NI, par exemple 192.168.1.42
+    echo  Il manque le "Client OpenSSH" de Windows. Dis-le-moi avec une photo de cette fenetre.
+    pause
+    exit /b 1
+)
+if not exist "%~dp0labs-one\LabsOne" (
+    echo  Decompresse d'abord le ZIP : clic droit, "Extraire tout", puis relance
+    echo  INSTALLER.bat depuis le dossier obtenu.
+    pause
+    exit /b 1
+)
+echo  Baisse le volume de la Maschine+ et enregistre ton projet Maschine :
+echo  LABS ONE va prendre sa place.
+echo.
+echo  Je cherche la Maschine+ sur le reseau...
+ping -n 2 %HOTE% >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo  Je ne la trouve pas au nom %HOTE%.
+    echo  Regarde son adresse dans SETTINGS, page du reseau, par exemple 192.168.1.42
     set /p HOTE=" Adresse de la machine : "
 )
-echo  Copie en cours...
-ssh -o StrictHostKeyChecking=accept-new root@%HOTE% "rm -rf /data/labs-one-installation"
-if errorlevel 1 goto erreur
-scp -r "%~dp0labs-one" root@%HOTE%:/data/labs-one-installation
-if errorlevel 1 goto erreur
-ssh root@%HOTE% "sh /data/labs-one-installation/labs-one.sh installer"
+echo.
+echo  Mot de passe : celui que la machine a affiche en mettant SSH sur ON.
+echo  Rien ne s'affiche pendant que tu le tapes, c'est normal. Puis Entree.
+echo.
+tar -cf - -C "%~dp0." labs-one | ssh -o StrictHostKeyChecking=accept-new root@%HOTE% "d=/ni; grep -q developer /etc/os-release && d=/data; rm -rf $d/labs-one-installation; mkdir -p $d/labs-one-installation && tar -xf - -C $d/labs-one-installation && sh $d/labs-one-installation/labs-one/labs-one.sh installer && rm -rf $d/labs-one-installation"
 if errorlevel 1 goto erreur
 echo.
-choice /c ON /m " Lancer LABS ONE a chaque allumage (O = oui, N = non)"
-if errorlevel 2 goto fin
-ssh root@%HOTE% "sh /data/labs-one-installation/labs-one.sh demarrage"
-:fin
+echo  C'est fait. Pour revenir a Maschine : bouton FILE, "Revenir a Maschine",
+echo  ou eteins et rallume la machine.
 echo.
-echo  C'est fini. Commence avec le volume bas.
 pause
 exit /b 0
 :erreur
 echo.
-echo  L'installation n'a pas abouti. Fais une photo de cette fenetre.
+echo  Ca n'a pas abouti. Fais une photo de cette fenetre.
+echo  "Permission denied" veut dire que le mot de passe n'est pas le bon.
+echo.
 pause
 exit /b 1

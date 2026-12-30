@@ -337,6 +337,11 @@ static void testSynthTrack(const fs::path& output) {
     CHECK(copy->track(0).instrument == Instrument::DrumKit);
 }
 // One core or four: the same samples.
+static void testCoreList() {
+    CHECK(Workers::coreList("\n").empty());
+    CHECK((Workers::coreList("1-3\n") == std::vector<int>{1, 2, 3}));
+    CHECK((Workers::coreList("0,2-3\n") == std::vector<int>{0, 2, 3}));
+}
 static void testCores(const fs::path& kit) {
     std::string error;
     std::array<std::vector<float>, 2> sound;
@@ -606,6 +611,7 @@ static int run(int count, char** arguments) {
     testPolymeterAndSong(kit);
     testSynth(count < 5);
     testSynthTrack(output);
+    testCoreList();
     testCores(kit);
     testProject(output, kit);
     fs::create_directories(output / "ancien");

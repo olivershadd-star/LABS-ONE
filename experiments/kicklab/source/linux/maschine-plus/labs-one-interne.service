@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# LABS ONE on the system of the machine. Copied to /run at each start, so a
+# restart of the machine always brings Maschine back.
+[Unit]
+Description=LABS ONE on Maschine+
+
+[Service]
+ExecStartPre=/bin/sh /ni/labs-one/labs-one.sh prepare
+Environment=LABS_HOME=/ni/labs-one LABS_AUDIO=plughw:CARD=Plus,DEV=0 LABS_RETOUR=1
+ExecStart=/ni/labs-one/LabsOne --maschine-plus --control /run/labs-one-controls
+# Also after a failure: Maschine comes back.
+ExecStopPost=/bin/sh /ni/labs-one/labs-one.sh rendre
+TimeoutStartSec=60
+TimeoutStopSec=30
+# The system may keep cores apart; LABS ONE spreads its tracks over the four.
+CPUAffinity=0-3
+LimitRTPRIO=90
+LimitMEMLOCK=infinity
+Restart=no

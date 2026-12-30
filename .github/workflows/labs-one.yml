@@ -75,9 +75,10 @@ jobs:
           mkdir -p $package/labs-one/Licences
           strip -o $package/labs-one/LabsOne build/incremental-port/LabsOne-Linux
           cp demo/LABS-ONE-Demo.labsone $source/linux/maschine-plus/labs-one.sh \
-            $source/linux/maschine-plus/labs-one.service $package/labs-one/
+            $source/linux/maschine-plus/labs-one.service \
+            $source/linux/maschine-plus/labs-one-interne.service $package/labs-one/
           cp -r $source/demo-kit $package/labs-one/
-          cp $source/linux/maschine-plus/LISEZ-MOI.txt $source/linux/maschine-plus/INSTALLER.bat $package/
+          cp $source/linux/maschine-plus/LISEZ-MOI.txt $source/linux/maschine-plus/*.bat $package/
           cp LABS-ONE.md $package/Mode-emploi.md
           cp $source/LICENSE $package/labs-one/Licences/LABS-ONE-AGPL.txt
           cp NOTICES.md $source/vendor/modular/THIRD_PARTY_NOTICES.md $package/labs-one/Licences/

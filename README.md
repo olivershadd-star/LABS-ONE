@@ -1,4 +1,4 @@
-# LABS ONE 0.11.1
+# LABS ONE 0.11.2
 
 Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version d'essai.
 
@@ -21,11 +21,15 @@ Groovebox à pistes, pour **Windows** et pour **Maschine+**. ANKS Labs. Version 
 
 ## Installer sur Maschine+
 
-Il faut l'image développeur de Native Instruments sur une clé USB. Le système interne de la machine n'est pas touché.
+**Sans clé USB.** Il faut la version 2.4.0 ou plus, et la machine reliée à ta box.
 
-1. Allume la Maschine+ sur la clé, branchée au même réseau que le PC.
-2. Décompresse le ZIP sur le PC.
-3. Double-clique sur `INSTALLER.bat`. Baisse le volume avant le premier son.
+1. Sur la machine : **SETTINGS → SYSTEM → ADVANCED**, mets **SSH** sur **ON** et note le mot de passe affiché.
+2. Sur le PC : décompresse le ZIP et double-clique sur `INSTALLER.bat`.
+3. Tape le mot de passe. LABS ONE prend la place de Maschine.
+
+**FILE → Revenir à Maschine** rend la machine à Maschine. Éteindre et rallumer aussi. Les fois suivantes, lance `LANCER.bat`.
+
+LABS ONE va dans `/ni`, le dossier que NI réserve aux programmes de l'utilisateur. Le système de NI et tes projets Maschine ne sont pas modifiés. Le même installateur marche avec l'image développeur sur clé USB.
 
 La version Maschine+ a été essayée avec une surface simulée, pas encore sur une vraie machine.
 

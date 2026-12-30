@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Messages, menus, dialogs, audio output and MIDI input for the Linux build.
 #include "windows.h"
+#include "../../src/workers.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -471,6 +472,7 @@ BOOL CloseHandle(HANDLE h) {
     return TRUE;
 }
 HANDLE AvSetMmThreadCharacteristicsW(const wchar_t*, DWORD*) {
+    lab::Workers::settle(0);
     sched_param priority{};
     priority.sched_priority = 60;
     const bool realtime = pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority) == 0;

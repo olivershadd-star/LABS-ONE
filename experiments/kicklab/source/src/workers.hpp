@@ -23,10 +23,15 @@ public:
     // done. One caller at a time. Nothing is allocated.
     void run(int count, void (*job)(void*, int), void* context);
     static int available(); // helpers that this computer can use
+    // Linux with cores set apart for audio (isolcpus): the kernel never moves a
+    // thread there by itself. Place 0 is the audio thread, then the helpers.
+    static void settle(int place);
+    // "1-3" or "1,3": the cores of a list as the kernel writes it.
+    static std::vector<int> coreList(const char* text);
 
 private:
     class Signal;
-    void loop();
+    void loop(int index);
     bool work();
     std::unique_ptr<Signal> wake, finished;
     std::vector<std::thread> helpers;
