@@ -216,6 +216,25 @@ public:
             values[size_t(index)] = start[size_t(index)] = defaults.parameters[size_t(index)];
         values[size_t(count)] = start[size_t(count)] = 1.;
         values[size_t(count) + 1] = start[size_t(count) + 1] = .5;
+        // In a chain an effect must be heard as soon as it is chosen, and not twice as loud.
+        struct Start {
+            const char* id;
+            int parameter; // -1: decibels of NIVEAU
+            double value;
+        };
+        static constexpr Start starts[] = {
+            {"kick.BiquadOneHalf", 1, .7}, {"kick.BiquadOneHalf", 2, .4}, {"kick.Swell", 0, .1},
+            {"kick.ZRegion2", 1, .25},     {"kick.XRegion", 1, .25},      {"kick.ElectroHat", 3, 1.},
+            {"kick.Cabs", 5, 1.},          {"kick.uLawDecode", -1, 12.},  {"kick.uLawEncode", -1, -11.},
+            {"kick.ZLowpass2", -1, -8.},   {"kick.MackEQ", -1, -6.},      {"kick.ToneSlant", -1, -4.},
+            {"kick.FathomFive", -1, -6.},  {"kick.BigAmp", -1, -10.},     {"kick.GrindAmp", -1, -7.},
+            {"kick.LeadAmp", -1, -7.},     {"kick.Fracture", -1, -5.},    {"kick.StereoEnsemble", -1, -4.},
+            {"kick.ZNotch2", -1, -4.}};
+        for (const auto& one : starts)
+            if (description().id == one.id) {
+                const int index = one.parameter < 0 ? count + 1 : one.parameter;
+                values[size_t(index)] = start[size_t(index)] = one.parameter < 0 ? .5 + one.value / 48. : one.value;
+            }
         for (int index = 0; index < count; ++index)
             host->setParameter(index, float(values[size_t(index)]));
         for (int first = 0; first < parameters(); first += PageKnobs) {
@@ -893,8 +912,16 @@ std::shared_ptr<Device> Catalogue::make(const std::string& id, std::string& erro
             library->api = api;
         }
         for (int product = 0; product < library->api->products(); ++product)
-            if (id == library->api->product(product)->id)
-                return std::make_shared<CartridgeDevice>(*entry, library, product);
+            if (id == library->api->product(product)->id) {
+                auto device = std::make_shared<CartridgeDevice>(*entry, library, product);
+                // A loud effect starts with its own output knob lower: -24 to +12 dB.
+                if (const double decibels = entry->instrument ? 0. : trim(id, 0); decibels != 0.)
+                    for (const auto& page : device->pages())
+                        for (int knob = 0; knob < PageKnobs; ++knob)
+                            if (page.labels[size_t(knob)] == "SORTIE" && page.parameters[size_t(knob)] >= 0)
+                                device->set(page.parameters[size_t(knob)], std::clamp((decibels + 24.) / 36., 0., 1.));
+                return device;
+            }
         error = "Machine absente de sa cartouche : " + entry->name;
     } catch (const std::exception& problem) {
         error = "Cartouche non chargée : " + std::string(problem.what());
