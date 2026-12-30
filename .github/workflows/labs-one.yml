@@ -98,6 +98,16 @@ jobs:
           Copy-Item "$source/vendor/modular/THIRD_PARTY_NOTICES.md" "$package/Licences/Modular.md"
           Copy-Item "$source/vendor/modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
           Copy-Item "$source/vendor/AudIO/airwindows/LICENSE" "$package/Licences/Airwindows-MIT.txt"
+      - name: Open the package as the user does
+        shell: pwsh
+        run: |
+          Copy-Item dist/LABS-ONE-Windows-x64 essai -Recurse
+          & experiments/kicklab/source/tests/fenetre-windows.ps1 "$pwd/essai/LabsOne.exe" "$pwd/photos"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: photos-windows
+          path: photos/
       - uses: actions/upload-artifact@v4
         with:
           name: LABS-ONE-Windows-x64
