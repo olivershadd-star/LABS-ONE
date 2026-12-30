@@ -2205,6 +2205,10 @@ void Facade::loadMachine() {
         say("Recette « " + recipe.name + " » chargée.");
     } else {
         const auto& info = *list[size_t(listAt)];
+        if (info.sounds || info.id == "bbd") { // a cartridge: seconds on Maschine+ the first time
+            say(info.name + " se charge...", 60.);
+            host.showNow();
+        }
         if (added) {
             if (rack.addDeviceTrack(info.id, error, current) < 0) {
                 say(error, 5.);

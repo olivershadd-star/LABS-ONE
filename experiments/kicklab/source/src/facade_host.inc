@@ -68,6 +68,8 @@ public:
                     return false;
                 std::vector<std::string> warnings;
                 std::string error;
+                app.face->say("Ouverture du projet...", 60.);
+                showNow();
                 if (!app.openProjectPath(std::filesystem::u8path(path), warnings, error)) {
                     app.face->say(error, 6.);
                     return false;
@@ -190,6 +192,15 @@ public:
         app.selectPad(pad);
         app.paintSnapshotDirty = true;
         app.openSampleEditor();
+    }
+    void showNow() override {
+#ifdef _WIN32
+        InvalidateRect(app.window, nullptr, FALSE);
+        UpdateWindow(app.window);
+#else
+        if (compat::pages().draw)
+            compat::pages().draw();
+#endif
     }
     std::string leaveName() override { return app.returnsToMaschine() ? "Revenir à Maschine" : "Quitter LABS ONE"; }
     bool confirm(const std::string& question) override {

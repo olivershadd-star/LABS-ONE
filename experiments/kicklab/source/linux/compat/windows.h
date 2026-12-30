@@ -729,6 +729,7 @@ struct Pages {
     std::function<std::string(const FileRequest&)> file;
     std::function<bool(const std::wstring& title, std::wstring& value)> name;
     std::function<void(const std::string&)> location;
+    std::function<void()> draw; // at once, before a long job
 };
 Pages& pages();
 bool takeInvalid();

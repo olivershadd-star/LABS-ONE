@@ -312,6 +312,7 @@ public:
         pages.name = [this](const std::wstring& title, std::wstring& value) {
             return runName(title, value);
         };
+        pages.draw = [this] { render(); };
         pages.location = [this](const std::string& path) {
             app.status = L"Dossier : " + wide(path);
         };

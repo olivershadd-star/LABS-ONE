@@ -59,6 +59,7 @@ public:
     virtual std::string sampleFolder() { return {}; }          // the root of the relative paths of a kit
     virtual void sampling(int /*track*/, int /*pad*/) {}       // records and cuts a sample
     virtual std::vector<HostSetting> settings(int /*tab*/) { return {}; }
+    virtual void showNow() {} // draws at once, before a long job
     virtual std::string leaveName() { return "Quitter LABS ONE"; }
     virtual bool confirm(const std::string&) { return true; }
     virtual bool askName(const std::string&, std::string&) { return false; }
