@@ -115,5 +115,11 @@ if(MSVC)
 endif()
 add_test(NAME Rack COMMAND LabsOne-Rack-Test "${CMAKE_CURRENT_BINARY_DIR}/rack-output"
     "${CMAKE_CURRENT_SOURCE_DIR}/demo-kit" "${CMAKE_CURRENT_SOURCE_DIR}/../../../demo/ancien-format/LABS-ONE-0.9.kicklab")
+add_executable(LabsOne-Device-Test EXCLUDE_FROM_ALL tests/device_test.cpp) # needs the cartridges
+target_link_libraries(LabsOne-Device-Test PRIVATE kicklab_engine)
+if(MSVC)
+    target_compile_options(LabsOne-Device-Test PRIVATE /utf-8)
+    target_link_options(LabsOne-Device-Test PRIVATE /STACK:67108864)
+endif()
 add_executable(LabsOne-Make-Demo EXCLUDE_FROM_ALL tests/make_demo.cpp)
 target_link_libraries(LabsOne-Make-Demo PRIVATE kicklab_engine)

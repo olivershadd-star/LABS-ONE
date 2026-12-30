@@ -842,6 +842,9 @@ std::vector<const DeviceInfo*> Catalogue::effects(const std::string& shelf) cons
     return result;
 }
 std::shared_ptr<Device> Catalogue::make(const std::string& id, std::string& error) {
+    // A freeze makes its own copies, on its own thread.
+    static std::mutex making;
+    std::lock_guard<std::mutex> lock(making);
     try {
         if (id == LightModularId)
             return makeSynthDevice(makeSynth(0));
