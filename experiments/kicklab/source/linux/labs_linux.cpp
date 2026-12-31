@@ -330,21 +330,49 @@ public:
         return !framebuffers.empty();
     }
     // The driver of Maschine+ gives one framebuffer per display, or one for both.
-    static std::string maschineFramebuffers() {
-        std::string left, right, both;
+    // Their names are not relied upon: the size tells which of the two it is, and
+    // two displays go from left to right. One display alone is only taken at the end.
+    static std::string maschineFramebuffers(bool last) {
+        struct Display {
+            bool right = false;
+            int number = 0, columns = 0;
+            std::string device, name;
+        };
+        std::vector<Display> found;
         std::error_code ec;
         for (const auto& entry : fs::directory_iterator("/sys/class/graphics", ec)) {
-            std::string name;
-            std::ifstream(entry.path() / "name") >> name;
-            const auto device = "/dev/" + entry.path().filename().string();
-            if (name == "ni_mh1071_dsp_l")
-                left = device;
-            else if (name == "ni_mh1071_dsp_r")
-                right = device;
-            else if (name == "ni_mh1071_displ")
-                both = device;
+            const auto file = entry.path().filename().string();
+            Display one;
+            std::ifstream(entry.path() / "name") >> one.name;
+            if (one.name.rfind("ni_mh1071", 0) != 0 || file.rfind("fb", 0) != 0)
+                continue;
+            one.device = "/dev/" + file;
+            one.number = std::atoi(file.c_str() + 2);
+            one.right = one.name == "ni_mh1071_dsp_r";
+            Framebuffer look;
+            if (!look.open(one.device))
+                continue;
+            one.columns = look.columns();
+            found.push_back(one);
         }
-        return !left.empty() && !right.empty() ? left + "," + right : both;
+        std::sort(found.begin(), found.end(), [](const Display& a, const Display& b) {
+            return a.right != b.right ? b.right : a.number < b.number;
+        });
+        std::string result;
+        for (const auto& one : found)
+            if (one.columns >= 960)
+                result = one.device;
+        if (result.empty() && found.size() >= 2)
+            result = found[0].device + "," + found[1].device;
+        if (result.empty() && last && !found.empty())
+            result = found[0].device;
+        if (!result.empty() || last)
+            for (const auto& one : found)
+                std::printf("LABS ONE : écran %s, %s, %d colonnes\n", one.device.c_str(), one.name.c_str(), one.columns);
+        if (!result.empty())
+            std::printf("LABS ONE : écrans utilisés : %s\n", result.c_str());
+        std::fflush(stdout);
+        return result;
     }
 
     void step(int milliseconds) {
@@ -426,8 +454,8 @@ public:
         for (int display = 0; display < 2; ++display) {
             auto* dc = compat::createDc(screens[size_t(display)]);
             app.fill(dc, {0, 0, ScreenWidth, ScreenHeight}, app.themeBackground);
-            if (page.open && page.display == display)
-                paintPage(dc);
+            if (page.open)
+                display ? paintPageButtons(dc) : paintPage(dc);
             else if (app.facadeShown()) {
                 compat::setMinimumTextSize(dc, 0);
                 App::FacadeCanvas canvas(app, dc, 0, 0, 1.);
@@ -536,11 +564,25 @@ private:
         RestoreDC(dc, saved);
     }
     static Box softBox(int soft) { return {2 + soft * 120, 1, 116, SoftHeight - 2}; }
-    void paintPage(HDC dc) {
+    // As on Maschine, the answers are under Buttons 5 to 8: the third, the second,
+    // CANCEL on Button 7 and ENTER on Button 8.
+    static int pageAnswer(int button) {
+        static constexpr int answers[] = {2, 1, 0, 3};
+        return button < 4 ? -1 : answers[button - 4];
+    }
+    std::wstring pageLabel(int button) const {
+        const int which = pageAnswer(button);
+        return which < 0 ? L"" : page.soft[size_t(which)];
+    }
+    void paintPageButtons(HDC dc) {
         compat::setMinimumTextSize(dc, 0);
         for (int i = 0; i < 4; ++i)
-            if (!page.soft[size_t(i)].empty())
-                app.button(dc, softBox(i), page.soft[size_t(i)]);
+            if (const auto label = pageLabel(4 + i); !label.empty())
+                app.button(dc, softBox(i), label);
+        app.fill(dc, {10, 52, 460, 1}, line);
+    }
+    void paintPage(HDC dc) {
+        compat::setMinimumTextSize(dc, 0);
         app.text(dc, {10, 27, 460, 24}, page.title, 15, accent, FW_SEMIBOLD);
         app.fill(dc, {10, 52, 460, 1}, line);
         if (!page.message.empty())
@@ -748,8 +790,8 @@ private:
         for (int display = 0; display < 2; ++display)
             for (int soft = 0; soft < 4; ++soft) {
                 const auto target = Target(int(Target::Soft1) + display * 4 + soft);
-                const bool paged = page.open && page.display == display;
-                const auto label = paged ? page.soft[size_t(soft)] : app.surfaceSoftLabel(display, soft, snapshot);
+                const bool paged = page.open;
+                const auto label = paged ? pageLabel(display * 4 + soft) : app.surfaceSoftLabel(display, soft, snapshot);
                 light(target, label.empty() ? 0 : led(White, !paged && app.surfaceSoftLit(display, soft) ? Bright : Dim));
             }
         // A to H are the blocks of the track. With SHIFT they are the tracks.
@@ -830,7 +872,6 @@ private:
     void openPage(const std::wstring& title, std::array<std::wstring, 4> soft) {
         page = {};
         page.open = true;
-        page.display = app.surface.focusedDisplay;
         page.title = title;
         page.soft = std::move(soft);
     }
@@ -902,7 +943,6 @@ private:
             move(c.value);
             return None;
         }
-        const int soft = page.display * 4 + int(Target::Soft1);
         switch (static_cast<Target>(c.index)) {
             case Target::Up:
                 move(-1);
@@ -925,15 +965,11 @@ private:
             default:
                 break;
         }
-        if (c.index == soft)
-            return Cancel;
-        if (c.index == soft + 1)
-            return Soft2;
-        if (c.index == soft + 2)
-            return Soft3;
-        if (c.index == soft + 3)
-            return Accept;
-        return None;
+        const int button = c.index - int(Target::Soft1);
+        if (button < 0 || button > 7 || pageLabel(button).empty())
+            return None;
+        static constexpr Answer answers[] = {Cancel, Soft2, Soft3, Accept};
+        return answers[pageAnswer(button)];
     }
     struct Closer {
         Page& page;
@@ -1018,7 +1054,7 @@ private:
         static const std::wstring letters =
             L" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_().éèàç";
         Closer closer(page);
-        openPage(title, {L"ANNULER", L"EFFACER", L"INSÉRER", L"OK"});
+        openPage(title, {L"ANNULER", L"EFFACER", L"ESPACE", L"OK"});
         page.editing = true;
         page.edited = value;
         page.cursor = int(value.size());
@@ -1286,7 +1322,7 @@ static int run(int argc, char** argv) {
         if (maschine && framebuffer.empty()) {
             // The displays appear a moment after their driver is loaded.
             for (int i = 0; i < 40 && !interrupted; ++i) {
-                framebuffer = Machine::maschineFramebuffers();
+                framebuffer = Machine::maschineFramebuffers(i == 39);
                 if (!framebuffer.empty())
                     break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));

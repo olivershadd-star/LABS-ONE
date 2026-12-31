@@ -403,7 +403,11 @@ std::string Facade::stopName(const Stop& item) const {
     return item.kind == Stop::Empty ? "Place libre" : item.name;
 }
 void Facade::moveStop(int way) {
-    if (base() != View::Plug && base() != View::Channel)
+    if (base() == View::Channel) {
+        moveProperty(way);
+        return;
+    }
+    if (base() != View::Plug)
         open(View::Plug);
     const int count = int(stops().size());
     stop = std::clamp(stop + way, 0, count - 1);
@@ -1133,7 +1137,6 @@ void Facade::push() {
         open(sounds ? View::Browser : View::Machine);
         break;
     }
-    case View::Channel: open(View::Plug); break;
     default: break;
     }
 }
@@ -1203,7 +1206,7 @@ void Facade::arrow(Button way) {
     case View::Machine:
         if (vertical)
             tryMachine(-vertical);
-        else if (depth != PadLevel && stopHere().slot >= 0)
+        else if (typeHere() == FileType::Effects)
             turnPage(way == Button::Right ? 1 : -1);
         else
             tryMachine(way == Button::Right ? 1 : -1);
@@ -1214,6 +1217,7 @@ void Facade::arrow(Button way) {
         else
             turnPage(way == Button::Right ? 1 : -1);
         return;
+    case View::Channel:
     case View::Plug:
         if (vertical) {
             turnPage(-vertical);
@@ -1248,8 +1252,19 @@ void Facade::arrow(Button way) {
 }
 void Facade::turnPage(int way) {
     switch (mode) {
-    case View::Machine: shelfAt += way; listAt = 0; tryMachine(0); return;
+    case View::Machine:
+        if (typeHere() == FileType::Effects) {
+            shelfAt += way;
+            listAt = 0;
+            tryMachine(0);
+        }
+        return;
+    case View::Channel:
+        propertyPage = std::clamp(propertyPage + way, 0, int(propertyHere().pages.size()) - 1);
+        return;
     case View::Browser:
+        if (fileType == FileType::Projects)
+            return;
         if (soundList.sounds.empty()) {
             placesShown = host.places();
             if (!placesShown.empty()) {
@@ -1333,20 +1348,22 @@ void Facade::home() {
         depth = TrackLevel, stop = page = 0;
     open(homeView);
 }
-// A page is left by its own button.
-void Facade::toggle(View next) {
-    if (base() == next && holder == Button::Count)
-        home();
-    else
-        open(next);
-}
 void Facade::leave(View next) {
-    if (base() == View::Machine && next != View::Machine)
+    if (base() == View::Machine && next != View::Machine) {
         cancelTrial();
+        cancelPadTrial();
+    }
     if (base() == View::Sampling && next != View::Sampling && used(current))
         engine().stopPreview();
 }
+// As on Maschine, the button of a page always leads to it: pressed again, the page stays.
 void Facade::open(View next) {
+    encoderRole = Button::Count;
+    roleTrack = -1;
+    if (base() == next) {
+        unhold();
+        return;
+    }
     leave(next);
     if (holder != Button::Count)
         unhold();
@@ -1377,7 +1394,9 @@ void Facade::open(View next) {
         soundList = {};
         soundBefore.clear();
         const auto item = stopHere();
-        if (depth != MasterLevel && item.device && item.device->sounds()) {
+        if (fileType == FileType::Projects) {
+            projectsShown = host.projects();
+        } else if (fileType == FileType::Sounds && depth != MasterLevel && item.device && item.device->sounds()) {
             soundBefore = item.device->save();
             soundBeforeNumber = item.device->currentSound;
             familyAt = 0;
@@ -1443,6 +1462,13 @@ void Facade::choose(int track) {
     }
     if (base() == View::Machine || base() == View::Browser)
         (holder == Button::Count ? mode : below) = View::Plug;
+    // The pages of the pads keep their pad mode.
+    if (used(track) && (base() == View::Step || base() == View::Keys || base() == View::Chords)) {
+        pads = base() == View::Step ? PadMode::Step : base() == View::Keys ? PadMode::Keys : PadMode::Chords;
+        memory[size_t(track)].pads = pads;
+        if (pads != PadMode::Step)
+            useLane();
+    }
     if (used(track) && (repeatLock || holds(Button::NoteRepeat)))
         engine().setNoteRepeat(true, melodic());
     host.trackChosen(track);
@@ -1500,7 +1526,11 @@ void Facade::letter(int track) {
         return;
     }
     const View kept = base();
+    const auto type = kept == View::Machine ? typeHere() : fileType;
+    const bool chosen = used(current); // the list of an empty letter opens by itself
     choose(track);
+    if (used(track) && chosen && holder == Button::Count && (kept == View::Machine || kept == View::Browser))
+        openType(type);
     if (!used(track)) {
         depth = TrackLevel;
         stop = page = 0;
@@ -1623,6 +1653,8 @@ void Facade::tryMachine(int way) {
                 slot = free;
         if (slot < 0)
             return;
+        if (padTrial.track < 0)
+            padTrial = {current, chosenPad, slot, edit.inserts[size_t(slot)]};
         for (const auto& effect : insertEffectCatalog())
             if (info->name == effect.name) {
                 engine().setInsertEffect(chosenPad, slot, effect.effect);
@@ -1662,6 +1694,17 @@ void Facade::tryMachine(int way) {
         }
     page = 0;
 }
+void Facade::cancelPadTrial() {
+    if (padTrial.track < 0)
+        return;
+    const auto old = std::exchange(padTrial, {});
+    auto& kit = rack.engine(old.track);
+    kit.setInsertEffect(old.pad, old.slot, old.before.effect);
+    for (int index = 0; index < insertParameterCount(old.before.effect); ++index)
+        kit.setInsertParameter(old.pad, old.slot, index, old.before.parameters[size_t(index)]);
+    kit.setInsertBypass(old.pad, old.slot, old.before.bypass);
+    stale = true;
+}
 void Facade::cancelTrial() {
     if (trial.track < 0)
         return;
@@ -1685,6 +1728,7 @@ void Facade::loadMachine() {
         }
         if (item.kind == Stop::Empty)
             tryMachine(0);
+        padTrial = {}; // it stays
         open(View::Plug);
         return;
     }
@@ -1749,6 +1793,106 @@ void Facade::loadMachine() {
     mode = View::Plug;
     read(true);
     host.trackChosen(current);
+}
+// The file types of BROWSER -------------------------------------------------------------------------
+const char* Facade::typeName(FileType type) {
+    static const char* const names[] = {"PROJETS", "KITS", "SONS", "INSTRUMENTS", "EFFETS", "SAMPLES"};
+    return names[int(type)];
+}
+// Only those that this letter can take.
+std::vector<Facade::FileType> Facade::fileTypes() {
+    std::vector<FileType> all{FileType::Projects};
+    const bool open = used(current) && !frozen(), audio = tracks[size_t(current)].loop.on;
+    const auto instrument = open ? rack.device(current, -1) : nullptr;
+    if (open && isKick(current))
+        all.push_back(FileType::Kits);
+    if (instrument && instrument->sounds())
+        all.push_back(FileType::Sounds);
+    if (!frozen() && !audio)
+        all.push_back(FileType::Instruments);
+    if (open)
+        all.push_back(FileType::Effects);
+    if (takesSamples())
+        all.push_back(FileType::Samples);
+    return all;
+}
+Facade::FileType Facade::typeHere() {
+    if (base() != View::Machine)
+        return fileType;
+    return depth != PadLevel && stopHere().slot < 0 ? FileType::Instruments : FileType::Effects;
+}
+void Facade::openPlace(const std::string& name) {
+    placesShown = host.places();
+    placeAt = 0;
+    for (size_t index = 0; index < placesShown.size(); ++index)
+        if (placesShown[index].name == name)
+            placeAt = int(index);
+    folder = placesShown.empty() ? "" : placesShown[size_t(placeAt)].path;
+}
+void Facade::openType(FileType type) {
+    const auto all = fileTypes();
+    if (std::find(all.begin(), all.end(), type) == all.end())
+        type = isKick(current) || takesSamples() ? FileType::Samples : all.size() > 1 ? all[1] : all[0];
+    leave(View::Plug); // what was only tried goes away
+    unhold();
+    mode = View::Plug;
+    if (depth == MasterLevel)
+        depth = TrackLevel, stop = page = 0;
+    if (type == FileType::Instruments) {
+        depth = TrackLevel;
+        stop = page = 0;
+        open(View::Machine);
+        return;
+    }
+    if (type == FileType::Effects) {
+        const auto item = stopHere();
+        if (item.kind == Stop::Insert || item.kind == Stop::Empty || (item.kind == Stop::Section && item.slot >= 0))
+            open(View::Machine);
+        else
+            insertHere();
+        return;
+    }
+    const bool another = type != fileType;
+    fileType = type;
+    if (type == FileType::Sounds) {
+        depth = TrackLevel;
+        if (stopHere().slot >= 0)
+            stop = page = 0;
+    } else if (another && type != FileType::Projects)
+        openPlace(type == FileType::Kits ? "Kits" : "Bibliothèque");
+    open(View::Browser);
+}
+void Facade::turnType(int way) {
+    const auto all = fileTypes();
+    const auto found = std::find(all.begin(), all.end(), typeHere());
+    const int at = found == all.end() ? 0 : int(found - all.begin());
+    const int next = std::clamp(at + way, 0, int(all.size()) - 1);
+    if (next != at)
+        openType(all[size_t(next)]);
+}
+// Buttons 1 and 2 of BROWSER: the type before and the type after.
+void Facade::typeButtons(Screens& screens) {
+    const auto all = fileTypes();
+    const auto found = std::find(all.begin(), all.end(), typeHere());
+    if (found == all.end())
+        return;
+    screens.soft[0] = found == all.begin() ? "" : std::string("‹ ") + typeName(*(found - 1));
+    screens.soft[1] = found + 1 == all.end() ? "" : std::string(typeName(*(found + 1))) + " ›";
+}
+// PERFORM: the effects of the pad, or of the letter.
+void Facade::openEffects() {
+    if (depth == MasterLevel)
+        depth = TrackLevel, stop = page = 0;
+    open(View::Plug);
+    const auto all = stops();
+    for (size_t index = 0; index < all.size(); ++index) {
+        const auto& one = all[index];
+        if (one.kind == Stop::Insert || one.kind == Stop::Empty || (one.kind == Stop::Section && one.slot >= 0)) {
+            stop = int(index);
+            page = 0;
+            return;
+        }
+    }
 }
 void Facade::insertHere() {
     const auto all = stops();
@@ -1838,6 +1982,7 @@ void Facade::readSounds() {
 }
 void Facade::readFiles() {
     files.clear();
+    const bool kits = fileType == FileType::Kits;
     std::error_code problem;
     for (fs::directory_iterator it(fs::u8path(folder), fs::directory_options::skip_permission_denied, problem), end;
          !problem && it != end; it.increment(problem)) {
@@ -1850,7 +1995,7 @@ void Facade::readFiles() {
             continue;
         }
         const auto extension = lower(it->path().extension().u8string());
-        if (extension == ".wav" || extension == ".aif" || extension == ".aiff" || (extension == ".kickkit" && isKick(current)))
+        if (kits ? extension == ".kickkit" : extension == ".wav" || extension == ".aif" || extension == ".aiff")
             files.push_back({name, it->path().u8string(), false});
         if (files.size() > 5000)
             break;
@@ -1862,6 +2007,10 @@ void Facade::readFiles() {
 }
 void Facade::tryEntry(int way) {
     std::string error;
+    if (fileType == FileType::Projects) {
+        projectAt = std::clamp(projectAt + way, 0, std::max(0, int(projectsShown.size()) - 1));
+        return;
+    }
     if (!soundList.sounds.empty()) {
         if (soundList.visible.empty())
             return;
@@ -1882,6 +2031,11 @@ void Facade::tryEntry(int way) {
 }
 void Facade::loadEntry() {
     std::string error;
+    if (fileType == FileType::Projects) {
+        if (projectAt < int(projectsShown.size()))
+            host.fileJob(FacadeHost::OpenProject, projectsShown[size_t(projectAt)].path);
+        return;
+    }
     if (!soundList.sounds.empty()) {
         if (soundList.visible.empty())
             return;

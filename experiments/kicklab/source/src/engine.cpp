@@ -3278,12 +3278,12 @@ bool Engine::assignTrackProgram(int track, int program, int sourcePad) {
     destination.sourcePad = program < 0 ? track : sourcePad;
     return true;
 }
-void Engine::setTrackSend(int track, int bus, double level) {
-    if (track < 0 || track >= Pads || bus < 0 || bus >= SendBuses || !std::isfinite(level))
+void Engine::setTrackSend(int track, int bus, double level, int sequence) {
+    if (sequence >= Sequences || track < 0 || track >= Pads || bus < 0 || bus >= SendBuses || !std::isfinite(level))
         return;
     std::lock_guard<std::mutex> lock(impl->mutex);
     auto& state = impl->state;
-    state.sequences[state.sequence].tracks[track].sends[bus] = std::clamp(level, 0., 1.);
+    state.sequences[sequence < 0 ? state.sequence : sequence].tracks[track].sends[bus] = std::clamp(level, 0., 1.);
 }
 void Engine::setReturnLevel(int bus, double level) {
     if (bus < 0 || bus >= SendBuses || !std::isfinite(level))

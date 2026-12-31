@@ -45,6 +45,7 @@ public:
         OpenProject,
         SaveProject,
         SaveProjectAs,
+        SaveKit,
         ExportSong,
         ExportScene,
         ExportTracks,
@@ -324,6 +325,35 @@ private:
         int sound = -1;
         bool wasEmpty = true;
     } trial;
+    struct PadTrial { // the same for an effect of a pad
+        int track = -1, pad = -1, slot = -1;
+        InsertState before;
+    } padTrial;
+    void cancelPadTrial();
+    // The file types of BROWSER, in the order of Maschine.
+    enum class FileType { Projects, Kits, Sounds, Instruments, Effects, Samples };
+    FileType fileType = FileType::Samples;
+    static const char* typeName(FileType type);
+    std::vector<FileType> fileTypes();
+    FileType typeHere();
+    void openType(FileType type);
+    void turnType(int way);
+    void typeButtons(Screens& screens);
+    void openPlace(const std::string& name);
+    // CHANNEL: the sets of properties of Maschine, and their pages.
+    struct PropertySet {
+        std::string name;
+        std::vector<std::string> pages;
+    };
+    int property = 0, propertyPage = 0;
+    std::vector<PropertySet> propertySets();
+    PropertySet propertyHere();
+    void moveProperty(int way);
+    Knobs propertyKnobs(const std::string& name, int which);
+    Knobs outputKnobs();
+    Knobs sendKnobs(int which);
+    Knob swingKnob(bool all);
+    void openEffects();
     std::string soundBefore; // of the browser
     int soundBeforeNumber = -1;
     struct SoundList {
@@ -435,7 +465,6 @@ private:
     // Actions -------------------------------------------------------------------------
     // One page underneath, at most one held page over it: there is always one way back.
     void open(View next);
-    void toggle(View next);
     void leave(View next);
     void home();
     void hold(Button target);

@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><title>Maschine+ fermée</title>
+<style>
+body{margin:0;background:#2b2623;font:600 11px "DejaVu Sans",Arial,sans-serif;color:#eee;user-select:none}
+#m{position:relative;width:1300px;height:1130px;background:#4a453f;border-radius:14px}
+.z{position:absolute;background:#08090b;border-radius:3px}
+.b{position:absolute;border-radius:3px;cursor:pointer;line-height:13px;padding:5px 0 0 8px;box-sizing:border-box;color:#777}
+.b small{display:block;font-weight:400}
+.s{background:#444;border-radius:4px}
+.p{border-radius:5px;padding:6px 8px;background:#555;color:#222;font-weight:400}
+canvas{position:absolute;background:#111}
+.k{position:absolute;width:62px;height:62px;border-radius:50%;background:radial-gradient(#444 30%,#111 34%);cursor:ns-resize}
+.d{position:absolute;color:#ccc;font-weight:400}
+</style><div id="m"></div>
+<script>
+const m=document.getElementById('m');
+const el=(c,x,y,w,h,t='')=>{const e=document.createElement('div');e.className=c;Object.assign(e.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});e.innerHTML=t;m.append(e);return e};
+const send=(q)=>fetch('/do?'+new URLSearchParams(q),{method:'POST'});
+const leds={};
+function button(name,sub,number,led,x,y,w,h,cls=''){
+  const e=el('b '+cls,x,y,w,h,name+(sub?`<small>${sub}</small>`:''));
+  e.dataset.n=name;e.title=name;if(led>=0)leds[led]=e;
+  e.onmousedown=()=>send({button:number,down:1});e.onmouseup=()=>send({button:number,down:0});return e}
+el('z',22,40,222,322);
+[['CHANNEL','MIDI',56],['PLUG-IN','Instance',53],['IDEAS','Song',57],['MIXER','',52],['BROWSER','+Plug-In',58],['SAMPLING','',51],
+ ['◄','',59],['►','',50],['FILE','Save',60],['SETTINGS','',49],['AUTO','',61],['MACRO','Set',48]]
+ .forEach(([n,s,k],i)=>button(n,s,k,i,26+i%2*108,44+(i>>1)*53,104,49));
+el('z',256,20,960,330);
+[64,65,66,67,68,69,70,7].forEach((k,i)=>{const e=button('S'+(i+1),'',k,12+i,300+i*108+(i>3?6:0),30,96,30,'s');e.style.color='transparent'});
+const screens=[0,1].map(i=>{const c=document.createElement('canvas');c.width=480;c.height=272;Object.assign(c.style,{left:(276+i*468)+'px',top:'72px',width:'450px',height:'255px'});m.append(c);return c});
+for(let i=0;i<8;i++){const e=el('k',317+i*108+(i>3?6:0),362,62,62);e.dataset.knob=i;
+  e.onmouseenter=()=>send({touch:i,down:1});e.onmouseleave=()=>send({touch:i,down:0});
+  e.onwheel=v=>{v.preventDefault();send({knob:i,by:v.deltaY<0?20:-20})}}
+// 4-D encoder
+el('z',44,445,150,150).style.borderRadius='50%';
+const enc=button('4D','',0,-1,84,485,70,70);enc.style.background='#1d1d1f';enc.style.borderRadius='50%';
+enc.onwheel=v=>{v.preventDefault();send({turn:v.deltaY<0?1:-1})};
+button('▲','',2,58,105,450,30,28);button('◀','',5,59,50,508,28,28);button('▶','',3,60,162,508,28,28);button('▼','',4,61,105,562,30,28);
+el('z',230,440,206,146);
+[['VOLUME','[Velocity]',17,20],['NOTE REPEAT','Arp',20,22],['SWING','[Position]',18,21],['','',-1,-1],['TEMPO','[Tune]',19,23],['LOCK','Ext Lock',21,24]]
+ .forEach(([n,s,k,l],i)=>k<0||button(n,s,k,l,233+i%2*102,443+(i>>1)*47,98,44));
+el('z',22,612,414,132);
+[['PITCH','',38],['MOD','',39],['PERFORM','FX Select',40],['NOTES','',16]].forEach(([n,s,k],i)=>button(n,s,k,25+i,25+i*103,615,98,44));
+const strip=el('b',28,668,402,66);strip.dataset.n='STRIP';strip.style.background='#101114';
+const dots=[...Array(25)].map((_,i)=>leds[62+i]=el('d',34+i*16,672,8,6));
+strip.onmousedown=e=>send({strip:Math.round(1+(e.offsetX/402)*1022)});strip.onmouseup=()=>send({strip:0});
+'ABCDEFGH'.split('').forEach((n,i)=>button(n,'',8+i,29+i,22+i%4*104,770+(i>>2)*72,100,66,'s'));
+el('z',22,930,414,128);
+[['RESTART','Loop',41],['ERASE','Replace',42],['TAP','Metro',43],['FOLLOW','Grid',44],['PLAY','',45],['REC','Count-In',46],['STOP','',47],['SHIFT','',6]]
+ .forEach(([n,s,k],i)=>button(n,s,k,37+i,25+i%4*103,933+(i>>2)*62,98,58));
+el('z',490,440,730,620);
+[['FIXED VEL','16 Vel',28,45],['SCENE','Section',29,50],['PATTERN','Clip',30,51],['EVENTS','',31,52],['VARIATION','',33,53],['DUPLICATE','Double',34,54],['SELECT','',35,55],['SOLO','',36,56],['MUTE','Choke',37,57]]
+ .forEach(([n,s,k,l],i)=>button(n,s,k,l,494,446+i*68,100,60));
+[['PAD MODE',24],['KEYBOARD',25],['CHORDS',26],['STEP',27]].forEach(([n,k],i)=>button(n,'',k,46+i,614+i*150,446,140,30));
+const printed=['Undo','Redo','Step Undo','Step Redo','Quantize','Quantize 50%','Nudge &lt;','Nudge &gt;','Clear','Clear Auto','Copy','Paste','Semitone -','Semitone +','Octave -','Octave +'];
+for(let id=0;id<16;id++){const n=(3-(id>>2))*4+id%4+1;const e=el('b p',614+id%4*150,486+(id>>2)*142,142,134,n+' '+printed[n-1]);
+  e.dataset.n='P'+n;leds[87+id]=e;e.onmousedown=()=>send({pad:id,down:1});e.onmouseup=()=>send({pad:id,down:0})}
+const palette={1:[255,32,32],2:[255,122,16],3:[255,160,64],4:[255,192,32],5:[255,240,32],6:[160,255,32],7:[32,255,64],8:[64,255,160],9:[32,255,255],10:[32,192,255],11:[32,96,255],12:[128,96,255],13:[160,64,255],14:[192,32,255],15:[255,32,255],16:[255,32,144],31:[255,255,255]};
+let frame=0;
+async function look(){
+  for(let i=0;i<2;i++){const d=new Uint8Array(await(await fetch('/screen'+i)).arrayBuffer());const c=screens[i].getContext('2d'),im=c.createImageData(480,272);
+    for(let p=0;p<480*272*4;p+=4){im.data[p]=d[p+2];im.data[p+1]=d[p+1];im.data[p+2]=d[p];im.data[p+3]=255}c.putImageData(im,0,0)}
+  const l=await(await fetch('/leds')).json();
+  l.forEach((v,i)=>{const e=leds[i];if(!e)return;const c=palette[v>>2]||[60,60,64],bright=(v&3)>1,s=v?(bright?1:.42):.16,rgb=`rgb(${c.map(x=>Math.round(x*s))})`;
+    if(e.classList.contains('s')||e.classList.contains('p')||e.className=='d')e.style.background=v?rgb:'#38383a';
+    else {e.style.color=v?rgb:'#444'}});
+  document.title='image '+(++frame);setTimeout(look,60)}
+look();
+</script>

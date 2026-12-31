@@ -290,14 +290,14 @@ Facade::Screens Facade::plug() {
                   module ? (item.on ? "COUPER" : "REMETTRE") : "", module ? "RETIRER" : ""};
     } else {
         const auto all = stops();
-        const bool sounds = item.device && item.device->sounds();
+        const auto label = [](const Stop& one) { return cut(one.kind == Stop::Empty ? "VIDE" : one.name, 12); };
         s.soft = {"MASTER",
                   "PISTE",
                   pad ? "PAD" : "",
                   "",
-                  stop > 0 ? "‹" : "",
-                  stop + 1 < int(all.size()) ? cut(all[size_t(stop) + 1].kind == Stop::Empty ? "+" : all[size_t(stop) + 1].name, 12) + " ›" : "",
-                  depth == MasterLevel ? "" : item.kind == Stop::Empty ? (used(current) ? "EFFETS" : "MACHINES") : sounds || isKick(current) || item.kind == Stop::Sample ? "SONS" : "",
+                  stop > 0 ? "‹ " + label(all[size_t(stop) - 1]) : "",
+                  stop + 1 < int(all.size()) ? label(all[size_t(stop) + 1]) + " ›" : "",
+                  "",
                   ""};
         s.lit = 1u << depth;
     }
@@ -341,11 +341,14 @@ Facade::Screens Facade::machine() {
     s.panels[1] = list(rows, listAt);
     if (instrument) {
         s.soft = {"", "", "", "", "‹", "›", "ANNULER", "CHARGER"};
+        typeButtons(s);
         s.panels[0].type = Panel::Words;
         const auto all = machineList();
         if (listAt < int(all.size()))
             s.panels[0].text = all[size_t(listAt)]->name + "\n" + all[size_t(listAt)]->text;
-        s.right = "MACHINES";
+        s.right = "INSTRUMENTS";
+        s.knobs[7] = choice("INSTRUMENT", std::to_string(listAt + 1), listAt / double(std::max<size_t>(1, rows.size())),
+                            [this](int way) { tryMachine(way); });
         s.rightInfo = std::to_string(rows.size());
         s.help = "Tourne l'encodeur, puis CHARGER : la machine va au début de la piste " + letterOf(current) + ".";
     } else {
@@ -354,69 +357,187 @@ Facade::Screens Facade::machine() {
             shelves.push_back({family, ""});
         const int count = std::max(1, int(shelves.size()));
         shelfAt = (shelfAt % count + count) % count;
-        s.soft = {"‹ GENRE", "GENRE ›", "", "", "‹", "›", "ANNULER", "GARDER"};
+        s.soft = {"", "", "", "", "‹", "›", "ANNULER", "CHARGER"};
+        typeButtons(s);
+        s.knobs[0] = choice("GENRE", shelves.empty() ? "" : cut(shelves[size_t(shelfAt)].left, 14), shelfAt / double(count),
+                            [this](int way) { turnPage(way); });
+        s.knobs[7] = choice("EFFET", std::to_string(listAt + 1), listAt / double(std::max<size_t>(1, rows.size())),
+                            [this](int way) { tryMachine(way); });
         s.right = shelves.empty() ? "EFFETS" : shelves[size_t(shelfAt)].left;
         s.rightInfo = std::to_string(listAt + 1) + " / " + std::to_string(rows.size());
         s.panels[0] = list(shelves, shelfAt);
-        s.help = "À gauche le genre, à droite l'effet. Tu tournes, tu entends, tu gardes. Quitter sans GARDER remet ce qu'il y avait.";
+        s.help = "À gauche le genre, à droite l'effet. Tu tournes, tu entends, tu charges. Quitter sans CHARGER remet ce qu'il y avait.";
     }
     return s;
 }
-Facade::Screens Facade::channel() {
-    Screens s;
-    s.soft = {"MASTER", "PISTE", isKick(current) ? "PAD" : "", "", "", "", "", ""};
-    s.lit = 1u << depth;
-    s.right = "VOIE";
+// CHANNEL: the properties of the master, of a letter or of a pad, one set at a time.
+std::vector<Facade::PropertySet> Facade::propertySets() {
+    if (depth == MasterLevel)
+        return {{"OUTPUT", {"AUDIO"}}, {"GROOVE", {"SWING"}}};
+    if (!used(current))
+        return {{"OUTPUT", {"AUDIO"}}};
+    if (depth != PadLevel || !isKick(current))
+        return {{"OUTPUT", {"AUDIO"}}, {"GROOVE", {"SWING"}}, {"MACRO", {"MACROS"}}};
+    PropertySet output{"OUTPUT", {"AUDIO", "DÉPARTS"}};
+    for (int bus = 0; bus < SendBuses; ++bus)
+        output.pages.push_back("RETOUR " + std::to_string(bus + 1));
+    return {output};
+}
+Facade::PropertySet Facade::propertyHere() {
+    const auto all = propertySets();
+    property = std::clamp(property, 0, int(all.size()) - 1);
+    const auto& here = all[size_t(property)];
+    propertyPage = std::clamp(propertyPage, 0, int(here.pages.size()) - 1);
+    return here;
+}
+void Facade::moveProperty(int way) {
+    property = std::clamp(property + way, 0, int(propertySets().size()) - 1);
+    propertyPage = 0;
+}
+Facade::Knob Facade::swingKnob(bool all) {
+    const int swing = sequence().swing;
+    return choice("SWING", std::to_string(swing) + " %", (swing - 50) / 25., [this, swing, all](int way) {
+        for (int track = 0; track < Tracks; ++track)
+            if (used(track) && (all || track == current))
+                rack.engine(track).setSequenceSwing(std::clamp(swing + way, 50, 75));
+        stale = true;
+        host.changed();
+    });
+}
+Facade::Knobs Facade::outputKnobs() {
+    Knobs knobs;
     if (depth == MasterLevel) {
-        s.knobs = masterKnobs(0);
-        s.right = "GÉNÉRAL";
-    } else if (depth == PadLevel) {
-        s.knobs = padKnobs(0);
-        s.right = "PAD " + std::to_string(chosenPad + 1);
-    } else if (used(current)) {
-        const auto me = tracks[size_t(current)];
-        const int track = current;
-        s.knobs[0] = number("NIVEAU", levelText(me.level), me.level / 1.25, [this, me, track](double turns) {
-            rack.setLevel(track, std::clamp(me.level + turns * 1.25, 0., 1.25));
-            host.changed();
+        knobs[0] = masterKnobs(0)[0];
+        return knobs;
+    }
+    if (depth == PadLevel) {
+        const auto first = padKnobs(0);
+        knobs[0] = first[0];
+        knobs[1] = first[1];
+        const bool mute = shown->edits[size_t(chosenPad)].mute;
+        knobs[2] = choice("MUET", mute ? "Oui" : "Non", mute, [this](int) {
+            editPad([](PadEdit& edit) { edit.mute = !edit.mute; });
         });
-        s.knobs[0].target = {StripTarget, 0};
-        s.knobs[1] = number("PLACE", panText(me.pan), (me.pan + 1.) * .5, [this, me, track](double turns) {
-            rack.setPan(track, std::clamp(me.pan + turns * 2., -1., 1.));
-            host.changed();
-        });
-        s.knobs[1].target = {StripTarget, 1};
-        s.knobs[2] = number("CALAGE DU SON", decimal(me.trim, 1, " dB"), (me.trim + 24.) / 48., [this, me, track](double turns) {
-            rack.setTrim(track, std::clamp(me.trim + turns * 48., -24., 24.));
-            host.changed();
-        });
-        const int swing = sequence().swing;
-        s.knobs[3] = choice("SWING", std::to_string(swing) + " %", (swing - 50) / 25., [this, swing](int way) {
-            engine().setSequenceSwing(std::clamp(swing + way, 50, 75));
+        return knobs;
+    }
+    if (!used(current))
+        return knobs;
+    const auto me = tracks[size_t(current)];
+    const int track = current;
+    knobs[0] = number("NIVEAU", levelText(me.level), me.level / 1.25, [this, me, track](double turns) {
+        rack.setLevel(track, std::clamp(me.level + turns * 1.25, 0., 1.25));
+        host.changed();
+    });
+    knobs[0].target = {StripTarget, 0};
+    knobs[1] = number("PLACE", panText(me.pan), (me.pan + 1.) * .5, [this, me, track](double turns) {
+        rack.setPan(track, std::clamp(me.pan + turns * 2., -1., 1.));
+        host.changed();
+    });
+    knobs[1].target = {StripTarget, 1};
+    knobs[2] = choice("MUET", me.mute ? "Oui" : "Non", me.mute, [this, me, track](int) {
+        rack.setMute(track, !me.mute);
+        host.changed();
+    });
+    knobs[3] = choice("SEUL", me.solo ? "Oui" : "Non", me.solo, [this, me, track](int) {
+        rack.setSolo(track, !me.solo);
+    });
+    knobs[4] = number("CALAGE", decimal(me.trim, 1, " dB"), (me.trim + 24.) / 48., [this, me, track](double turns) {
+        rack.setTrim(track, std::clamp(me.trim + turns * 48., -24., 24.));
+        host.changed();
+    });
+    return knobs;
+}
+// The four sends of a pad of KICK, then the effect behind each of them.
+Facade::Knobs Facade::sendKnobs(int which) {
+    Knobs knobs;
+    if (!which) {
+        const auto& sends = sequence().tracks[size_t(chosenPad)].sends;
+        for (int bus = 0; bus < SendBuses; ++bus) {
+            const double value = sends[size_t(bus)];
+            const auto effect = shown->returns[size_t(bus)].inserts[0].effect;
+            const auto name = effect == InsertEffect::None ? "DÉPART " + std::to_string(bus + 1)
+                                                           : cut(insertEffectName(effect), 13);
+            knobs[size_t(bus)] = number(name, percent(value), value, [this, bus, value](double turns) {
+                // A send belongs to the pad: the same in every pattern.
+                for (int pattern = 0; pattern < Sequences; ++pattern)
+                    engine().setTrackSend(chosenPad, bus, std::clamp(value + turns, 0., 1.), pattern);
+                stale = true;
+                host.changed();
+            });
+        }
+        return knobs;
+    }
+    const int bus = which - 1;
+    const auto& back = shown->returns[size_t(bus)];
+    const auto& insert = back.inserts[0];
+    const auto& catalog = insertEffectCatalog();
+    int at = -1;
+    for (size_t index = 0; index < catalog.size(); ++index)
+        if (insert.effect != InsertEffect::None && catalog[index].effect == insert.effect)
+            at = int(index);
+    const int last = int(catalog.size()) - 1;
+    const auto name = at < 0 ? std::string("Aucun") : cut(insertEffectName(insert.effect), 14);
+    knobs[0] = choice("EFFET", name, (at + 1) / double(last + 1), [this, bus, at, last](int way) {
+        const int next = std::clamp(at + way, -1, last);
+        const auto effect = next < 0 ? InsertEffect::None : insertEffectCatalog()[size_t(next)].effect;
+        engine().setReturnEffect(bus, effect);
+        stale = true;
+        host.changed();
+    });
+    knobs[1] = number("RETOUR", percent(back.level), back.level, [this, bus, level = back.level](double turns) {
+        engine().setReturnLevel(bus, std::clamp(level + turns, 0., 1.));
+        stale = true;
+        host.changed();
+    });
+    for (int index = 0; at >= 0 && index < std::min(6, insertParameterCount(insert.effect)); ++index) {
+        const double value = insert.parameters[size_t(index)];
+        std::string label = insertParameterName(insert.effect, index);
+        for (auto& letter : label)
+            letter = char(std::toupper(static_cast<unsigned char>(letter)));
+        knobs[size_t(index) + 2] = number(label, percent(value), value, [this, bus, index, value](double turns) {
+            engine().setReturnParameter(bus, index, std::clamp(value + turns, 0., 1.));
             stale = true;
             host.changed();
         });
-        s.knobs[4] = choice("MUET", me.mute ? "Oui" : "Non", me.mute, [this, me, track](int) {
-            rack.setMute(track, !me.mute);
-            host.changed();
-        });
-        s.knobs[5] = choice("SEUL", me.solo ? "Oui" : "Non", me.solo, [this, me, track](int) { rack.setSolo(track, !me.solo); });
     }
-    s.panels[0].type = Panel::Strips;
-    for (int track = 0; track < 4; ++track)
-        for (auto* panel : {&s.panels[0]}) {
-            const int which = (current / 4) * 4 + track;
-            const auto& me = tracks[size_t(which)];
-            panel->rows.push_back({letterOf(which) + " " + (me.used ? me.name : "vide"), ""});
-            panel->values.push_back(me.used ? me.level / 1.25 : 0.);
-            panel->meters.push_back(status[size_t(which)].peak);
-            panel->colours.push_back(me.mute ? Grey : trackColour(which));
-        }
-    s.panels[0].selected = current % 4;
-    s.panels[1].type = Panel::Bars;
-    s.panels[1].rows = {{"Processeur", std::to_string(status[size_t(current)].permille / 10) + " %"}};
-    s.panels[1].values = {status[size_t(current)].permille / 1000.};
-    s.help = "La voie elle-même : son niveau, sa place, son swing.";
+    return knobs;
+}
+Facade::Knobs Facade::propertyKnobs(const std::string& name, int which) {
+    if (name == "MACRO")
+        return macros().knobs;
+    if (name == "GROOVE") {
+        Knobs knobs;
+        knobs[0] = swingKnob(depth == MasterLevel);
+        return knobs;
+    }
+    return which ? sendKnobs(which - 1) : outputKnobs();
+}
+Facade::Screens Facade::channel() {
+    Screens s;
+    const auto all = propertySets();
+    const auto here = propertyHere();
+    s.soft = {"MASTER", "PISTE", isKick(current) ? "PAD" : "", "", "", "", "", ""};
+    if (property > 0)
+        s.soft[4] = "‹ " + all[size_t(property) - 1].name;
+    if (property + 1 < int(all.size()))
+        s.soft[5] = all[size_t(property) + 1].name + " ›";
+    s.lit = 1u << depth;
+    s.knobs = propertyKnobs(here.name, propertyPage);
+    std::vector<Row> sets, pages;
+    for (const auto& one : all)
+        sets.push_back({one.name, ""});
+    for (const auto& one : here.pages)
+        pages.push_back({one, ""});
+    for (int bus = 0; here.pages.size() > 2 && bus < SendBuses; ++bus) {
+        const auto effect = shown->returns[size_t(bus)].inserts[0].effect;
+        pages[size_t(bus) + 2].right = effect == InsertEffect::None ? "Aucun" : cut(insertEffectName(effect), 18);
+    }
+    s.panels[0] = list(sets, property);
+    s.panels[1] = here.name == "MACRO" ? macros().panels[0] : list(pages, propertyPage);
+    s.right = here.name + " · " + here.pages[size_t(propertyPage)];
+    if (here.pages.size() > 1)
+        s.rightInfo = std::to_string(propertyPage + 1) + " / " + std::to_string(here.pages.size());
+    s.help = "Encodeur gauche et droite : les propriétés. PAGE : leurs pages.";
     return s;
 }
 Facade::Screens Facade::mixer() {
@@ -490,7 +611,9 @@ Facade::Screens Facade::mixer() {
 Facade::Screens Facade::steps() {
     Screens s;
     const int bars = sequence().bars;
-    s.soft = {"", "", "", "", shown->viewBar > 0 ? "‹ MESURE" : "", shown->viewBar + 1 < bars ? "MESURE ›" : "", "", ""};
+    const bool notes = isKick(current) && padNotes;
+    s.lit = notes ? 4u : 0u;
+    s.soft = {"", "", isKick(current) ? "KEYBOARD" : "", "", shown->viewBar > 0 ? "‹ MESURE" : "", shown->viewBar + 1 < bars ? "MESURE ›" : "", "", ""};
     if (tracks[size_t(current)].loop.on || frozen()) {
         s.right = "PAS";
         s.panels[0].type = Panel::Words;
@@ -630,6 +753,22 @@ Facade::Screens Facade::chords() {
 Facade::Screens Facade::browser() {
     Screens s;
     const auto item = stopHere();
+    if (fileType == FileType::Projects) {
+        std::vector<Row> rows;
+        for (const auto& project : projectsShown)
+            rows.push_back({project.name, ""});
+        s.panels[0].type = Panel::Words;
+        s.panels[0].text = "Projets\nCHARGER ouvre le projet. FILE les enregistre.";
+        if (rows.empty()) {
+            s.panels[1].type = Panel::Words;
+            s.panels[1].text = "Aucun projet encore.";
+        } else
+            s.panels[1] = list(rows, projectAt);
+        s.soft = {"", "", "", "", rows.empty() ? "" : "‹", rows.empty() ? "" : "›", "", rows.empty() ? "" : "CHARGER"};
+        typeButtons(s);
+        s.right = "PROJETS";
+        return s;
+    }
     if (!soundList.sounds.empty() && item.device) {
         std::vector<Row> families{{"Tous", std::to_string(soundList.sounds.size())}};
         for (const auto& family : soundList.families) {
@@ -641,8 +780,12 @@ Facade::Screens Facade::browser() {
         std::vector<Row> rows;
         for (const int index : soundList.visible)
             rows.push_back({soundList.sounds[size_t(index)].name, index == item.device->currentSound ? "•" : familyAt ? "" : soundList.sounds[size_t(index)].family});
-        s.soft = {"‹ FAMILLE", "FAMILLE ›", "ANNULER", listenAlways ? "ÉCOUTE AUTO" : "ÉCOUTE NON", "‹", "›", "MACHINE", "CHARGER"};
-        s.lit = listenAlways ? 8u : 0u;
+        s.soft = {"", "", "ANNULER", "", "‹", "›", "", "CHARGER"};
+        typeButtons(s);
+        if (shift) {
+            s.soft = {"", "", "", "", "", "", "", "ÉCOUTE"};
+            s.lit = listenAlways ? 128u : 0u;
+        }
         s.panels[0] = list(families, familyAt);
         s.panels[1] = list(rows, listAt);
         s.left = letterOf(current) + "  Sons de " + item.device->info().name;
@@ -663,8 +806,12 @@ Facade::Screens Facade::browser() {
     std::vector<Row> places;
     for (const auto& place : placesShown)
         places.push_back({place.name, ""});
-    s.soft = {"‹ LIEU", "LIEU ›", "DOSSIER PARENT", listenAlways ? "ÉCOUTE AUTO" : "ÉCOUTE NON", "‹", "›", "MACHINE", "CHARGER"};
-    s.lit = listenAlways ? 8u : 0u;
+    s.soft = {"", "", "DOSSIER PARENT", "", "‹", "›", "", "CHARGER"};
+    typeButtons(s);
+    if (shift) {
+        s.soft = {"", "", "", "", "", "", "", "ÉCOUTE"};
+        s.lit = listenAlways ? 128u : 0u;
+    }
     s.panels[0] = list(places, std::clamp(placeAt, 0, std::max(0, int(places.size()) - 1)));
     if (rows.empty()) {
         s.panels[1].type = Panel::Words;
@@ -673,7 +820,7 @@ Facade::Screens Facade::browser() {
         s.panels[1] = list(rows, listAt);
     s.left = letterOf(current) + (isKick(current) ? "  Pad " + std::to_string(chosenPad + 1) + " · " + padName(chosenPad) : "  " + tracks[size_t(current)].name);
     const auto slash = folder.find_last_of("/\\");
-    s.right = slash == std::string::npos ? folder : folder.substr(slash + 1);
+    s.right = std::string(typeName(fileType)) + " · " + (slash == std::string::npos ? folder : folder.substr(slash + 1));
     s.rightInfo = std::to_string(rows.empty() ? 0 : listAt + 1) + " / " + std::to_string(rows.size());
     s.knobs[7] = choice("FICHIER", std::to_string(listAt + 1), listAt / double(std::max<size_t>(1, rows.size())), [this](int way) { tryEntry(way); });
     s.help = "Frappe un pad pour le choisir, tourne pour écouter, CHARGER pour poser le son dessus.";
@@ -791,7 +938,7 @@ Facade::Screens Facade::filePage() {
     std::vector<Row> rows;
     for (const auto& project : projectsShown)
         rows.push_back({project.name, ""});
-    const std::vector<Row> ways = {{"Exporter la chanson", "WAV"}, {"Exporter la scène", "WAV"}, {"Exporter chaque piste", "WAV"}, {host.leaveName(), ""}, {"Éteindre la machine", ""}};
+    const std::vector<Row> ways = {{"Enregistrer le kit", "KICK"}, {"Exporter la chanson", "WAV"}, {"Exporter la scène", "WAV"}, {"Exporter chaque piste", "WAV"}, {host.leaveName(), ""}, {"Éteindre la machine", ""}};
     projectAt = std::clamp(projectAt, 0, std::max(0, int(fileSide ? ways.size() : rows.size()) - 1));
     if (rows.empty()) {
         s.panels[0].type = Panel::Words;
@@ -867,7 +1014,6 @@ Facade::Lamp Facade::lamp(Button target) {
     case Button::NoteRepeat: return white(repeats());
     case Button::Pitch:
     case Button::Mod:
-    case Button::Perform:
     case Button::Notes: return white(stripRole == target);
     case Button::Lock: return snapshot.on ? Lamp{White, Lamp::Flash} : white(false);
     case Button::Sampling: return rack.recording().state != RecordState::Idle ? Lamp{Red, Lamp::Flash} : white(base() == View::Sampling);
@@ -883,6 +1029,11 @@ Facade::Lamp Facade::lamp(Button target) {
     case Button::Tap: return {White, shown->metronome.mode != MetronomeMode::Off && shown->playing && shown->step % 4 == 0 ? Lamp::Bright : Lamp::Dim};
     case Button::ScreenA:
     case Button::ScreenB:
+        if (mode == View::Channel) {
+            const int count = int(propertyHere().pages.size());
+            const bool more = target == Button::ScreenA ? propertyPage > 0 : propertyPage + 1 < count;
+            return {White, more ? Lamp::Bright : Lamp::Off};
+        }
         if (mode == View::Plug && depth != MasterLevel) {
             const auto item = stopHere();
             return {White, target == Button::ScreenA ? (page > 0 ? Lamp::Bright : Lamp::Off) : page + 1 < item.pageCount ? Lamp::Bright : Lamp::Off};

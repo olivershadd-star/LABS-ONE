@@ -81,20 +81,18 @@ const char* buttonName(MidiCommandTarget target) {
 
 // The way out, always written on the right screen.
 std::string Facade::exitHint() const {
-    if (encoderRole != Button::Count)
-        return std::string(buttonName(encoderRole)) + " : sortir";
     if (holder != Button::Count)
         return pinned ? std::string(buttonName(holder)) + " : sortir" : "Relâche : sortir";
     switch (mode) {
     case View::Machine:
-    case View::Browser: return "BROWSER : sortir";
-    case View::Mixer: return "MIXER : sortir";
-    case View::Arranger: return "IDEAS : sortir";
-    case View::Macro: return "MACRO : sortir";
-    case View::File: return "FILE : sortir";
-    case View::Settings: return "SETTINGS : sortir";
-    case View::Sampling: return "SAMPLING : sortir";
-    case View::Grid: return "FOLLOW : sortir";
+    case View::Browser:
+    case View::Mixer:
+    case View::Arranger:
+    case View::Macro:
+    case View::File:
+    case View::Settings:
+    case View::Sampling:
+    case View::Grid: return "PLUG-IN : sortir";
     case View::Bounce: return "PAD MODE : sortir";
     case View::Pads: return "PAD MODE : cacher";
     case View::Keys: return "KEYBOARD : cacher";
@@ -134,7 +132,7 @@ void Facade::released(Button target) {
         break;
     case Button::Macro:
         if (!usedHold)
-            toggle(View::Macro);
+            open(View::Macro);
         macroKnob = -1;
         break;
     case Button::Volume:
@@ -200,31 +198,31 @@ void Facade::button(Button target, bool pressed) {
     switch (target) {
     case Button::Plugin: open(View::Plug); break;
     case Button::Channel: open(View::Channel); break;
-    case Button::Ideas: toggle(View::Arranger); break;
-    case Button::Mixer: toggle(View::Mixer); break;
+    case Button::Ideas: open(View::Arranger); break;
+    case Button::Mixer: open(View::Mixer); break;
     case Button::Browser:
-        if (base() == View::Machine || base() == View::Browser)
-            home();
+        // BROWSER: the files. SHIFT + BROWSER: what this place of the chain can hold.
+        if (shift ? base() == View::Machine : base() == View::Browser || !used(current))
+            unhold();
         else if (shift) {
             if (depth == MasterLevel)
                 depth = TrackLevel, stop = 0;
             open(View::Machine);
         } else {
-            if (depth == MasterLevel)
-                depth = TrackLevel, stop = 0;
-            open(View::Browser);
+            const auto item = stopHere();
+            openType(item.device && item.slot < 0 && item.device->sounds() ? FileType::Sounds : fileType);
         }
         break;
-    case Button::Sampling: toggle(View::Sampling); break;
+    case Button::Sampling: open(View::Sampling); break;
     case Button::ScreenA: turnPage(-1); break;
     case Button::ScreenB: turnPage(1); break;
     case Button::FileSave:
         if (shift)
             host.fileJob(FacadeHost::SaveProject);
         else
-            toggle(View::File);
+            open(View::File);
         break;
-    case Button::Settings: toggle(View::Settings); break;
+    case Button::Settings: open(View::Settings); break;
     case Button::Up:
     case Button::Down:
     case Button::Left:
@@ -237,7 +235,7 @@ void Facade::button(Button target, bool pressed) {
         roleTrack = -1;
         encoderRole = encoderRole == target ? Button::Count : target;
         if (encoderRole == target)
-            say(target == Button::Volume  ? "Volume général. Tourne l'encodeur, ou tiens VOLUME + A à H."
+            say(target == Button::Volume  ? "Volume général : tourne l'encodeur."
                 : target == Button::Swing ? "Swing : " + std::to_string(sequence().swing) + " %. Tourne l'encodeur."
                                           : "Tempo. Tourne l'encodeur.");
         break;
@@ -259,7 +257,7 @@ void Facade::button(Button target, bool pressed) {
             : target == Button::Mod   ? "Bande tactile : modulation du synthé."
                                       : "Bande tactile : elle joue les pads, ou ceux que tu tiens.");
         break;
-    case Button::Perform: say("Les effets PERFORM ne sont pas encore dans LABS ONE."); break;
+    case Button::Perform: openEffects(); break;
     case Button::Lock: lockKey(); break;
     case Button::Restart:
         if (shift) {
@@ -281,8 +279,8 @@ void Facade::button(Button target, bool pressed) {
             tapTempo();
         break;
     case Button::Follow:
-        if (shift || base() == View::Grid)
-            toggle(View::Grid);
+        if (shift)
+            open(View::Grid);
         else {
             follow = !follow;
             say(follow ? "L'écran suit la lecture." : "L'écran ne suit plus la lecture.");
@@ -307,7 +305,7 @@ void Facade::button(Button target, bool pressed) {
     case Button::Chords: padPage(PadMode::Chords, View::Chords); break;
     case Button::Step:
         if (base() != View::Step)
-            padNotes = isKick(current) && (pads == PadMode::Keys || pads == PadMode::Chords || (pads == PadMode::Step && padNotes));
+            padNotes = false; // the sounds first; Button 3 goes to the notes of the pad
         padPage(PadMode::Step, View::Step);
         adoptNote();
         break;
@@ -419,16 +417,17 @@ void Facade::soft(int index) {
             level(index);
         else if (index == 4 || index == 5)
             moveStop(index == 4 ? -1 : 1);
-        else if (index == 6)
-            open(stopHere().kind == Stop::Empty ? View::Machine : View::Browser);
         break;
     case View::Channel:
-        if (index < 3)
+        if (index < 3) {
             level(index);
+            property = propertyPage = 0;
+        } else if (index == 4 || index == 5)
+            moveProperty(index == 4 ? -1 : 1);
         break;
     case View::Machine:
         if (index < 2)
-            turnPage(index ? 1 : -1);
+            turnType(index ? 1 : -1);
         else if (index == 4 || index == 5)
             tryMachine(index == 4 ? -1 : 1);
         else if (index == 6)
@@ -437,8 +436,11 @@ void Facade::soft(int index) {
             loadMachine();
         break;
     case View::Browser:
-        if (index < 2)
-            turnPage(index ? 1 : -1);
+        if (shift) {
+            if (index == 7)
+                listenAlways = !listenAlways;
+        } else if (index < 2)
+            turnType(index ? 1 : -1);
         else if (index == 2 && soundList.sounds.empty()) {
             const auto parent = fs::u8path(folder).parent_path();
             if (!parent.empty() && parent != fs::u8path(folder)) {
@@ -452,12 +454,8 @@ void Facade::soft(int index) {
                 item.device->currentSound = soundBeforeNumber;
             home();
             say("Le son d'avant est revenu.");
-        } else if (index == 3)
-            listenAlways = !listenAlways;
-        else if (index == 4 || index == 5)
+        } else if (index == 4 || index == 5)
             tryEntry(index == 4 ? -1 : 1);
-        else if (index == 6)
-            open(View::Machine);
         else if (index == 7)
             loadEntry();
         break;
@@ -473,7 +471,15 @@ void Facade::soft(int index) {
         } else
             letter(index);
         break;
-    case View::Step: arrow(index == 4 ? Button::Left : Button::Right); break;
+    case View::Step:
+        if (index == 2) { // KEYBOARD: the notes of this pad
+            padNotes = !padNotes;
+            if (padNotes)
+                useLane();
+            adoptNote();
+        } else
+            arrow(index == 4 ? Button::Left : Button::Right);
+        break;
     case View::Pads:
         if (shift && index == 5) {
             open(View::Bounce);
@@ -574,9 +580,13 @@ void Facade::soft(int index) {
             host.fileJob(FacadeHost::NewProject);
         else if (index == 5) {
             if (fileSide) {
-                static constexpr FacadeHost::FileJob jobs[] = {FacadeHost::ExportSong, FacadeHost::ExportScene, FacadeHost::ExportTracks,
+                static constexpr FacadeHost::FileJob jobs[] = {FacadeHost::SaveKit, FacadeHost::ExportSong, FacadeHost::ExportScene, FacadeHost::ExportTracks,
                                                               FacadeHost::LeaveProgram, FacadeHost::PowerOff};
-                host.fileJob(jobs[std::clamp(projectAt, 0, 4)]);
+                const int job = std::clamp(projectAt, 0, 5);
+                if (!job && !(used(current) && isKick(current) && !frozen()))
+                    say("Choisis d'abord une lettre qui joue KICK.");
+                else
+                    host.fileJob(jobs[job]);
             } else if (projectAt < int(projectsShown.size()))
                 host.fileJob(FacadeHost::OpenProject, projectsShown[size_t(projectAt)].path);
             else

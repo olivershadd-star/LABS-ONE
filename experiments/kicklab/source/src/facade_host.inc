@@ -94,6 +94,13 @@ public:
             app.face->say(utf8(app.status), 3.);
             return done;
         }
+        case SaveKit: {
+            app.status.clear();
+            app.saveCurrentKit();
+            if (!app.status.empty())
+                app.face->say(utf8(app.status), 4.);
+            return true;
+        }
         case ExportSong: exportSound(true); return true;
         case ExportScene: exportSound(false); return true;
         case ExportTracks: exportTracks(); return true;

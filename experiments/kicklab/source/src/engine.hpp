@@ -1036,7 +1036,7 @@ public:
     void setTrackArmed(int track, bool armed);
     void setTrackProgram(int track, ProgramType program);
     bool assignTrackProgram(int track, int program, int sourcePad);
-    void setTrackSend(int track, int bus, double level);
+    void setTrackSend(int track, int bus, double level, int sequence = -1);
     void setReturnLevel(int bus, double level);
     void setReturnEffect(int bus, InsertEffect effect, int slot = 0);
     void setReturnParameter(int bus, int parameter, double value, int slot = 0);

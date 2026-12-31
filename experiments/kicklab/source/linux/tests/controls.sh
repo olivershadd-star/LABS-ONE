@@ -25,7 +25,7 @@ button shift 1
 button file
 button shift 0
 wait 100
-button soft4
+button soft8
 wait 200
 button file
 button soft5

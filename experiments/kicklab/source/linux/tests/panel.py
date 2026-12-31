@@ -67,7 +67,7 @@ def shifted(name, wait=60):
 press("RIGHT", 100); shifted("BROWSER", 100)           # the free place of the chain: the effects
 turn(3); press("BUTTON_8", 150)                        # the third one of KICK is kept
 knob(0, 200)
-shifted("FILE", 200); press("BUTTON_4", 300)           # SHIFT + FILE saves, OK keeps the name
+shifted("FILE", 200); press("BUTTON_8", 300)           # SHIFT + FILE saves, Button 8 keeps the name
 open(work + "/reports", "w").write("\n".join(lines) + "\n")
 fifo = work + "/controls"
 os.mkfifo(fifo)

@@ -257,7 +257,14 @@ static void noDeadEnd(const fs::path& kit, const fs::path& work) {
                 desk.press(B::Soft1); // FERMER
                 CHECK(face.view() == V::Plug);
             } else {
+                // As on Maschine: the button of a page leads to it every time, PLUG-IN
+                // leaves it. Only the pages of the pad modes close with their own button.
+                const bool padMode = view == V::Pads || view == V::Keys || view == V::Chords || view == V::Step || view == V::Bounce;
                 desk.press(door(view));
+                if (!padMode) {
+                    CHECK(face.view() == (view == V::Machine && desk.rack.track(track).used ? V::Browser : view));
+                    desk.press(B::Plugin);
+                }
                 if (face.view() != V::Plug) {
                     std::printf("ÉCHEC sans sortie : %s, vue %d\n", where.c_str(), int(face.view()));
                     ++failures;
@@ -456,6 +463,72 @@ static void plan(const fs::path& kit, const fs::path& work) {
     CHECK(desk.rack.device(2, -1)->currentSound == 3);
     desk.with(B::Shift, B::FileSave);
     CHECK(desk.owner.saved == 1);
+}
+// The paths of Maschine that KICK had lost.
+static void maschinePaths(const fs::path& kit, const fs::path& work) {
+    Desk desk(kit, work);
+    auto& face = *desk.face;
+    auto& kick = desk.rack.engine(0);
+    std::string error;
+    CHECK(desk.rack.addTrack(Instrument::DrumKit, error, 1) == 1);
+    // CHANNEL: Output, Groove, Macro of a letter; never the mixer; pressed again, still there.
+    desk.press(B::Channel);
+    desk.press(B::Channel);
+    CHECK(face.view() == V::Channel && desk.shows("OUTPUT") && desk.shows("GROOVE") && desk.shows("MACRO"));
+    face.knob(0, -.2);
+    CHECK(desk.rack.track(0).level < .99);
+    desk.press(B::Soft6);
+    face.knob(0, .1);
+    CHECK(kick.snapshot().sequences[0].swing > 50);
+    // The sends of a pad, in every pattern, and the effect behind.
+    desk.hit(2);
+    desk.press(B::Channel);
+    desk.press(B::Soft3);
+    desk.press(B::ScreenB);
+    face.knob(1, .5);
+    const auto state = kick.snapshot();
+    CHECK(state.sequences[0].tracks[2].sends[1] > .4 && state.sequences[5].tracks[2].sends[1] > .4);
+    desk.press(B::ScreenB);
+    desk.press(B::ScreenB);
+    face.knob(0, .1);
+    CHECK(kick.snapshot().returns[1].inserts[0].effect != InsertEffect::None);
+    // PERFORM: the effects of the pad. An effect only tried goes away with the page.
+    desk.press(B::Perform);
+    CHECK(face.view() == V::Plug && desk.shows("Place libre"));
+    face.button(B::Enter, true);
+    face.button(B::Enter, false);
+    face.encoder(1);
+    CHECK(face.view() == V::Machine && !kick.padEdit(2).inserts[0].bypass);
+    desk.press(B::Plugin);
+    CHECK(kick.padEdit(2).inserts[0].bypass);
+    desk.press(B::Perform);
+    desk.with(B::Shift, B::Browser);
+    face.encoder(1);
+    desk.press(B::Soft8);
+    CHECK(face.view() == V::Plug && !kick.padEdit(2).inserts[0].bypass);
+    // BROWSER: the file types under Buttons 1 and 2, from one end to the other and back.
+    desk.press(B::Browser);
+    desk.press(B::Browser);
+    CHECK(face.view() == V::Browser);
+    for (int press = 0; press < 6; ++press)
+        desk.press(B::Soft1);
+    CHECK(face.view() == V::Browser && desk.shows("PROJETS") && desk.shows("Deux"));
+    desk.press(B::Soft2);
+    CHECK(desk.shows("KITS"));
+    desk.press(B::Soft2);
+    CHECK(face.view() == V::Machine && desk.shows("INSTRUMENTS"));
+    // A letter keeps the page of the pads. STEP starts on the sounds, Button 3 on the notes.
+    desk.press(B::Keyboard);
+    desk.press(B::Step);
+    CHECK(face.view() == V::Step && desk.shows("PAS · Closed-Hat"));
+    desk.press(B::Soft3);
+    CHECK(!desk.shows("PAS · Closed-Hat"));
+    desk.press(B::GroupB);
+    CHECK(face.view() == V::Step);
+    desk.press(B::GroupC); // empty: its machine
+    CHECK(face.view() == V::Machine);
+    desk.press(B::GroupA);
+    CHECK(face.view() == V::Plug);
 }
 static void song(const fs::path& kit, const fs::path& work) {
     Desk desk(kit, work);
@@ -672,6 +745,7 @@ int main(int argc, char** argv) {
     const auto wanted = [&](const char* name) { return part == "tout" || part == name; };
     if (wanted("gestes")) {
         plan(kit, work);
+        maschinePaths(kit, work);
         song(kit, work);
         bounce(kit, work);
         sampling(kit, work);
