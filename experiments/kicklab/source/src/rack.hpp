@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <string>
 #include <vector>
 
 namespace lab {
@@ -54,7 +55,14 @@ struct TrackSettings {
     std::array<Place, ChainSlots> chain;
     double trim = 0.;  // decibels, to bring the sound to the common level
     double speed = 1.; // of the patterns; the first track conducts and stays at 1
-    bool frozen = false;
+    // A loop that plays with the transport instead of an instrument: a bounce.
+    struct LoopPlace {
+        bool on = false, live = false; // live: the construction plays again, the audio waits
+        int source = -1, bars = 0;
+        double tempo = 120.;
+        std::string file;
+    } loop;
+    bool frozen = false; // asleep: only its sound, if any, is left
     int freezeRounds = 0; // 0: as many as the conditions need
 };
 enum class FreezeState {
@@ -77,6 +85,67 @@ struct TrackStatus {
 // One place that a knob, a curve or a lock can move.
 struct TargetText {
     std::string device, parameter;
+};
+
+// Scenes and Song, as in Maschine ----------------------------------------------------
+constexpr int Scenes = 64, MaxSections = 128;
+constexpr int NoPattern = -1, SamePattern = -2;
+struct SceneData {
+    bool used = false;
+    std::string name;
+    int colour = 0;
+    std::array<int, Tracks> patterns; // one for each letter
+    SceneData() { patterns.fill(NoPattern); }
+};
+struct SectionData {
+    int scene = 0;
+    int bars = 0; // 0: as long as the scene
+};
+struct SongData {
+    std::array<SceneData, Scenes> scenes;
+    std::vector<SectionData> sections;
+    int scene = 0, section = 0;
+    bool songMode = false, loop = true;
+    int loopFirst = 0, loopLast = 1 << 20;
+    double grid = 4.; // quarter notes: where a change lands, 0 at once
+};
+struct SongPlace {
+    int queuedScene = -1, queuedSection = -1;
+    std::array<int, Tracks> queuedPatterns;
+    double position = 0., length = 4.; // quarter notes since the scene started
+};
+// The recorder: a bounce or a sample -----------------------------------------------------
+constexpr int FromMaster = -1, FromInput = Tracks; // else the letter of a track
+struct RecordOrder {
+    enum Mode {
+        Detect,
+        Sync,
+        Loop
+    } mode = Detect;
+    int source = FromMaster;
+    int bars = 0;           // 0: until it is stopped
+    double threshold = 0.;  // 0: at once
+};
+enum class RecordState {
+    Idle,
+    Waiting,
+    Recording,
+    Ready,
+    Cancelled,
+    Stopped,
+    TempoChanged,
+    Moved,
+    Muted
+};
+struct RecordStatus {
+    RecordState state = RecordState::Idle;
+    bool bounce = false;
+    double seconds = 0., wanted = 0.; // of audio
+};
+enum class BounceKind {
+    Bounce, // the audio goes on a free letter
+    Freeze, // and the construction sleeps
+    Again   // the audio of the same letter is replaced
 };
 
 class Rack final : private MixHook {
@@ -154,6 +223,43 @@ public:
     std::array<TrackStatus, Tracks> status();
     double quarters() const { return place; } // of the conductor, since it started
 
+    // Scenes and Song. Whatever plays changes at the next line of the grid.
+    SongData song();
+    SongPlace songPlace();
+    void editSong(const std::function<void(SongData&)>& job); // keep it short: the audio waits
+    void chooseScene(int scene);     // an unused one becomes an empty scene
+    void chooseSection(int section); // in Song
+    void choosePattern(int track, int pattern); // NoPattern: the track rests in this scene
+    void setSongMode(bool on);
+    void restartSong(); // back to the start of the scene, or of the loop of the Song
+    // A pattern to write in: the one of the scene, else the first free one.
+    int ensurePattern(int track);
+    int freePattern(int track); // NoPattern: the sixteen are used
+    double sceneQuarters(int scene);
+    double sectionQuarters(int section);
+    bool uniqueScene(int scene);
+    void deleteScene(int scene);
+    void copyScene(int from, int to);
+    bool exportAudio(const std::string& path, bool song, std::string& error);
+    void shareKits();
+
+    // The recorder. One take at a time.
+    void setFolders(const std::string& bounces, const std::string& takes);
+    bool startBounce(int track, int bars, BounceKind kind, std::string& error); // Again: `track` holds the audio
+    bool startTake(const RecordOrder& order, int track, int pad, std::string& error);
+    void stopTake();   // a sync take ends at the next bar
+    void cancelTake();
+    RecordStatus recording();
+    std::string lastTake() const { return lastFile; } // of the sampler
+    // The construction of a bounce plays again, or its audio.
+    bool resumeConstruction(int track, std::string& error);
+    bool returnToAudio(int track, std::string& error);
+    bool addLoop(const std::string& file, int bars, double tempo, int at, std::string& error);
+    // The external input: stereo frames at 48 kHz, from the thread that captures.
+    void feedInput(const float* interleaved, int frames);
+    void setInput(int mode, bool monitor) { inputMode = mode, inputMonitor = monitor; } // 0 stereo, 1 left, 2 right
+    float inputPeak(int source); // of a source of the recorder
+
     bool save(const std::string& path, std::string& error);
     // Reads LABS ONE projects of every version, and KICK projects.
     // `imported` tells that the file is not in the current format.
@@ -167,9 +273,24 @@ private:
     void exportStarts() override;
     double longestPattern() override;
     struct Round;
+    void prepare() override;
+    void finished(float* interleaved) override;
     void renderTrack(int track, const Round& round);
+    struct Take;
+    struct LoopSound;
+    void capture(Take& take, const float* audio, double quarters, double tempo, bool playing, bool moved, bool audible);
+    static void playLoop(Strip& strip, float* audio, double quarters, double tempo, bool playing);
+    void applyScene();
+    std::string finishTake();
+    std::string construction(int track, std::string& error);
+    bool rebuildFrom(int track, const std::string& text, std::string& error);
+    void sleepTrack(int track);
+    int loopTrack(int at, std::string& error);
+    void trackArrives(int track);
+    void trackLeaves(int track);
+    void songFromOldProject();
     void processStrip(int track, float* audio, const ModuleClock& clock, bool audible, const PlayPosition& at,
-                      const SynthNote* notes, int noteCount);
+                      const SynthNote* notes, int noteCount, double quarters = 0., bool moved = false);
     static void applyMotion(Strip& strip, Engine& engine, const ModuleClock& clock, const PlayPosition& at, bool noteStarts);
     void linkNeighbours();
     int freeUid(const Strip& strip) const;
@@ -189,7 +310,31 @@ private:
     std::mutex mutex; // settings, processors and follower engines
     std::atomic<double> place{0.};
     bool wasPlaying = false, wasSong = false;
-    double origin = 0., lastQuarters = 0.;
+    std::array<double, Tracks> origins{}; // where the pattern of each track started
+    double lastQuarters = 0.;
     int songSequence = -1;
+
+    SongData timeline;
+    double sceneStart = 0.;
+    int queuedScene = -1, queuedSection = -1;
+    std::array<int, Tracks> queuedPatterns;
+    struct Turn { // of this block
+        bool on = false, conductor = false;
+        double at = 0.;
+        std::array<int, Tracks> patterns;
+    } turn;
+    bool songOver = false;
+
+    std::shared_ptr<Take> take;
+    std::atomic<int> takeSource{-2};
+    std::string bounceFolder, takeFolder, lastFile;
+    std::vector<float> ring;
+    std::atomic<uint64_t> ringWritten{0}, ringRead{0};
+    std::atomic<int> inputMode{0};
+    std::atomic<bool> inputMonitor{false};
+    std::array<std::atomic<float>, Tracks + 2> sourcePeaks{};
+    double blockTempo = 120.;
+    bool blockPlaying = false, blockMoved = false;
+    double blockQuarters = 0.;
 };
 } // namespace lab

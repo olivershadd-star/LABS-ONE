@@ -889,6 +889,10 @@ struct Engine::Impl {
     bool restarted = false;
     int loop = 0, loopStart = 0;
     bool silent = false;
+    bool resting = false; // no pattern in the scene
+    int forcedSequence = -1;
+    double forcedFrame = 0.;
+    bool forcedRest = false;
     std::atomic<bool> fill{false}, conditionMet{false};
     std::atomic<const Engine*> neighbour{nullptr};
     PlayPosition position;
@@ -4147,7 +4151,11 @@ bool Engine::refreshRuntimeSnapshot(Snapshot& result) {
     return true;
 }
 void Engine::render(float* out) {
+    if (mixHook)
+        mixHook->prepare();
     renderBlock(out, RenderMode::Full);
+    if (mixHook)
+        mixHook->finished(out);
 }
 void Engine::renderFollower(float* out) {
     renderBlock(out, RenderMode::Follower);
@@ -4193,9 +4201,28 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         outgoingStepsPerFrame = s.tempoAtBar(s.sequence, s.playBar) * oldMeter.stepsPerBar() /
                                 (Rate * 60. * oldMeter.quarterNotes());
     }
-    if (advancing() && (impl->untilStep <= 0 || transitionFrame >= 0) && impl->nextStep == firstStep) {
+    // A scene of LABS ONE lands where the rack says, wherever this pattern is.
+    const int forced = advancing() ? std::exchange(impl->forcedSequence, -1) : -1;
+    if (forced >= 0) {
+        transitionFrame = std::clamp(int(std::lround(impl->forcedFrame)), 0, Block - 1);
+        overlap = impl->captureOutgoingAudio(transitionFrame);
+        outgoingStepsPerFrame = s.tempoAtBar(s.sequence, s.playBar) * outgoing.meter().stepsPerBar() /
+                                (Rate * 60. * outgoing.meter().quarterNotes());
+        impl->untilStep = impl->forcedFrame;
+        impl->resting = impl->forcedRest;
+        impl->finishMelodyRecording(true);
+    }
+    if (forced >= 0 ||
+        (advancing() && (impl->untilStep <= 0 || transitionFrame >= 0) && impl->nextStep == firstStep)) {
         int incomingProgram = -1;
-        if (s.step >= 0 && s.songPlaying) {
+        if (forced >= 0) {
+            incomingProgram = s.sequences[forced].program;
+            s.sequence = forced;
+            s.queuedSequence = -1;
+            impl->loop = -1;
+            s.viewBar = s.playBar = s.sequences[forced].firstPlaybackBar();
+            impl->nextStep = s.playBar * Steps;
+        } else if (s.step >= 0 && s.songPlaying) {
             const auto& item = s.song[s.songPosition];
             if (++s.songRepeat >= item.repeats) {
                 s.songRepeat = 0;
@@ -4415,6 +4442,8 @@ void Engine::renderBlock(float* out, RenderMode mode) {
         return !data.mute && (!anySolo || data.solo);
     };
     auto enqueue = [&](int pad, int note, StepEvent event, double time, double interval, bool early, int at) {
+        if (impl->resting)
+            return;
         if (event.probability == 0 || !impl->passes(event.condition, note >= 0 ? Pads : pad, at))
             return;
         if (event.probability < 100) {
@@ -4490,7 +4519,7 @@ void Engine::renderBlock(float* out, RenderMode mode) {
             for (auto* player : impl->routedPlayers)
                 player->advanceMelodyGates();
             for (const auto& region : sequence.audioRegions) {
-                if (region.step != absolute || !eligible(region.pad))
+                if (impl->resting || region.step != absolute || !eligible(region.pad))
                     continue;
                 const int remaining =
                     (sequence.endPlaybackBar(s.songPlaying) - s.playBar) * stepsPerBar - s.step;
@@ -5733,6 +5762,23 @@ bool Engine::exportWav(const std::string& path, std::string& error, bool song) {
             length += sequenceFrames(step.sequence) * step.repeats;
         }
     }
+    const bool done = exportRendered(path, length, error, [this, song] {
+        if (song)
+            playSong();
+        else
+            setPlaying(true);
+    });
+    if (song)
+        selectSequence(before.sequence);
+    if (before.songPlaying)
+        playSong();
+    else if (before.playing)
+        setPlaying(true);
+    return done;
+}
+bool Engine::exportRendered(const std::string& path, double length, std::string& error,
+                            const std::function<void()>& start, const std::function<void()>& end) {
+    const auto before = snapshot();
     const auto frameCount = std::llround(length);
     if (frameCount > (std::numeric_limits<uint32_t>::max() - 36) / 6) {
         error = "L'arrangement dépasse la taille maximale d'un WAV RIFF.";
@@ -5777,10 +5823,7 @@ bool Engine::exportWav(const std::string& path, std::string& error, bool song) {
     }
     if (mixHook)
         mixHook->exportStarts();
-    if (song)
-        playSong();
-    else
-        setPlaying(true);
+    start();
     std::array<float, Block * 2> rendered{};
     uint32_t written = 0;
     while (written < frames && file) {
@@ -5803,16 +5846,12 @@ bool Engine::exportWav(const std::string& path, std::string& error, bool song) {
         std::lock_guard<std::mutex> lock(impl->mutex);
         impl->offlineRender = false;
     }
-    if (song)
-        selectSequence(before.sequence);
+    if (end)
+        end();
     setViewBar(before.viewBar);
     setRepeatDivision(before.repeatDivision);
     if (before.noteRepeat)
         setNoteRepeat(true, before.arpeggiator);
-    if (before.songPlaying)
-        playSong();
-    else if (before.playing)
-        setPlaying(true);
     file.flush();
     const bool success = bool(file) && written == frames;
     file.close();
@@ -6628,9 +6667,27 @@ void Engine::readPosition(int& sequence, int& step, int& playBar, int& bars, int
     bars = state.sequences[state.sequence].bars;
     queued = state.queuedSequence;
 }
-double Engine::patternQuarters() {
+unsigned Engine::filledPatterns() {
     std::lock_guard<std::mutex> lock(impl->mutex);
-    const auto& sequence = impl->state.sequences[impl->state.sequence];
+    unsigned found = 0;
+    for (int index = 0; index < Sequences; ++index) {
+        const auto& sequence = impl->state.sequences[size_t(index)];
+        bool filled = !sequence.audioRegions.empty();
+        for (int step = 0; step < sequence.bars * Steps && !filled; ++step) {
+            for (int pad = 0; pad < Pads && !filled; ++pad)
+                filled = sequence.drum[size_t(pad)][step];
+            sequence.forMelodyNotes(step, [&](int, const StepEvent&) { filled = true; });
+            for (const auto& lane : sequence.trackMelodies)
+                lane.notes.forMelodyNotes(step, [&](int, const StepEvent&) { filled = true; });
+        }
+        found |= unsigned(filled) << index;
+    }
+    return found;
+}
+double Engine::patternQuarters(int index) const {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    const auto& sequence =
+        impl->state.sequences[size_t(index < 0 ? impl->state.sequence : std::min(index, Sequences - 1))];
     return sequence.playedSteps() * sequence.meter().quarterNotes() / sequence.meter().stepsPerBar();
 }
 PlayPosition Engine::position() const {
@@ -6829,6 +6886,89 @@ void Engine::setSilent(bool silent) {
             impl->resetRoutedVoice(track);
     }
     impl->silent = silent;
+}
+TransportState Engine::transport() {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    const auto& s = impl->state;
+    TransportState result;
+    result.playing = s.playing && impl->metronome.countFrames <= 0;
+    result.song = s.songPlaying;
+    result.restarting = impl->restarted;
+    result.quarters = impl->transportQuarters;
+    result.tempo = s.tempoAtBar(s.sequence, impl->untilStep <= 0 ? impl->nextStep / Steps : s.playBar);
+    return result;
+}
+void Engine::forceChange(int sequence, double frame, bool rest) {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    impl->forcedSequence = std::clamp(sequence, 0, Sequences - 1);
+    impl->forcedFrame = std::max(0., frame);
+    impl->forcedRest = rest;
+}
+void Engine::setResting(bool rest) {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    impl->resting = rest;
+    impl->forcedSequence = -1;
+}
+bool Engine::resting() const {
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    return impl->resting;
+}
+void Engine::shareKit() {
+    int current = 0;
+    {
+        std::scoped_lock lock(impl->mutex, impl->metadataMutex, impl->audioMutex);
+        auto& state = impl->state;
+        const int kit = state.sequences[0].program;
+        for (auto& sequence : state.sequences) {
+            const auto& bank = impl->banks[size_t(sequence.program)];
+            const bool own = std::any_of(bank.begin(), bank.end(), [](const auto& pad) {
+                return std::any_of(pad.layers.begin(), pad.layers.end(), [](const auto& layer) { return layer.loaded; });
+            });
+            if (!own)
+                sequence.program = kit;
+        }
+        current = state.sequence;
+        if (state.playing)
+            return;
+    }
+    selectSequence(current);
+}
+void Engine::adopt(Engine& other) {
+    std::array<std::array<Impl::BankPad, Pads>, Programs> incoming;
+    std::array<SequenceData, Sequences> sequences;
+    std::array<ProgramInfo, Programs> programs;
+    {
+        std::scoped_lock lock(other.impl->mutex, other.impl->metadataMutex, other.impl->audioMutex);
+        for (int program = 0; program < Programs; ++program)
+            for (int pad = 0; pad < Pads; ++pad) {
+                auto& copy = incoming[size_t(program)][size_t(pad)];
+                copy = other.impl->capturePad(pad, program);
+                copy.effects = std::make_unique<PadEffects>(copy.edit);
+            }
+        sequences = other.impl->state.sequences;
+        programs = other.impl->state.programs;
+    }
+    std::scoped_lock lock(impl->mutex, impl->metadataMutex, impl->audioMutex);
+    auto& state = impl->state;
+    for (int sequence = 0; sequence < Sequences; ++sequence)
+        impl->cancelMelodyEdits(sequence);
+    std::swap(state.sequences, sequences);
+    std::swap(state.programs, programs);
+    for (int program = 0; program < Programs; ++program)
+        for (int pad = 0; pad < Pads; ++pad)
+            impl->installEditedPad(program, pad, incoming[size_t(program)][size_t(pad)]);
+    state.queuedSequence = state.queuedGroup = state.queuedProgram = -1;
+    const int program = state.sequences[size_t(state.sequence)].program;
+    if (program != state.program) {
+        impl->prepareProgram(program);
+        impl->activatePreparedProgram();
+    }
+    const auto& now = state.sequences[size_t(state.sequence)];
+    state.playBar = std::min(state.playBar, now.bars - 1);
+    state.viewBar = std::min(state.viewBar, now.bars - 1);
+    impl->nextStep = std::min(impl->nextStep, now.bars * Steps - 1);
+    impl->timedCount = 0;
+    impl->earlyStep = -1;
 }
 bool conditionCycle(int condition, int& a, int& b) {
     int code = condition - ConditionCycleFirst;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -42,8 +43,22 @@ struct Rack::FrozenSound {
     std::array<Pattern, Sequences> patterns;
 };
 
+// The audio of a bounce, a whole number of bars from its first frame.
+struct Rack::LoopSound {
+    std::vector<float> audio; // stereo
+    int bars = 1;
+    double tempo = 120.;
+    int64_t frames() const { return int64_t(audio.size() / 2); }
+};
+
 struct Rack::Strip {
     TrackSettings settings;
+    std::shared_ptr<const LoopSound> loop;
+    std::string built; // the construction that made the loop
+    int64_t loopAt = -1;
+    double grain = 0., grainBefore = 0.; // at another tempo: two pieces that overlap
+    int grainAge = -1;
+    bool hushed = false; // its bounce plays: silent until it sleeps
     std::shared_ptr<Device> source;
     std::array<std::shared_ptr<Device>, ChainSlots> chain;
     TrackMotion motion;
@@ -105,6 +120,20 @@ struct Rack::Strip {
         describe();
     }
 };
+// One recording. The audio thread owns the sound until the state says Ready.
+struct Rack::Take {
+    RecordOrder order;
+    bool bounce = false;
+    BounceKind kind = BounceKind::Bounce;
+    int track = 0, pad = 0; // where the result goes
+    std::string built;      // the construction, as it was when the bounce was asked
+    std::vector<float> audio;
+    std::atomic<int64_t> written{0}, wanted{0};
+    std::atomic<int> state{int(RecordState::Waiting)};
+    std::atomic<bool> stop{false};
+    double tempo = 0., first = 0.; // the quarter note where it started
+};
+constexpr int LoopTail = 64; // frames that blend the end of a loop with its start
 // Renders a copy of the track on a thread of its own.
 struct Rack::FreezeJob {
     std::thread thread;
@@ -119,7 +148,12 @@ struct Rack::FreezeJob {
     }
 };
 
-Rack::Rack() : workers(std::make_unique<Workers>(Workers::available())) {
+Rack::Rack() : workers(std::make_unique<Workers>(Workers::available())), ring(size_t(Rate) * 2) {
+    queuedPatterns.fill(SamePattern);
+    turn.patterns.fill(SamePattern);
+    timeline.sections.reserve(MaxSections);
+    timeline.scenes[0].used = true;
+    timeline.scenes[0].patterns[0] = 0;
     for (auto& strip : strips)
         strip = std::make_unique<Strip>();
     engines[0] = std::make_unique<Engine>();
@@ -175,6 +209,7 @@ int Rack::addTrack(Instrument instrument, std::string& error, int at) {
     engines[size_t(track)].swap(created);
     strips[size_t(track)].swap(strip);
     linkNeighbours();
+    trackArrives(track);
     return track;
 }
 bool Rack::removeTrack(int track) {
@@ -187,6 +222,7 @@ bool Rack::removeTrack(int track) {
     engine.swap(engines[size_t(track)]);
     strip.swap(strips[size_t(track)]);
     linkNeighbours();
+    trackLeaves(track);
     return true;
 }
 void Rack::setInstrument(int track, Instrument instrument) {
@@ -354,9 +390,18 @@ void Rack::reset() {
             engines[size_t(track)].swap(oldEngines[size_t(track)]);
         strips.swap(oldStrips);
         linkNeighbours();
+        take.reset();
+        timeline = {};
+        timeline.sections.reserve(MaxSections);
+        timeline.scenes[0].used = true;
+        timeline.scenes[0].patterns[0] = 0;
+        queuedScene = queuedSection = -1;
+        queuedPatterns.fill(SamePattern);
+        turn.on = false;
     }
     engines[0]->setSilent(false);
     engines[0]->setSynth(false);
+    engines[0]->setResting(false);
     engines[0]->resetProject();
 }
 
@@ -767,19 +812,23 @@ void Rack::applyMotion(Strip& strip, Engine& engine, const ModuleClock& clock, c
 
 // Audio thread or one of its helpers, with the conductor and the tracks locked.
 void Rack::processStrip(int track, float* audio, const ModuleClock& clock, bool audible, const PlayPosition& at,
-                        const SynthNote* notes, int noteCount) {
+                        const SynthNote* notes, int noteCount, double quarters, bool moved) {
     auto& strip = *strips[size_t(track)];
     const auto& settings = strip.settings;
     strip.last = at;
     bool starts = false;
     for (int index = 0; index < noteCount && !starts; ++index)
         starts = notes[index].velocity > 0;
-    applyMotion(strip, *engines[size_t(track)], clock, at, starts);
+    // The curves start with the pattern, as an automation of Maschine.
+    const ModuleClock own{clock.tempo, quarters, clock.playing};
+    applyMotion(strip, *engines[size_t(track)], own, at, starts);
     if (strip.frozen)
         playFrozen(strip, audio, at);
     else {
         if (strip.source)
             strip.source->render(audio, notes, noteCount, clock);
+        if (strip.loop)
+            playLoop(strip, audio, quarters, clock.tempo, clock.playing && !settings.loop.live && !engines[size_t(track)]->resting());
         if (settings.trim != 0.) {
             const auto gain = float(decibels(settings.trim));
             for (int i = 0; i < Block * 2; ++i)
@@ -789,9 +838,11 @@ void Rack::processStrip(int track, float* audio, const ModuleClock& clock, bool 
             if (device)
                 device->render(audio, notes, noteCount, clock);
     }
-    const double own = strip.drivenLevel >= 0. ? strip.drivenLevel : settings.level;
+    if (take && take->order.source == track && take->bounce)
+        capture(*take, audio, quarters, clock.tempo, clock.playing, moved, audible);
+    const double volume = strip.drivenLevel >= 0. ? strip.drivenLevel : settings.level;
     const double place = strip.drivenPan >= -1. ? strip.drivenPan : settings.pan;
-    const double level = audible ? own * own : 0.;
+    const double level = audible && !strip.hushed ? volume * volume : 0.;
     const double angle = (place + 1.) * .78539816339744831;
     const double left = level * std::cos(angle) * PanCentre, right = level * std::sin(angle) * PanCentre;
     if (strip.left < 0.) {
@@ -810,6 +861,8 @@ void Rack::processStrip(int track, float* audio, const ModuleClock& clock, bool 
     strip.left = left;
     strip.right = right;
     strip.peak = std::max(peak, strip.peak * .9f);
+    if (take && take->order.source == track && !take->bounce)
+        capture(*take, audio, quarters, clock.tempo, clock.playing, moved, audible);
 }
 // What the tracks share during one block.
 struct Rack::Round {
@@ -817,8 +870,8 @@ struct Rack::Round {
     const MixContext& context;
     ModuleClock clock;
     float* bus;
-    double quarters = 0.;
-    bool moved = false;
+    std::array<double, Tracks> quarters{};
+    std::array<bool, Tracks> moved{};
     int count = 0;
     std::array<int, Tracks> tracks{};
     std::array<bool, Tracks> audible{};
@@ -831,8 +884,10 @@ void Rack::mix(float* bus, const MixContext& context) {
         // A new start, or the conductor went back to its first step at once.
         discontinuity = context.restarted || context.quarters + 1e-6 < lastQuarters ||
                         (!wasPlaying && context.quarters == 0.);
-        if (discontinuity)
-            origin = context.quarters;
+        if (discontinuity) {
+            origins.fill(context.quarters);
+            sceneStart = context.quarters;
+        }
         lastQuarters = context.quarters;
         place = context.quarters;
     }
@@ -841,7 +896,7 @@ void Rack::mix(float* bus, const MixContext& context) {
     const bool songMoves = songStarts || (context.songPlaying && context.transitionFrame >= 0) ||
                            (context.songPlaying && context.sequence != songSequence);
     if (songMoves) {
-        origin = context.quarters + std::max(0, context.transitionFrame) / framesPerQuarter;
+        origins.fill(context.quarters + std::max(0, context.transitionFrame) / framesPerQuarter);
         for (int track = 1; track < Tracks; ++track)
             if (engines[size_t(track)])
                 engines[size_t(track)]->jumpToSequence(context.sequence);
@@ -850,12 +905,35 @@ void Rack::mix(float* bus, const MixContext& context) {
     wasSong = context.playing ? context.songPlaying : false;
     wasPlaying = context.playing;
 
+    // The scene that prepare() chose for this block. The conductor has turned already.
+    const bool turns = turn.on && context.playing;
+    if (turns)
+        for (int track = 0; track < Tracks; ++track) {
+            const int pattern = turn.patterns[size_t(track)];
+            if (pattern == SamePattern || !engines[size_t(track)])
+                continue;
+            origins[size_t(track)] = turn.at;
+            if (track) {
+                if (pattern >= 0)
+                    engines[size_t(track)]->jumpToSequence(pattern);
+                engines[size_t(track)]->setResting(pattern < 0);
+            }
+        }
+
     bool anySolo = false;
     for (const auto& strip : strips)
         anySolo = anySolo || (strip->settings.used && strip->settings.solo);
     Round round{*this, context, {context.tempo, context.quarters, context.playing}, bus};
-    round.quarters = context.quarters - origin;
-    round.moved = discontinuity || songMoves;
+    for (int track = 0; track < Tracks; ++track) {
+        round.quarters[size_t(track)] = context.quarters - origins[size_t(track)];
+        round.moved[size_t(track)] =
+            discontinuity || songMoves || (turns && turn.patterns[size_t(track)] != SamePattern);
+    }
+    turn.on = false;
+    blockTempo = context.tempo;
+    blockPlaying = context.playing;
+    blockQuarters = context.quarters - sceneStart;
+    blockMoved = discontinuity;
     for (int track = 0; track < Tracks; ++track) {
         if (!strips[size_t(track)]->settings.used || !engines[size_t(track)])
             continue;
@@ -889,7 +967,8 @@ void Rack::renderTrack(int track, const Round& round) {
     auto& engine = *engines[size_t(track)];
     if (track) {
         const double speed = strip.settings.speed;
-        engine.followHost(round.context.tempo * speed, round.context.playing, round.quarters * speed, round.moved);
+        engine.followHost(round.context.tempo * speed, round.context.playing, round.quarters[size_t(track)] * speed,
+                          round.moved[size_t(track)]);
         engine.renderFollower(audio);
         notes = strip.notes.data();
         noteCount = needsSynth(strip.settings) ? engine.readSynthNotes(strip.notes.data()) : 0;
@@ -902,7 +981,8 @@ void Rack::renderTrack(int track, const Round& round) {
             strip.played[size_t(noteCount++)] = {0, wheel ? ModulationNote : BendNote, value};
             strip.sentWheels[size_t(wheel)] = value;
         }
-    processStrip(track, audio, round.clock, round.audible[size_t(track)], engine.position(), notes, noteCount);
+    processStrip(track, audio, round.clock, round.audible[size_t(track)], engine.position(), notes, noteCount,
+                 round.quarters[size_t(track)], round.moved[size_t(track)]);
     strip.load += .02 * (cost(start) - strip.load);
 }
 void Rack::stopped() {
@@ -910,7 +990,9 @@ void Rack::stopped() {
     {
         std::lock_guard<std::mutex> lock(mutex);
         wasPlaying = wasSong = false;
-        origin = lastQuarters = 0.;
+        origins.fill(0.);
+        lastQuarters = sceneStart = 0.;
+        turn.on = false;
         songSequence = -1;
         for (int track = 1; track < Tracks; ++track)
             if (engines[size_t(track)])
@@ -932,6 +1014,8 @@ void Rack::exportStarts() {
             next->motion = strip.motion;
             next->stored = strip.stored;
             next->frozen = strip.frozen;
+            next->loop = strip.loop;
+            next->built = strip.built;
             next->source = strip.source;
             next->chain = strip.chain;
         }
@@ -1151,7 +1235,7 @@ void Rack::waitForFreeze() {
     service();
 }
 std::string Rack::service() {
-    std::string message;
+    std::string message = finishTake();
     steadyTempo[0] = engines[0]->snapshot().playbackTempo();
     for (int track = 0; track < Tracks; ++track) {
         auto& job = jobs[size_t(track)];
@@ -1226,6 +1310,7 @@ bool Rack::thaw(int track, std::string& error) {
     strip.source.swap(back[0]);
     for (int slot = 0; slot < ChainSlots; ++slot)
         strip.chain[size_t(slot)].swap(back[size_t(slot) + 1]);
+    strip.hushed = false;
     strip.settings.frozen = false;
     strip.frozen.reset();
     strip.stored = {};
@@ -1279,6 +1364,11 @@ bool readSound(const std::filesystem::path& path, std::vector<float>& audio) {
 void Rack::writeStrip(std::ostream& file, Strip& strip, Engine* engine) {
     const auto& settings = strip.settings;
     file << "TRIM " << settings.trim << "\nSPEED " << settings.speed << "\nROUNDS " << settings.freezeRounds << '\n';
+    if (settings.loop.on)
+        file << "LOOP " << settings.loop.source << ' ' << settings.loop.bars << ' ' << settings.loop.tempo << ' ' << settings.loop.live
+             << ' ' << std::quoted(settings.loop.file) << '\n';
+    if (!strip.built.empty())
+        file << "BUILT " << encodeState(strip.built.data(), strip.built.size()) << '\n';
     for (int slot = -1; slot < ChainSlots; ++slot) {
         const auto& place = slot < 0 ? settings.source : settings.chain[size_t(slot)];
         if (place.id.empty())
@@ -1355,9 +1445,9 @@ void Rack::writeStrip(std::ostream& file, Strip& strip, Engine* engine) {
 // Without an engine: the devices and the motion. With one: what belongs to the
 // patterns. Stops after the first line that is not a record and gives it back.
 bool Rack::readStrip(std::istream& file, std::string& line, Strip& strip, Engine* engine, std::string& error) {
-    static const std::array<const char*, 15> known = {"TRIM",   "SPEED",   "ROUNDS",    "DEVICE", "CURVE", "LFO",   "LOCK",
+    static const std::array<const char*, 17> known = {"TRIM",   "SPEED",   "ROUNDS",    "DEVICE", "CURVE", "LFO",   "LOCK",
                                                       "SCENES", "SCENE",   "LENGTH",    "PADLOCK", "CONDITION", "FROZEN",
-                                                      "MACRO",  "WAY"};
+                                                      "MACRO",  "WAY", "LOOP", "BUILT"};
     while (std::getline(file, line)) {
         std::istringstream row(line);
         std::string tag;
@@ -1400,7 +1490,24 @@ bool Rack::readStrip(std::istream& file, std::string& line, Strip& strip, Engine
             }
             continue;
         }
-        if (tag == "TRIM") {
+        if (tag == "LOOP") {
+            auto& loop = strip.settings.loop;
+            if (!(row >> loop.source >> loop.bars >> loop.tempo >> loop.live >> std::quoted(loop.file)) || loop.bars < 1 ||
+                loop.bars > 64 || !(loop.tempo > 0.))
+                return broken();
+            loop.on = true;
+            auto sound = std::make_shared<LoopSound>();
+            sound->bars = loop.bars;
+            sound->tempo = loop.tempo;
+            if (readSound(std::filesystem::u8path(loop.file), sound->audio) && !sound->audio.empty())
+                strip.loop = std::move(sound);
+        } else if (tag == "BUILT") {
+            std::string data;
+            std::vector<char> bytes;
+            if (!(row >> data) || !decodeState(data, bytes))
+                return broken();
+            strip.built.assign(bytes.begin(), bytes.end());
+        } else if (tag == "TRIM") {
             if (!(row >> strip.settings.trim))
                 return broken();
             strip.settings.trim = std::clamp(strip.settings.trim, -24., 24.);
@@ -1521,7 +1628,7 @@ bool Rack::save(const std::string& path, std::string& error) {
     int count = 0;
     for (const auto& track : tracks)
         count += track.used;
-    file << std::setprecision(17) << "LABSONE 3\nTRACKS " << count << '\n';
+    file << std::setprecision(17) << "LABSONE 4\nTRACKS " << count << '\n';
     for (int index = 0; index < Tracks; ++index) {
         const auto& track = tracks[size_t(index)];
         if (!track.used)
@@ -1552,6 +1659,20 @@ bool Rack::save(const std::string& path, std::string& error) {
         const auto text = content.str();
         file << "ENGINE " << text.size() << '\n' << text << '\n';
     }
+    const auto arrangement = song();
+    file << "SONG " << arrangement.songMode << ' ' << arrangement.loop << ' ' << arrangement.loopFirst << ' '
+         << arrangement.loopLast << ' ' << arrangement.scene << ' ' << arrangement.section << ' ' << arrangement.grid << '\n';
+    for (int index = 0; index < Scenes; ++index) {
+        const auto& scene = arrangement.scenes[size_t(index)];
+        if (!scene.used)
+            continue;
+        file << "SCENE " << index << ' ' << std::quoted(scene.name) << ' ' << scene.colour;
+        for (const int pattern : scene.patterns)
+            file << ' ' << pattern;
+        file << '\n';
+    }
+    for (const auto& section : arrangement.sections)
+        file << "SECTION " << section.scene << ' ' << section.bars << '\n';
     file << "END\n";
     file.close();
     if (!file) {
@@ -1606,7 +1727,7 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
         error = "Ce fichier n'est pas un projet LABS ONE.";
         return false;
     }
-    if (version > 3) {
+    if (version > 4) {
         error = "Ce projet vient d'une version plus récente de LABS ONE.";
         return false;
     }
@@ -1748,7 +1869,34 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
         strip.settings = track;
         strip.rebuild();
     }
-    if (!(file >> tag) || tag != "END" || conductorText.empty())
+    SongData arrangement;
+    arrangement.sections.reserve(MaxSections);
+    while (file >> tag && version >= 4 && tag != "END") {
+        if (tag == "SONG") {
+            auto& a = arrangement;
+            if (!(file >> a.songMode >> a.loop >> a.loopFirst >> a.loopLast >> a.scene >> a.section >> a.grid) ||
+                a.scene < 0 || a.scene >= Scenes || a.section < 0 || a.section >= MaxSections || !(a.grid >= 0. && a.grid <= 64.))
+                return false;
+        } else if (tag == "SCENE") {
+            int index = -1;
+            SceneData scene;
+            if (!(file >> index >> std::quoted(scene.name) >> scene.colour) || index < 0 || index >= Scenes)
+                return false;
+            for (int& pattern : scene.patterns)
+                if (!(file >> pattern) || pattern < NoPattern || pattern >= Sequences)
+                    return false;
+            scene.used = true;
+            arrangement.scenes[size_t(index)] = scene;
+        } else if (tag == "SECTION") {
+            SectionData section;
+            if (!(file >> section.scene >> section.bars) || section.scene < 0 || section.scene >= Scenes ||
+                section.bars < 0 || section.bars > 256 || arrangement.sections.size() >= size_t(MaxSections))
+                return false;
+            arrangement.sections.push_back(section);
+        } else
+            return false;
+    }
+    if (tag != "END" || conductorText.empty())
         return false;
     engines[0]->stop();
     std::istringstream stream(conductorText);
@@ -1763,11 +1911,28 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
     engines[0]->setSynth(needsSynth(newStrips[0]->settings));
     engines[0]->setSilent(newStrips[0]->settings.frozen);
     error.clear();
-    std::lock_guard<std::mutex> lock(mutex);
-    for (int track = 1; track < Tracks; ++track)
-        engines[size_t(track)].swap(newEngines[size_t(track)]);
-    strips.swap(newStrips);
-    linkNeighbours();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (int track = 1; track < Tracks; ++track)
+            engines[size_t(track)].swap(newEngines[size_t(track)]);
+        strips.swap(newStrips);
+        linkNeighbours();
+        take.reset();
+        queuedScene = queuedSection = -1;
+        queuedPatterns.fill(SamePattern);
+        turn.on = false;
+        if (version >= 4) {
+            std::swap(timeline, arrangement);
+            timeline.scenes[size_t(timeline.scene)].used = true;
+        }
+    }
+    if (version >= 4)
+        applyScene();
+    else
+        songFromOldProject();
+    for (int track = 0; track < Tracks; ++track)
+        if (const auto shown = this->track(track); shown.loop.on && !strips[size_t(track)]->loop)
+            warnings.push_back("Le son du bounce de la piste " + std::string(1, char('A' + track)) + " manque : " + shown.loop.file);
     return true;
 }
 
@@ -2028,6 +2193,8 @@ bool Rack::openLegacy(const std::string& path, const std::string& text, std::str
         }
         engines[size_t(track)]->setGroup(lane.group ? lane.group : before.group);
     }
+    songFromOldProject();
     return true;
 }
+#include "rack_song.inc"
 } // namespace lab

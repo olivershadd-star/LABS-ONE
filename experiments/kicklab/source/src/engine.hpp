@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -855,6 +856,15 @@ public:
     virtual void exportStarts() = 0;
     // Length of the longest pattern of the other tracks, in quarter notes.
     virtual double longestPattern() = 0;
+    // Before the conductor renders a block, without any lock held.
+    virtual void prepare() {}
+    // The finished block, after the master stage.
+    virtual void finished(float*) {}
+};
+// Where the conductor will be at the first frame of its next block.
+struct TransportState {
+    bool playing = false, song = false, restarting = false;
+    double quarters = 0., tempo = 120.;
 };
 // One effect of the catalogue, outside a pad.
 class InsertHost {
@@ -870,11 +880,25 @@ public:
     // The other tracks forward transport, tempo, Song and master to a conductor.
     void follow(Engine* newConductor) { conductor = newConductor; }
     void setMixHook(MixHook* newHook) { mixHook = newHook; }
+    // Scenes and Song of LABS ONE. The jump lands on a frame of the next block.
+    TransportState transport();
+    void forceChange(int sequence, double frame, bool rest);
+    // A track without a pattern in the scene: its sequencer is quiet, its pads still sound.
+    void setResting(bool rest);
+    bool resting() const;
+    // Every pattern of a drum track plays the same sixteen sounds, as in a group of Maschine.
+    void shareKit();
+    // Takes the patterns and the sounds of another engine, not its transport.
+    void adopt(Engine& source);
+    // Renders to a 24-bit WAV faster than real time, then finds the transport again.
+    bool exportRendered(const std::string& path, double frames, std::string& error, const std::function<void()>& start,
+                        const std::function<void()>& end = {});
     // A follower stops at `out`, before the master stage.
     void renderFollower(float* interleaved);
     void stopFollower() { stopOwn(); }
     void readPosition(int& sequence, int& step, int& playBar, int& bars, int& queued);
-    double patternQuarters();
+    double patternQuarters(int sequence = -1) const; // -1: the current one
+    unsigned filledPatterns(); // one bit for each pattern that holds something
     void jumpToSequence(int sequence); // at once, and shows its block
     PlayPosition position() const; // only for the thread that renders
     void setSequenceLength(int steps, int sequence = -1);
