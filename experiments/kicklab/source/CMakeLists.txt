@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LabsOne VERSION 0.12.0 LANGUAGES CXX)
+project(LabsOne VERSION 0.13.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Threads REQUIRED)
@@ -7,7 +7,7 @@ add_library(kicklab_engine STATIC
     src/engine.cpp src/sample_library.cpp src/kick_project_import.cpp src/host_audio.cpp vendor/tinyxml2/tinyxml2.cpp
     src/airwindows_bank_1.cpp src/airwindows_bank_2.cpp src/airwindows_bank_3.cpp
     src/airwindows_bank_4.cpp src/airwindows_bank_5.cpp src/airwindows_bank_6.cpp
-    src/airwindows_bank_7.cpp src/rack.cpp src/device.cpp src/facade.cpp src/facade_pages.cpp src/motion.cpp src/workers.cpp)
+    src/airwindows_bank_7.cpp src/rack.cpp src/device.cpp src/facade.cpp src/facade_pages.cpp src/facade_song.cpp src/motion.cpp src/workers.cpp)
 # The modules come from MODULAR, which needs C++20. Its headers stay in this library.
 add_library(labs_modules STATIC src/modules.cpp src/synth.cpp)
 set_target_properties(labs_modules PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

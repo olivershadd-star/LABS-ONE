@@ -732,6 +732,10 @@ struct Pages {
     std::function<void()> draw; // at once, before a long job
 };
 Pages& pages();
+// The inputs of the sound card, stereo at 48 kHz, on a thread of their own.
+void startCapture(std::function<void(const float*, int)> job);
+void stopCapture();
+std::string captureState();
 bool takeInvalid();
 bool quitRequested(int& code);
 // Handles queued messages and the timer, then waits for up to the given time.

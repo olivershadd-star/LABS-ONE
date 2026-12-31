@@ -1875,7 +1875,7 @@ bool Rack::open(const std::string& path, std::string& error, std::vector<std::st
         if (tag == "SONG") {
             auto& a = arrangement;
             if (!(file >> a.songMode >> a.loop >> a.loopFirst >> a.loopLast >> a.scene >> a.section >> a.grid) ||
-                a.scene < 0 || a.scene >= Scenes || a.section < 0 || a.section >= MaxSections || !(a.grid >= 0. && a.grid <= 64.))
+                a.scene < 0 || a.scene >= Scenes || a.section < 0 || a.section >= MaxSections || !(a.grid >= -1. && a.grid <= 64.))
                 return false;
         } else if (tag == "SCENE") {
             int index = -1;

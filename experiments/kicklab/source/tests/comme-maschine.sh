@@ -14,6 +14,6 @@ done
 LABS_HOME=/ni/labs-one LABS_AUDIO=none chroot "$r" /ni/labs-one/LabsOne --mesure | tee "$r/journal"
 machines=$(grep -c 'chargé en' "$r/journal") || true
 echo "$machines machines ont joué"
-if [ -d "$1/cartouches" ]; then test "$machines" -ge 7; fi
+if [ -d "$1/cartouches" ]; then test "$machines" -ge 2; fi
 grep -q '^0 refus' "$r/journal"
 rm -rf "$r"

@@ -139,6 +139,11 @@ static void wait(Rack& rack) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 static void freezing(const fs::path& work) {
+    // Without the other cartridges, two effects of KICK do the same work.
+    const auto effect = [](const char* wanted, size_t instead) {
+        return Catalogue::get().find(wanted) ? std::string(wanted) : Catalogue::get().effects("KICK")[instead]->id;
+    };
+    const std::string one = effect("anksfx.crush", 20), two = effect("rmc7.fx.13", 60);
     for (const std::string id : {"swarm", "modular", "rmc7.synthe", "rmc7.kit", "sxt", "morphor"}) {
         if (!Catalogue::get().find(id))
             continue;
@@ -146,8 +151,8 @@ static void freezing(const fs::path& work) {
         std::string error;
         const int track = rack.addDeviceTrack(id, error);
         CHECK(track == 1);
-        CHECK(rack.setDevice(track, 0, "anksfx.crush", error));
-        CHECK(rack.setDevice(track, 1, "rmc7.fx.13", error));
+        CHECK(rack.setDevice(track, 0, one, error));
+        CHECK(rack.setDevice(track, 1, two, error));
         notes(rack, track, id == "rmc7.kit" ? -12 : 0);
         const int bar = blocksOfBar(133);
         const auto listen = [&] {

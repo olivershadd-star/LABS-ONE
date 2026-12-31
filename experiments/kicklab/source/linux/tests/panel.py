@@ -91,7 +91,7 @@ check(process.returncode == 0, "le programme s'est arrêté en erreur")
 saved = [f for f in os.listdir(work + "/home") if f.endswith(".labsone")]
 check(saved, "projet non enregistré")
 project = open(work + "/home/" + saved[0], encoding="utf-8").read() if saved else ""
-check(project.startswith("LABSONE 3\nTRACKS 2\n"), "la seconde piste n'existe pas")
+check(project.startswith("LABSONE 4\nTRACKS 2\n"), "la seconde piste n'existe pas")
 check(re.search(r'^TRACK 1 1 "Sampler"', project, re.M), "la piste B n'est pas un Sampler")
 effect = re.search(r'^DEVICE 0 "([a-z0-9]+\.[^"]*)" [^\n]*', project, re.M)
 check(effect, "l'effet n'est pas dans la chaîne")

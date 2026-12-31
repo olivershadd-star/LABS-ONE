@@ -46,6 +46,9 @@ private:
 class FacadeOwner final : public lab::FacadeHost {
 public:
     explicit FacadeOwner(App& owner) : app(owner) {}
+#ifndef _WIN32
+    ~FacadeOwner() override { compat::stopCapture(); }
+#endif
     void changed() override { app.markProjectDirty(); }
     void trackChosen(int track) override {
         app.track = track;
@@ -91,13 +94,8 @@ public:
             app.face->say(utf8(app.status), 3.);
             return done;
         }
-        case ExportSong:
-            if (app.rack.conductor().snapshot().songLength)
-                app.exportCurrentPattern(true);
-            else
-                app.exportCurrentPattern(false);
-            app.face->say(utf8(app.status), 4.);
-            return true;
+        case ExportSong: exportSound(true); return true;
+        case ExportScene: exportSound(false); return true;
         case ExportTracks: exportTracks(); return true;
         case LeaveProgram:
             if (app.confirmDiscard())
@@ -177,21 +175,30 @@ public:
     std::vector<lab::HostPlace> places() override {
         auto all = media();
         all.push_back({"Bibliothèque", app.library.u8string()});
+        all.push_back({"Enregistrements", takeFolder()});
+        all.push_back({"Bounces", bounceFolder()});
         all.push_back({"Kits", app.kitLibrary.u8string()});
         all.push_back({"Kit de départ", (app.base / L"demo-kit").u8string()});
         return all;
     }
-    std::string recipeFolder() override { return (app.base / L"recettes").u8string(); }
     std::string sampleFolder() override { return app.library.u8string(); }
-    void sampling(int track, int pad) override {
-        if (app.shownTracks[size_t(track)].instrument != lab::Instrument::DrumKit &&
-            app.shownTracks[size_t(track)].instrument != lab::Instrument::Sampler) {
-            app.face->say("SAMPLING enregistre et découpe pour KICK ou SAMPLER. Choisis une de ces pistes.", 4.);
-            return;
+    std::string bounceFolder() const { return folderOf(app.library / L"Bounces"); }
+    std::string takeFolder() override { return folderOf(app.library / L"Enregistrements"); }
+    std::vector<lab::HostPlace> takes() override {
+        std::vector<lab::HostPlace> found;
+        std::error_code problem;
+        for (std::filesystem::directory_iterator it(std::filesystem::u8path(takeFolder()), problem), end; !problem && it != end; it.increment(problem)) {
+            // The takes are named by their date; what the editor writes is not one of them.
+            const auto name = it->path().stem().u8string();
+            if (it->path().extension() == ".wav" && name.size() >= 13 && name[6] == 'T' && name.find_first_not_of("0123456789-", 13) == std::string::npos)
+                found.push_back({name, it->path().u8string()});
         }
-        app.selectPad(pad);
-        app.paintSnapshotDirty = true;
-        app.openSampleEditor();
+        std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+        return found;
+    }
+    bool removeTake(const std::string& path) override {
+        std::error_code problem;
+        return std::filesystem::remove(std::filesystem::u8path(path), problem);
     }
     void showNow() override {
 #ifdef _WIN32
@@ -229,6 +236,11 @@ public:
                                  app.audioId = next < 0 ? WAVE_MAPPER : UINT(next);
                                  app.audio.start(app.audioId);
                              }});
+#ifdef _WIN32
+            lines.push_back({"Entrée", "Seulement sur la Maschine+", nullptr});
+#else
+            lines.push_back({"Entrée", compat::captureState(), nullptr});
+#endif
             lines.push_back({"État", app.audio.error ? "Indisponible" : app.audio.running ? "En marche" : "Arrêtée", nullptr});
             lines.push_back({"Charge du son", std::to_string(app.audio.renderPermille / 10) + " %", nullptr});
             lines.push_back({"Retards", std::to_string(app.audio.lateBlocks), nullptr});
@@ -239,32 +251,54 @@ public:
                              }});
         } else {
             lines.push_back({"LABS ONE", utf8(LABS_VERSION), nullptr});
-            lines.push_back({"Machines", std::to_string(lab::Catalogue::get().instruments().size() + 2), nullptr});
-            lines.push_back({"Effets", std::to_string(lab::Catalogue::get().all().size() - lab::Catalogue::get().instruments().size()), nullptr});
+            lines.push_back({"Machines", std::to_string(2 + int(bool(lab::Catalogue::get().find("morphor"))) + int(bool(lab::Catalogue::get().find("swarm")))), nullptr});
+            lines.push_back({"Effets", std::to_string(lab::Catalogue::get().effects("KICK").size()), nullptr});
             lines.push_back({"Dossier", app.base.filename().u8string(), nullptr});
         }
         return lines;
     }
 
 private:
-    void exportTracks() {
-        const auto song = app.rack.conductor().snapshot().songLength > 0;
-        const auto folder = app.base / L"exports";
+    static std::string folderOf(const std::filesystem::path& folder) {
         std::error_code problem;
         std::filesystem::create_directories(folder, problem);
+        return folder.u8string();
+    }
+    // A new name each time: an export never replaces another.
+    std::string exportPath(const std::string& name) const {
+        const auto folder = std::filesystem::u8path(folderOf(app.base / L"exports"));
+        const auto project = app.currentProject.empty() ? std::string("LABS ONE") : app.currentProject.stem().u8string();
+        std::error_code problem;
+        auto path = folder / std::filesystem::u8path(project + " - " + name + ".wav");
+        for (int number = 2; std::filesystem::exists(path, problem); ++number)
+            path = folder / std::filesystem::u8path(project + " - " + name + " " + std::to_string(number) + ".wav");
+        return path.u8string();
+    }
+    void exportSound(bool song) {
+        std::string error;
+        const auto path = exportPath(song ? "Chanson" : "Scène " + std::to_string(app.rack.song().scene + 1));
+        app.face->say("Export en cours...", 600.);
+        showNow();
+        app.audio.stop();
+        const bool done = app.rack.exportAudio(path, song, error);
+        app.audio.start(app.audioId);
+        app.face->say(done ? "Dans « exports » : " + std::filesystem::u8path(path).filename().u8string() : error, 5.);
+    }
+    void exportTracks() {
+        const bool song = app.rack.song().songMode && !app.rack.song().sections.empty();
         const auto tracks = app.rack.settings();
+        app.face->say("Export des pistes en cours...", 600.);
+        showNow();
         app.audio.stop();
         int count = 0;
         std::string error;
         for (int track = 0; track < lab::Tracks; ++track) {
-            if (!tracks[size_t(track)].used)
+            if (!tracks[size_t(track)].used || tracks[size_t(track)].frozen)
                 continue;
             for (int other = 0; other < lab::Tracks; ++other)
                 if (tracks[size_t(other)].used)
                     app.rack.setSolo(other, other == track);
-            const auto name = "Piste " + std::string(1, char('A' + track)) + ".wav";
-            const auto path = (folder / std::filesystem::u8path(name)).u8string();
-            count += song ? app.rack.conductor().exportSongWav(path, error) : app.rack.conductor().exportCurrentPatternWav(path, error);
+            count += app.rack.exportAudio(exportPath("Piste " + std::string(1, char('A' + track))), song, error);
         }
         for (int track = 0; track < lab::Tracks; ++track)
             if (tracks[size_t(track)].used)
@@ -294,6 +328,11 @@ void startFacade() {
         facade = false;
     faceOwner = std::make_unique<FacadeOwner>(*this);
     face = std::make_unique<lab::Facade>(rack, *faceOwner);
+    rack.setFolders(faceOwner->bounceFolder(), faceOwner->takeFolder());
+#ifndef _WIN32
+    if (facade)
+        compat::startCapture([this](const float* sound, int frames) { rack.feedInput(sound, frames); });
+#endif
 }
 bool facadeShown() const { return facade && face && tab == 0; }
 // The controllers and the keyboard, before the classic pages see them. True: done.
@@ -378,11 +417,11 @@ void layFacade() {
     // Left column.
     const std::array<std::array<std::pair<T, std::array<const char*, 2>>, 2>, 6> left = {
         {{{{T::Channel, {"CHANNEL", ""}}, {T::Plugin, {"PLUG-IN", ""}}}},
-         {{{T::Ideas, {"ARRANGER", ""}}, {T::Mixer, {"MIXER", ""}}}},
+         {{{T::Ideas, {"IDEAS", ""}}, {T::Mixer, {"MIXER", ""}}}},
          {{{T::Browser, {"BROWSER", "machine"}}, {T::Sampling, {"SAMPLING", ""}}}},
          {{{T::ScreenA, {"‹ PAGE", ""}}, {T::ScreenB, {"PAGE ›", ""}}}},
          {{{T::FileSave, {"FILE", "enregistrer"}}, {T::Settings, {"SETTINGS", ""}}}},
-         {{{T::Auto, {"AUTO", "courbes"}}, {T::Macro, {"MACRO", ""}}}}}};
+         {{{T::Auto, {"AUTO", ""}}, {T::Macro, {"MACRO", ""}}}}}};
     for (int row = 0; row < 6; ++row)
         for (int column = 0; column < 2; ++column) {
             const auto& [target, names] = left[size_t(row)][size_t(column)];
@@ -412,14 +451,14 @@ void layFacade() {
                                                             {T::Notes, "NOTES"}}};
     for (int index = 0; index < 8; ++index)
         button(204 + index % 2 * 108, low + 6 + index / 2 * 38, 102, 32, roles[size_t(index)].first, roles[size_t(index)].second);
-    button(204, low + 158, 210, 30, T::Lock, "LOCK", "+ lettre : gel");
+    button(204, low + 158, 210, 30, T::Lock, "LOCK", "retenir");
     facadeSpots.push_back({{432, low + 8, 420, 40}, FacadeSpot::Strip, 0, "", ""});
     for (int index = 0; index < 8; ++index)
         button(432 + index % 4 * 106, low + 60 + index / 4 * 62, 100, 56, T(int(T::GroupA) + index), "");
     const std::array<std::pair<T, std::array<const char*, 2>>, 8> transport = {{{T::Restart, {"RESTART", "boucle"}},
                                                                                {T::Erase, {"ERASE", ""}},
                                                                                {T::Tap, {"TAP", "métro"}},
-                                                                               {T::Follow, {"FOLLOW", ""}},
+                                                                               {T::Follow, {"FOLLOW", "grille"}},
                                                                                {T::PlayPause, {"PLAY", ""}},
                                                                                {T::Record, {"REC", "décompte"}},
                                                                                {T::Stop, {"STOP", ""}},
@@ -473,7 +512,7 @@ void paintFacade(HDC dc) {
                 const int track = spot.index - int(T::GroupA);
                 const auto settings = shownTracks[size_t(track)];
                 name = std::string(1, char('A' + track));
-                second = settings.used ? settings.frozen ? "gelée" : settings.name : "";
+                second = settings.used ? settings.frozen ? "figée" : settings.name : "";
             }
             const auto text1 = bright(colour) ? RGB(20, 20, 22) : RGB(225, 225, 225);
             text(dc, second.empty() ? b : Box{b.x, b.y + 2, b.w, b.h / 2}, wide(name), b.w < 90 ? 11 : 12, text1, FW_SEMIBOLD, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

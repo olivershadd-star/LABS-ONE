@@ -1897,7 +1897,64 @@ std::shared_ptr<const Engine::PreviewSample> Engine::readPreview(const std::stri
         return {};
     }
 }
-void Engine::playPreview(const PreviewSample& sample) {
+double Engine::previewSeconds(const PreviewSample& sample) {
+    return sample.file->getNumSamplesPerChannel() / double(Rate);
+}
+std::vector<double> Engine::previewPeaks(const PreviewSample& sample, double start, double end, int points) {
+    std::vector<double> peaks(size_t(std::max(1, points)));
+    const int frames = sample.file->getNumSamplesPerChannel();
+    for (int point = 0; point < points; ++point) {
+        const auto place = [&](int index) { return std::clamp(int((start + (end - start) * index / points) * frames), 0, frames); };
+        const int first = place(point), last = std::max(first + 1, place(point + 1));
+        // A long file does not need every frame for one column.
+        const int step = std::max(1, (last - first) / 400);
+        for (int frame = first; frame < std::min(last, frames); frame += step)
+            for (const auto& channel : sample.file->samples)
+                peaks[size_t(point)] = std::max(peaks[size_t(point)], double(std::abs(channel[size_t(frame)])));
+    }
+    return peaks;
+}
+std::vector<double> Engine::previewCuts(const PreviewSample& sample, SampleSplitMode mode, int setting, double bpm,
+                                        double start, double end) {
+    std::vector<double> cuts;
+    const int frames = sample.file->getNumSamplesPerChannel();
+    if (frames < 2 || end <= start)
+        return cuts;
+    if (mode == SampleSplitMode::Equal) {
+        for (int slice = 1; slice < setting; ++slice)
+            cuts.push_back(start + (end - start) * slice / setting);
+        return cuts;
+    }
+    if (mode == SampleSplitMode::Beat) {
+        const double interval = 4. * Rate * 60. / std::max(20., bpm) / setting / frames;
+        for (int slice = 1; start + slice * interval < end - interval * .1 && cuts.size() < 255; ++slice)
+            cuts.push_back(start + slice * interval);
+        return cuts;
+    }
+    // Attacks, as in createSampleSlices.
+    const float threshold = std::pow(10.f, -float(setting) / 20.f);
+    const int gap = Rate / 20, first = int(start * frames), last = int(end * frames);
+    bool above = false;
+    float envelope = 0.f;
+    int before = first;
+    for (int frame = first; frame < last && cuts.size() < 255; ++frame) {
+        float peak = 0.f;
+        for (const auto& channel : sample.file->samples)
+            peak = std::max(peak, std::abs(channel[size_t(frame)]));
+        envelope = std::max(peak, envelope * .9974f);
+        if (envelope < threshold * .5f)
+            above = false;
+        if (above || envelope < threshold)
+            continue;
+        above = true;
+        if (frame - before < gap || last - frame < gap)
+            continue;
+        cuts.push_back(double(frame) / frames);
+        before = frame;
+    }
+    return cuts;
+}
+void Engine::playPreview(const PreviewSample& sample, double start, double end) {
     std::shared_ptr<const AudioFile<float>> retired;
     {
         std::lock_guard<std::mutex> lock(impl->audioMutex);
@@ -1905,6 +1962,8 @@ void Engine::playPreview(const PreviewSample& sample) {
         player.stop();
         retired = player.replaceFile(sample.file);
         player.edit = {};
+        player.edit.start = std::clamp(start, 0., .999);
+        player.edit.end = std::clamp(end, player.edit.start + .0001, 1.);
         player.resetMix();
         player.trigger();
     }
@@ -3912,7 +3971,12 @@ void Engine::setNoteRepeat(bool enabled, bool arpeggiator) {
 }
 void Engine::setRepeatDivision(int division) {
     std::lock_guard<std::mutex> lock(impl->mutex);
-    impl->state.repeatDivision = division <= 4 ? 4 : division <= 8 ? 8 : division <= 16 ? 16 : 32;
+    // 6, 12, 24 and 48 are the triplets.
+    for (const int one : {4, 6, 8, 12, 16, 24, 32, 48})
+        if (division <= one || one == 48) {
+            impl->state.repeatDivision = one;
+            break;
+        }
     impl->untilRepeat = 0;
 }
 void Engine::setRepeatVoice(int pad, int semitones, bool held, int velocity) {

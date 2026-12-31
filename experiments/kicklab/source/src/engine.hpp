@@ -941,7 +941,12 @@ public:
     bool undoSampleEdit(int pad, std::string& error);
     struct PreviewSample;
     static std::shared_ptr<const PreviewSample> readPreview(const std::string& path, std::string& error);
-    void playPreview(const PreviewSample& sample);
+    void playPreview(const PreviewSample& sample, double start = 0., double end = 1.);
+    // What the two screens show of a sample: the peaks between two places, and where it can be cut.
+    static std::vector<double> previewPeaks(const PreviewSample& sample, double start, double end, int points);
+    static std::vector<double> previewCuts(const PreviewSample& sample, SampleSplitMode mode, int setting, double bpm,
+                                           double start, double end);
+    static double previewSeconds(const PreviewSample& sample);
     bool preview(const std::string& path, std::string& error);
     void stopPreview();
     void trigger(int pad);

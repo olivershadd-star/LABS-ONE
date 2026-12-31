@@ -136,6 +136,31 @@ void Rack::setSongMode(bool on) {
     }
     applyScene();
 }
+void Rack::play(bool on) {
+    bool over = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        over = on && songOver;
+    }
+    if (over)
+        restartSong();
+    engines[0]->setPlaying(on);
+}
+void Rack::halt() {
+    engines[0]->stop();
+    const auto waits = songPlace();
+    if (waits.queuedSection >= 0)
+        chooseSection(waits.queuedSection);
+    else if (waits.queuedScene >= 0)
+        chooseScene(waits.queuedScene);
+    else
+        for (int track = 0; track < Tracks; ++track)
+            if (waits.queuedPatterns[size_t(track)] != SamePattern)
+                choosePattern(track, waits.queuedPatterns[size_t(track)]);
+    std::lock_guard<std::mutex> lock(mutex);
+    queuedScene = queuedSection = -1;
+    queuedPatterns.fill(SamePattern);
+}
 void Rack::restartSong() {
     const bool playing = engines[0]->snapshot().playing;
     engines[0]->stop();
@@ -177,7 +202,17 @@ int Rack::ensurePattern(int track) {
             return soon;
     }
     const int free = freePattern(track);
-    if (free >= 0)
+    if (free < 0)
+        return free;
+    if (track && engines[0]->transport().playing) { // it rests: nothing is cut, so it lands at once, in time with the scene
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            timeline.scenes[size_t(timeline.scene)].patterns[size_t(track)] = free;
+            queuedPatterns[size_t(track)] = SamePattern;
+        }
+        engines[size_t(track)]->jumpToSequence(free);
+        engines[size_t(track)]->setResting(false);
+    } else
         choosePattern(track, free);
     return free;
 }
@@ -259,6 +294,53 @@ void Rack::copyScene(int from, int to) {
     if (to == song().scene && !engines[0]->transport().playing)
         applyScene();
 }
+bool Rack::duplicateTrack(int from, int to, bool notes, std::string& error) {
+    if (from < 0 || from >= Tracks || to < 0 || to >= Tracks || from == to || !engines[size_t(from)])
+        return false;
+    const auto here = track(from);
+    if (here.loop.on) {
+        if (engines[size_t(to)] && !removeTrack(to)) {
+            error = "La lettre A mène le tempo : un bounce ne va pas dessus.";
+            return false;
+        }
+        return addLoop(here.loop.file, here.loop.bars, here.loop.tempo, to, error);
+    }
+    const auto text = construction(from, error);
+    if (text.empty())
+        return false;
+    if (to > 0 && engines[size_t(to)])
+        removeTrack(to);
+    if (!engines[size_t(to)] && addTrack(Instrument::Sampler, error, to) != to)
+        return false;
+    if (!rebuildFrom(to, text, error))
+        return false;
+    setLevel(to, here.level);
+    setPan(to, here.pan);
+    if (!notes) {
+        const auto blank = std::make_unique<Engine>();
+        for (int sequence = 0; sequence < Sequences; ++sequence) {
+            EditTarget target;
+            target.scope = EditScope::Sequence;
+            target.sequence = sequence;
+            const auto empty = blank->captureEdit(target);
+            engines[size_t(to)]->applyEdit(target, empty.get(), error);
+        }
+        editMotion(to, [](TrackMotion& motion) {
+            for (auto& locks : motion.locks)
+                locks.clear();
+        });
+    }
+    editSong([&](SongData& data) {
+        for (int scene = 0; scene < Scenes; ++scene)
+            data.scenes[size_t(scene)].patterns[size_t(to)] =
+                notes ? data.scenes[size_t(scene)].patterns[size_t(from)] : scene == data.scene ? 0 : NoPattern;
+    });
+    const int now = song().scenes[size_t(song().scene)].patterns[size_t(to)];
+    if (now >= 0)
+        engines[size_t(to)]->jumpToSequence(now);
+    engines[size_t(to)]->setResting(now < 0);
+    return true;
+}
 void Rack::shareKits() {
     for (int track = 0; track < Tracks; ++track)
         if (engines[size_t(track)] && this->track(track).instrument == Instrument::DrumKit)
@@ -327,11 +409,6 @@ void Rack::prepare() {
             return;
         const double framesPerQuarter = Rate * 60. / now.tempo;
         const double reach = now.quarters + (Block - .5) / framesPerQuarter, slack = 1. / framesPerQuarter;
-        const auto line = [&]() {
-            if (timeline.grid <= 0.)
-                return now.quarters;
-            return sceneStart + std::ceil((now.quarters - slack - sceneStart) / timeline.grid) * timeline.grid;
-        };
         const auto lengthOf = [&](const SectionData& section) {
             if (section.bars > 0)
                 return section.bars * 4.;
@@ -342,6 +419,17 @@ void Rack::prepare() {
                     longest = std::max(longest, engines[size_t(track)]->patternQuarters(scene.patterns[size_t(track)]) /
                                                     strips[size_t(track)]->settings.speed);
             return longest > 0. ? longest : 4.;
+        };
+        const auto line = [&]() {
+            if (timeline.grid == 0.)
+                return now.quarters;
+            if (timeline.grid < 0.) {
+                const double length = timeline.songMode && timeline.section < int(timeline.sections.size())
+                                          ? lengthOf(timeline.sections[size_t(timeline.section)])
+                                          : lengthOf({timeline.scene, 0});
+                return sceneStart + std::ceil((now.quarters - slack - sceneStart) / length) * length;
+            }
+            return sceneStart + std::ceil((now.quarters - slack - sceneStart) / timeline.grid) * timeline.grid;
         };
         const int sections = int(timeline.sections.size());
         double at = -1.;

@@ -509,6 +509,9 @@ public:
             closeMidi();
             closeMidiOutput();
             audio.stop();
+#ifndef _WIN32
+            compat::stopCapture(); // it feeds the rack
+#endif
             // The machines leave before their libraries.
             face.reset();
             rack.reset();

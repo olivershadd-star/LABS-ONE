@@ -52,7 +52,15 @@ struct Owner final : FacadeHost {
     bool fileJob(FileJob job, const std::string&) override { return saved += job == SaveProject, true; }
     std::vector<HostPlace> projects() override { return {{"Un", "un"}, {"Deux", "deux"}}; }
     std::vector<HostPlace> places() override { return {{"Kit", kit.u8string()}, {"Travail", work.u8string()}}; }
-    std::string recipeFolder() override { return (work / "recettes").u8string(); }
+    std::string takeFolder() override { return (work / "prises").u8string(); }
+    std::vector<HostPlace> takes() override {
+        std::vector<HostPlace> all;
+        std::error_code problem;
+        for (const auto& file : fs::directory_iterator(work / "prises", problem))
+            if (file.is_regular_file())
+                all.push_back({file.path().stem().u8string(), file.path().u8string()});
+        return all;
+    }
     std::vector<HostSetting> settings(int) override { return {{"Un réglage", "1", [](int) {}}, {"Un texte", "2", nullptr}}; }
     bool askName(const std::string&, std::string& name) override { return name = "Essai", true; }
 };
@@ -64,6 +72,9 @@ struct Desk {
     explicit Desk(const fs::path& kit, const fs::path& work) {
         owner.kit = kit;
         owner.work = work;
+        fs::create_directories(work / "prises");
+        fs::create_directories(work / "bounces");
+        rack.setFolders((work / "bounces").u8string(), (work / "prises").u8string());
         std::string error;
         int pad = 0;
         for (const char* name : {"01-Kick.wav", "02-Snare.wav", "03-Closed-Hat.wav", "04-Open-Hat.wav"})
@@ -147,6 +158,115 @@ static std::vector<int> fillTracks(Desk& desk) {
     desk.face->reset();
     return tracks;
 }
+// The door of every page, as the hand would open it.
+static bool enter(Desk& desk, V view) {
+    auto& face = *desk.face;
+    switch (view) {
+    case V::Plug: desk.press(B::Plugin); break;
+    case V::Channel: desk.press(B::Channel); break;
+    case V::Machine: desk.with(B::Shift, B::Browser); break;
+    case V::Browser: desk.press(B::Browser); break;
+    case V::Mixer: desk.press(B::Mixer); break;
+    case V::Pads: desk.press(B::PadMode); break;
+    case V::Keys: desk.press(B::Keyboard); break;
+    case V::Chords: desk.press(B::Chords); break;
+    case V::Step: desk.press(B::Step); break;
+    case V::Bounce:
+        desk.press(B::PadMode);
+        desk.with(B::Shift, B::Soft6);
+        break;
+    case V::Arranger: desk.press(B::Ideas); break;
+    case V::Macro: desk.press(B::Macro); break;
+    case V::File: desk.press(B::FileSave); break;
+    case V::Settings: desk.press(B::Settings); break;
+    case V::Sampling: desk.press(B::Sampling); break;
+    case V::Grid: desk.with(B::Shift, B::Follow); break;
+    case V::Scene: face.button(B::Scene, true); break;
+    case V::Pattern: face.button(B::Pattern, true); break;
+    case V::Events: face.button(B::Events, true); break;
+    case V::Variation: face.button(B::Variation, true); break;
+    case V::Repeat: face.button(B::NoteRepeat, true); break;
+    case V::Mute: face.button(B::Mute, true); break;
+    case V::Select: face.button(B::Select, true); break;
+    case V::Duplicate: face.button(B::Duplicate, true); break;
+    case V::Length: face.button(B::Record, true); break;
+    default: break;
+    }
+    return face.view() == view;
+}
+static B door(V view) {
+    static const std::array<B, int(V::Count)> doors = {B::Plugin, B::Browser, B::Channel, B::Mixer, B::PadMode, B::Keyboard, B::Chords, B::Step, B::PadMode,
+                                                       B::Browser, B::Ideas, B::Macro, B::FileSave, B::Settings, B::Sampling, B::Follow, B::Scene,
+                                                       B::Pattern, B::Events, B::Variation, B::NoteRepeat, B::Mute, B::Select, B::Duplicate, B::Record};
+    return doors[size_t(view)];
+}
+static bool heldPage(V view) {
+    return view >= V::Scene && view < V::Count;
+}
+static void letGo(Desk& desk) {
+    for (int index = 0; index < int(B::Count); ++index)
+        desk.face->button(B(index), false);
+}
+// From any page, the way out that the screen names brings back to the start.
+static void noDeadEnd(const fs::path& kit, const fs::path& work) {
+    Desk desk(kit, work);
+    const auto tracks = fillTracks(desk);
+    auto& face = *desk.face;
+    int pages = 0;
+    const auto start = [&](int track) {
+        letGo(desk);
+        desk.press(B::Plugin);
+        face.choose(track);
+        desk.press(B::Plugin);
+        CHECK(face.view() == V::Plug && face.exitHint().empty());
+    };
+    for (const int track : tracks)
+        for (int at = 1; at < int(V::Count); ++at) {
+            const V view = V(at);
+            start(track);
+            const auto where = "piste " + std::to_string(track) + ", page " + std::to_string(at);
+            if (!enter(desk, view)) {
+                std::printf("ÉCHEC page fermée : %s, vue %d\n", where.c_str(), int(face.view()));
+                ++failures;
+                continue;
+            }
+            ++pages;
+            if (view == V::Channel) // the second page of the start: PLUG-IN goes back
+                continue;
+            CHECK(!face.exitHint().empty() && desk.shows(face.exitHint()));
+            if (heldPage(view)) {
+                // Released: gone. Pinned with Button 1: it stays, then its button closes it.
+                CHECK(face.exitHint() == "Relâche : sortir");
+                face.button(door(view), false);
+                CHECK(face.view() == V::Plug);
+                start(track);
+                enter(desk, view);
+                desk.press(B::Soft1);
+                face.button(door(view), false);
+                CHECK(face.view() == view && face.pinnedPage());
+                CHECK(desk.shows("FERMER") && desk.shows(face.exitHint()));
+                desk.press(door(view));
+                if (face.view() != V::Plug) {
+                    std::printf("ÉCHEC page verrouillée sans sortie : %s\n", where.c_str());
+                    ++failures;
+                }
+                start(track);
+                enter(desk, view);
+                desk.press(B::Soft1);
+                face.button(door(view), false);
+                desk.press(B::Soft1); // FERMER
+                CHECK(face.view() == V::Plug);
+            } else {
+                desk.press(door(view));
+                if (face.view() != V::Plug) {
+                    std::printf("ÉCHEC sans sortie : %s, vue %d\n", where.c_str(), int(face.view()));
+                    ++failures;
+                }
+            }
+        }
+    letGo(desk);
+    std::printf("%d pages ouvertes puis quittées\n", pages);
+}
 static void everyButton(const fs::path& kit, const fs::path& work) {
     Desk desk(kit, work);
     const auto tracks = fillTracks(desk);
@@ -155,16 +275,14 @@ static void everyButton(const fs::path& kit, const fs::path& work) {
         for (int view = 0; view < int(V::Count); ++view)
             for (const bool shift : {false, true})
                 for (int index = 0; index < int(B::Slide); ++index) {
-                    static const std::array<B, int(V::Count)> doors = {B::Plugin, B::Browser, B::Channel, B::Mixer, B::Step, B::Auto,
-                                                                      B::Keyboard, B::Chords, B::Browser, B::Ideas, B::Scene, B::Pattern,
-                                                                      B::Events, B::Variation, B::Variation, B::Macro, B::FileSave, B::Settings};
                     if (index == int(B::PlayPause) || index == int(B::Restart) || (index >= int(B::GroupA) && index <= int(B::GroupH) && index % 3))
                         continue;
+                    letGo(desk);
+                    if (!desk.rack.track(track).used) // DUPLICATE and ERASE do their work
+                        break;
+                    desk.press(B::Plugin);
                     desk.face->choose(track);
-                    if (view == int(V::Machine) || view == int(V::Pages))
-                        desk.with(B::Shift, doors[size_t(view)]);
-                    else
-                        desk.press(doors[size_t(view)]);
+                    enter(desk, V(view));
                     const auto where = "piste " + std::to_string(track) + ", page " + std::to_string(view) + ", bouton " + std::to_string(index) + (shift ? " + SHIFT" : "");
                     if (index % 9 == 0)
                         desk.look(where.c_str());
@@ -178,13 +296,14 @@ static void everyButton(const fs::path& kit, const fs::path& work) {
                         desk.hit(index % 16);
                         desk.look(where.c_str());
                     }
-                    // Freezing is tried apart.
-                    for (int other = 0; other < Tracks; ++other)
-                        if (desk.rack.track(other).frozen) {
-                            std::string error;
-                            desk.rack.thaw(other, error);
-                        }
                     ++tried;
+                    // Whatever was pressed, PLUG-IN goes back to the start.
+                    letGo(desk);
+                    desk.press(B::Plugin);
+                    if (desk.face->view() != V::Plug) {
+                        std::printf("ÉCHEC sans retour : %s\n", where.c_str());
+                        ++failures;
+                    }
                 }
     std::printf("%d appuis sur %zu sortes de pistes\n", tried, tracks.size());
 }
@@ -232,7 +351,7 @@ static void plan(const fs::path& kit, const fs::path& work) {
     CHECK(face.padLamp(4).state == Facade::Lamp::Bright && face.padLamp(5).state == Facade::Lamp::Off);
     // A step that is held and turned stays, one that is only touched leaves.
     face.pad(4, 100);
-    face.knob(1, -.45);
+    face.knob(2, -.45);
     face.pad(4, 0);
     CHECK(desk.notesOf(0) == 2);
     CHECK(desk.rack.conductor().snapshot().sequences[0].drumEvents[1][4].velocity < 100);
@@ -310,7 +429,7 @@ static void plan(const fs::path& kit, const fs::path& work) {
     int voices = 0;
     desk.rack.engine(2).snapshot().sequences[0].forMelodyNotes(4, [&](int, const StepEvent&) { ++voices; });
     CHECK(voices == 3);
-    // A curve with words, a macro, a knob held by AUTO.
+    // AUTO held and a knob: its gesture is written. MACRO held and a knob: the macro learns it.
     desk.press(B::Plugin);
     for (int guard = 0; guard < 30; ++guard)
         desk.press(B::Left);
@@ -319,54 +438,226 @@ static void plan(const fs::path& kit, const fs::path& work) {
     face.button(B::Auto, false);
     CHECK(desk.rack.motion(2).curves[0].data);
     CHECK(face.view() == V::Plug);
-    desk.press(B::Auto);
-    CHECK(face.view() == V::Curves);
-    desk.press(B::Soft3);
-    desk.hit(0);
-    desk.hit(3);
-    CHECK(desk.rack.motion(2).curves[0].words == "Ouvre Oscille");
-    desk.press(B::Plugin);
     face.button(B::Macro, true);
     face.knob(1, .2);
     face.button(B::Macro, false);
     CHECK(desk.rack.motion(2).macros[0].ways.size() == 1);
-    // Two scenes under the touch strip.
-    desk.with(B::Shift, B::Lock);
-    desk.press(B::Soft5);
-    desk.press(B::Plugin);
-    face.knob(2, .3);
-    desk.with(B::Shift, B::Lock);
-    desk.press(B::Soft6);
-    CHECK(desk.rack.motion(2).scenes[0].values.size() == 1);
-    face.strip(.5);
-    CHECK(std::abs(desk.rack.motion(2).blend - .5) < 1e-6);
-    // LOCK and a letter freeze, the same gesture thaws.
+    // LOCK keeps the settings, LOCK again gives them back.
+    const auto cutoff = [&] { return desk.rack.device(2, -1)->get(desk.rack.device(2, -1)->pages()[0].parameters[2]); };
+    const double before = cutoff();
     desk.press(B::Lock);
-    desk.press(B::GroupC);
-    for (int guard = 0; guard < 400 && !desk.rack.track(2).frozen; ++guard) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-        face.tick();
-    }
-    CHECK(desk.rack.track(2).frozen);
-    CHECK(desk.shows("Piste gelée."));
-    CHECK(face.lamp(B::GroupC).colour == 0xa9dcff);
+    face.knob(2, before > .5 ? -.4 : .4);
+    CHECK(std::abs(cutoff() - before) > .05);
     desk.press(B::Lock);
-    desk.press(B::GroupC);
-    CHECK(!desk.rack.track(2).frozen && desk.rack.chainLength(2) == 1);
-    // A recipe goes on another track.
-    desk.press(B::Plugin);
-    desk.press(B::Soft8);
-    CHECK(fs::exists(work / "recettes" / "Essai.labsrecette"));
-    desk.press(B::GroupF);
-    face.encoder(100);
-    desk.press(B::Soft8);
-    CHECK(desk.rack.track(5).source.id == "swarm" && desk.rack.chainLength(5) == 1);
+    CHECK(std::abs(cutoff() - before) < 1e-6);
     // The sounds of a machine.
     desk.press(B::Browser);
     face.encoder(3);
-    CHECK(desk.rack.device(5, -1)->currentSound == 3);
+    CHECK(desk.rack.device(2, -1)->currentSound == 3);
     desk.with(B::Shift, B::FileSave);
     CHECK(desk.owner.saved == 1);
+}
+static void song(const fs::path& kit, const fs::path& work) {
+    Desk desk(kit, work);
+    auto& face = *desk.face;
+    const auto steps = [&](std::initializer_list<int> pads) {
+        for (const int pad : pads)
+            desk.hit(pad);
+    };
+    // Scene 1, pattern 1; then a second pattern: PATTERN and an unlit pad.
+    desk.hit(0);
+    desk.press(B::Step);
+    steps({0, 4, 8, 12});
+    face.button(B::Pattern, true);
+    CHECK(face.view() == V::Pattern && face.padLamp(0).state == Facade::Lamp::Bright && face.padLamp(1).state == Facade::Lamp::Off);
+    desk.hit(1);
+    face.button(B::Pattern, false);
+    CHECK(face.view() == V::Step);
+    CHECK(desk.rack.song().scenes[0].patterns[0] == 1 && desk.notesOf(0) == 0);
+    steps({2});
+    CHECK(desk.notesOf(0) == 1);
+    // A new scene, empty. Writing a step gives it a free pattern, the others keep theirs.
+    face.button(B::Scene, true);
+    desk.hit(1);
+    face.button(B::Scene, false);
+    CHECK(desk.rack.song().scene == 1 && desk.rack.song().scenes[1].patterns[0] == NoPattern);
+    steps({0, 1});
+    CHECK(desk.rack.song().scenes[1].patterns[0] == 2 && desk.notesOf(0) == 2);
+    face.button(B::Scene, true);
+    desk.hit(0);
+    face.button(B::Scene, false);
+    CHECK(desk.rack.song().scene == 0 && desk.notesOf(0) == 1);
+    // The same while it plays, on a second letter that rests.
+    std::string error;
+    const int second = desk.rack.addTrack(Instrument::DrumKit, error, 1);
+    CHECK(second == 1);
+    for (int pad = 0; pad < 2; ++pad)
+        desk.rack.engine(1).load(pad, (kit / "02-Snare.wav").u8string(), error);
+    face.choose(1);
+    face.button(B::Pattern, true);
+    desk.press(B::Soft2); // RETIRER
+    face.button(B::Pattern, false);
+    CHECK(desk.rack.song().scenes[0].patterns[1] == NoPattern);
+    desk.press(B::PlayPause);
+    desk.play(40);
+    desk.press(B::Plugin);
+    desk.press(B::Step);
+    steps({0, 8});
+    CHECK(desk.rack.song().scenes[0].patterns[1] >= 0 && desk.notesOf(1) == 2 && !desk.rack.engine(1).resting());
+    // Scenes wait for the grid, then start.
+    face.button(B::Scene, true);
+    desk.hit(1);
+    desk.look("la scène attend");
+    CHECK(face.padLamp(1).state == Facade::Lamp::Flash && desk.rack.song().scene == 0);
+    face.button(B::Scene, false);
+    desk.play(int(2.2 * 48000 / Block));
+    CHECK(desk.rack.song().scene == 1);
+    desk.press(B::Stop);
+    // The song: APPEND and the scenes in their order.
+    face.button(B::Scene, true);
+    desk.press(B::Soft3);
+    for (const int pad : {0, 1, 0})
+        desk.hit(pad);
+    face.button(B::Scene, false);
+    CHECK(desk.rack.song().sections.size() == 3);
+    desk.with(B::Shift, B::Scene);
+    CHECK(desk.rack.song().songMode);
+    desk.press(B::Ideas);
+    CHECK(desk.shows("CHANSON") && desk.shows("3.  Scène 1"));
+    face.button(B::Scene, true);
+    desk.hit(3); // an unlit pad: one more section
+    CHECK(desk.rack.song().sections.size() == 4);
+    desk.press(B::Soft6); // RETIRER
+    CHECK(desk.rack.song().sections.size() == 3);
+    face.button(B::Scene, false);
+    desk.with(B::Shift, B::Restart);
+    CHECK(!desk.rack.song().loop);
+    desk.press(B::Restart);
+    desk.play(int(7. * 48000 / Block));
+    CHECK(!desk.rack.conductor().snapshot().playing && desk.rack.song().section == 2);
+}
+static void bounce(const fs::path& kit, const fs::path& work) {
+    Desk desk(kit, work);
+    auto& face = *desk.face;
+    desk.hit(0);
+    desk.press(B::Step);
+    for (const int pad : {0, 4, 8, 12})
+        desk.hit(pad);
+    std::string error;
+    const int track = desk.rack.addTrack(Instrument::DrumKit, error, 1);
+    CHECK(track == 1);
+    desk.rack.engine(1).load(0, (kit / "02-Snare.wav").u8string(), error);
+    face.choose(1);
+    desk.press(B::PadMode);
+    desk.press(B::Step);
+    desk.hit(0);
+    desk.hit(2);
+    desk.press(B::PadMode);
+    CHECK(face.view() == V::Pads);
+    desk.with(B::Shift, B::Soft6);
+    CHECK(face.view() == V::Bounce);
+    for (int turn = 0; turn < 4; ++turn)
+        face.knob(0, -.2);
+    CHECK(desk.shows("MESURES"));
+    const auto settle = [&](int blocks) {
+        for (int part = 0; part < 100 && desk.rack.recording().state != RecordState::Idle; ++part) {
+            desk.play(blocks / 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            face.tick();
+        }
+        for (int part = 0; part < 20; ++part) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            face.tick();
+        }
+    };
+    const int bar = int(2. * 48000 / Block);
+    // ANNULER, then FIGER: the audio goes on the first empty letter, the construction sleeps.
+    desk.press(B::Soft2);
+    CHECK(desk.rack.recording().state == RecordState::Waiting && desk.shows("PLAY"));
+    desk.press(B::Soft8);
+    CHECK(desk.rack.recording().state == RecordState::Idle && face.view() == V::Bounce);
+    desk.press(B::Soft2);
+    desk.press(B::PlayPause);
+    settle(bar);
+    CHECK(desk.rack.track(2).loop.on && desk.rack.track(2).loop.source == 1 && desk.rack.track(1).frozen);
+    CHECK(desk.shows("dort"));
+    // A sleeping letter takes no step.
+    desk.press(B::PadMode);
+    const int notes = desk.notesOf(1);
+    desk.press(B::Step);
+    desk.hit(6);
+    CHECK(desk.notesOf(1) == notes);
+    desk.press(B::PadMode);
+    desk.with(B::Shift, B::Soft6);
+    desk.press(B::Soft3); // REPRENDRE
+    CHECK(!desk.rack.track(1).frozen && desk.rack.track(2).loop.live && desk.notesOf(1) == notes);
+    desk.press(B::Soft4); // REBOUNCER
+    settle(bar);
+    CHECK(!desk.rack.track(2).loop.live && desk.rack.track(1).frozen);
+    desk.press(B::Soft3);
+    desk.press(B::Soft5); // AUDIO
+    CHECK(!desk.rack.track(2).loop.live);
+    CHECK(desk.play(bar) > 1e-3);
+    desk.press(B::PadMode);
+    CHECK(face.view() == V::Plug);
+}
+static void sampling(const fs::path& kit, const fs::path& work) {
+    fs::remove_all(work / "prises"); // of the run before
+    Desk desk(kit, work);
+    auto& face = *desk.face;
+    desk.hit(6); // an empty pad
+    desk.press(B::Sampling);
+    CHECK(desk.shows("DÉMARRER") && desk.shows("Aucune prise encore."));
+    std::vector<float> silence(512), tone(512);
+    for (int frame = 0; frame < 256; ++frame)
+        tone[size_t(frame * 2)] = tone[size_t(frame * 2 + 1)] = float(.5 * std::sin(frame * .147262));
+    const auto feed = [&](const std::vector<float>& sound, int times) {
+        for (int at = 0; at < times; ++at) {
+            desk.rack.feedInput(sound.data(), 256);
+            desk.play(256 / Block);
+        }
+    };
+    // It waits for the sound; ANNULER leaves the pad as it was.
+    desk.press(B::Soft5);
+    feed(silence, 20);
+    CHECK(desk.rack.recording().state == RecordState::Waiting && desk.shows("ANNULER"));
+    desk.press(B::Soft6);
+    CHECK(desk.rack.recording().state == RecordState::Idle);
+    desk.press(B::Soft5);
+    feed(silence, 20);
+    feed(tone, 190);
+    CHECK(desk.rack.recording().state == RecordState::Recording);
+    desk.press(B::Soft5);
+    for (int part = 0; part < 60; ++part) {
+        desk.play(4);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        face.tick();
+    }
+    CHECK(!desk.rack.engine(0).snapshot().paths[6].empty());
+    // EDIT: begin and end with two knobs, a job with Button 8.
+    desk.press(B::Soft2);
+    face.knob(0, .2);
+    CHECK(desk.rack.engine(0).padEdit(6).start > .05);
+    desk.press(B::Soft8);
+    CHECK(desk.rack.engine(0).padEdit(6).start < .001 && desk.shows("DÉBUT"));
+    // SLICE in eight, then on a free letter.
+    desk.press(B::Soft3);
+    face.knob(0, .07);
+    CHECK(desk.shows("8 TRANCHES"));
+    desk.hit(3);
+    CHECK(desk.play(20) > 1e-3);
+    desk.press(B::Soft8);
+    CHECK(desk.shows("OÙ LES POSER ?"));
+    desk.press(B::Soft8);
+    CHECK(desk.rack.track(1).used && face.track() == 1);
+    const auto shown = desk.rack.engine(1).snapshot();
+    int count = 0;
+    for (const auto& path : shown.paths)
+        count += !path.empty();
+    CHECK(count == 8);
+    face.pad(5, 100);
+    CHECK(desk.play(20) > 1e-3);
+    face.pad(5, 0);
 }
 int main(int argc, char** argv) {
     if (argc < 4)
@@ -375,9 +666,21 @@ int main(int argc, char** argv) {
     fs::create_directories(work);
     if (std::string(argv[1]) != "-")
         Catalogue::get().open(argv[1]);
-    plan(fs::u8path(argv[2]), work);
-    everyButton(fs::u8path(argv[2]), work);
-    monkey(fs::u8path(argv[2]), work, argc > 4 ? std::atoi(argv[4]) : 6000);
+    const fs::path kit = fs::u8path(argv[2]);
+    // One part at a time when it is named, so that they can run side by side.
+    const std::string part = argc > 5 ? argv[5] : "tout";
+    const auto wanted = [&](const char* name) { return part == "tout" || part == name; };
+    if (wanted("gestes")) {
+        plan(kit, work);
+        song(kit, work);
+        bounce(kit, work);
+        sampling(kit, work);
+        noDeadEnd(kit, work);
+    }
+    if (wanted("boutons"))
+        everyButton(kit, work);
+    if (wanted("hasard"))
+        monkey(kit, work, argc > 4 ? std::atoi(argv[4]) : 6000);
     Catalogue::get().close();
     std::printf(failures ? "%d échecs\n" : "Façade : tout est bon\n", failures);
     return failures != 0;

@@ -32,20 +32,6 @@ const std::vector<Scale>& scales() {
                                            {"Quintes", {0, 7}}};
     return all;
 }
-struct Speed {
-    double value;
-    const char* name;
-};
-constexpr std::array<Speed, 9> Speeds = {{{.25, "x1/4"},
-                                          {.5, "x1/2"},
-                                          {2. / 3., "x2/3"},
-                                          {.75, "x3/4"},
-                                          {1., "x1"},
-                                          {4. / 3., "x4/3"},
-                                          {1.5, "x3/2"},
-                                          {2., "x2"},
-                                          {4., "x4"}}};
-constexpr std::array<double, 11> CurveBars = {.25, .5, 1., 2., 3., 4., 6., 8., 12., 16., 32.};
 constexpr double MostLevel = 1.25;
 std::string percent(double value) {
     return std::to_string(int(std::lround(value * 100.))) + " %";
@@ -64,9 +50,6 @@ std::string levelText(double level) {
 std::string panText(double pan) {
     const int place = int(std::lround(pan * 100.));
     return !place ? "Centre" : (place < 0 ? "G " : "D ") + std::to_string(std::abs(place));
-}
-std::string barsText(double bars) {
-    return bars < 1. ? "1/" + std::to_string(int(std::lround(1. / bars))) + " mes." : decimal(bars, 0, " mes.");
 }
 template <class T, size_t N> int nearest(const std::array<T, N>& values, double wanted) {
     int best = 0;
@@ -124,13 +107,19 @@ void Facade::reset() {
     memory = {};
     undone.clear();
     redone.clear();
-    captured = {};
+    snapshot = {};
     lastTarget = {};
+    holder = Button::Count;
+    pinned = autoLatch = repeatLock = append = replacing = false;
+    below = homeView = View::Plug;
+    sceneBank = 0;
+    slices = {};
+    rack.shareKits();
     current = 0;
     depth = TrackLevel;
     stop = page = chosenPad = 0;
     mode = View::Plug;
-    shift = lockLatch = recordArmed = padNotes = false;
+    shift = recordArmed = padNotes = false;
     encoderRole = stripRole = Button::Count;
     heldStep = -1;
     soundList = {};
@@ -153,6 +142,8 @@ void Facade::say(const std::string& text, double seconds) {
 void Facade::read(bool all) {
     tracks = rack.settings();
     status = rack.status();
+    timeline = rack.song();
+    place = rack.songPlace();
     if (all || stale || !engine().refreshRuntimeSnapshot(*shown))
         engine().snapshotInto(*shown);
     stale = false;
@@ -364,7 +355,13 @@ std::vector<Facade::Stop> Facade::stops() {
             ++all.back().pageCount;
         }
     };
-    if (isKick(current)) {
+    if (tracks[size_t(current)].loop.on) {
+        Stop audio;
+        audio.kind = Stop::Audio;
+        audio.slot = -1;
+        audio.name = "AUDIO";
+        all.push_back(audio);
+    } else if (isKick(current)) {
         Stop kit;
         kit.kind = Stop::Kit;
         kit.slot = -1;
@@ -406,7 +403,7 @@ std::string Facade::stopName(const Stop& item) const {
     return item.kind == Stop::Empty ? "Place libre" : item.name;
 }
 void Facade::moveStop(int way) {
-    if (mode != View::Plug && mode != View::Pages && mode != View::Channel)
+    if (base() != View::Plug && base() != View::Channel)
         open(View::Plug);
     const int count = int(stops().size());
     stop = std::clamp(stop + way, 0, count - 1);
@@ -866,7 +863,7 @@ void Facade::motionKnob(MotionTarget target, double value) {
         say("Macro " + std::to_string(macroAt + 1) + " : " + lastName + ", de " + percent(low) + " à " + percent(value) + ".");
         return;
     }
-    if (!down[size_t(Button::Auto)] || target.device >= PadTarget)
+    if (!(down[size_t(Button::Auto)] || autoLatch) || target.device >= PadTarget)
         return;
     usedHold = true;
     rack.editMotion(current, [&](TrackMotion& motion) {
@@ -903,7 +900,7 @@ void Facade::motionKnob(MotionTarget target, double value) {
             point = at;
         } else
             data.fill(float(value));
-        recordingLane = lane = found;
+        recordingLane = found;
         curve.data = std::make_shared<const CurveData>(data);
     });
 }
@@ -935,44 +932,6 @@ std::string Facade::targetLabel(MotionTarget target) {
                         return one.labels[size_t(knob)];
     return text.parameter;
 }
-// The last knob that moved, the strip, then the knobs of the module on the screen.
-std::vector<MotionTarget> Facade::targetChoices() {
-    std::vector<MotionTarget> all{{}, {StripTarget, 0}, {StripTarget, 1}};
-    if (lastTarget)
-        all.insert(all.begin() + 1, lastTarget);
-    const auto item = stopHere();
-    if (item.kind == Stop::Section)
-        for (const int index : item.pages)
-            for (const int parameter : item.device->pages()[size_t(index)].parameters)
-                if (parameter >= 0 && all.size() < 200)
-                    all.push_back({item.device->uid(), parameter});
-    if (isKick(current) || item.kind == Stop::Sample)
-        for (int parameter = 0; parameter < int(PadLockParameter::Drift); ++parameter)
-            all.push_back({PadTarget + chosenPad, parameter});
-    std::vector<MotionTarget> unique;
-    for (const auto& target : all)
-        if (std::find(unique.begin(), unique.end(), target) == unique.end())
-            unique.push_back(target);
-    return unique;
-}
-MotionTarget Facade::usualTarget() {
-    if (lastTarget)
-        return lastTarget;
-    for (int slot = -1; slot < ChainSlots; ++slot)
-        if (const auto device = rack.device(current, slot))
-            for (const auto& one : device->pages())
-                if (one.picture == Picture::Filter)
-                    for (int knob = 0; knob < PageKnobs; ++knob)
-                        if (const int parameter = one.parameters[size_t(knob)]; parameter >= 0 && !device->steps(parameter))
-                            return {device->uid(), parameter};
-    return {StripTarget, 0};
-}
-MotionTarget Facade::nextTarget(MotionTarget now, int way) {
-    const auto all = targetChoices();
-    const auto found = std::find(all.begin(), all.end(), now);
-    const int at = found == all.end() ? 0 : int(found - all.begin());
-    return all[size_t(std::clamp(at + way, 0, int(all.size()) - 1))];
-}
 
 // Gestures ---------------------------------------------------------------------------------------
 void Facade::knob(int index, double turns) {
@@ -993,7 +952,7 @@ void Facade::knob(int index, double turns) {
         }
         return;
     }
-    if (frozen() && depth == TrackLevel && mode == View::Plug)
+    if (frozen() && depth == TrackLevel && base() == View::Plug)
         return;
     if (knob.slide)
         knob.slide(shift ? turns * .1 : turns);
@@ -1021,33 +980,32 @@ void Facade::strip(double position) {
     if (position < 0.) {
         if (stripRole == Button::Pitch)
             rack.setWheel(current, 0, .5);
-        point = mode == View::Curves && curveTab == 0 ? point : point;
-        recordingLane = -1;
+        strummed = -1;
         return;
     }
     position = std::clamp(position, 0., 1.);
-    if (mode == View::Curves) {
-        touchCurve(position);
-        return;
-    }
-    if (mode == View::Step && stepTab == 3) {
-        rack.editMotion(current, [&](TrackMotion& motion) { motion.blend = position; });
-        return;
-    }
     switch (stripRole) {
     case Button::Pitch: rack.setWheel(current, 0, position); break;
     case Button::Mod: rack.setWheel(current, 1, position); break;
-    case Button::Notes:
-        if (!heldOrder.empty()) {
-            const int which = std::min(int(position * double(heldOrder.size())), int(heldOrder.size()) - 1);
-            const int pad = heldOrder[size_t(which)];
-            static thread_local int last = -1;
-            if (pad != last)
-                playNotes(pad, {noteOf(pad), -1, -1, -1}, 100);
-            last = pad;
+    case Button::Notes: {
+        // The pads that are held, else the sixteen of them.
+        const int count = heldOrder.empty() ? Pads : int(heldOrder.size());
+        const int which = std::min(int(position * count), count - 1);
+        const int pad = heldOrder.empty() ? which : heldOrder[size_t(which)];
+        if (pad == strummed || !used(current) || frozen())
+            break;
+        strummed = pad;
+        if (isKick(current) && pads != PadMode::Keys && pads != PadMode::Chords)
+            engine().triggerVelocity(pad, 0, 100);
+        else {
+            const bool holding = !heldOrder.empty();
+            playNotes(pad, pads == PadMode::Chords ? chordOf(pad) : MelodyNotes{noteOf(pad), -1, -1, -1}, 100);
+            if (!holding)
+                releasePad(pad);
         }
         break;
-    default: rack.editMotion(current, [&](TrackMotion& motion) { motion.blend = position; }); break;
+    }
+    default: break;
     }
 }
 void Facade::encoder(int steps) {
@@ -1081,14 +1039,6 @@ void Facade::encoder(int steps) {
         host.changed();
         return;
     }
-    if (down[size_t(Button::NoteRepeat)]) {
-        static constexpr std::array<int, 4> divisions = {4, 8, 16, 32};
-        const int next = divisions[size_t(std::clamp(nearest(divisions, shown->repeatDivision) + way, 0, 3))];
-        engine().setRepeatDivision(next);
-        stale = true;
-        say("Répétition : 1/" + std::to_string(next), 1.5);
-        return;
-    }
     switch (mode) {
     case View::Machine: tryMachine(steps); break;
     case View::Browser: tryEntry(steps); break;
@@ -1110,25 +1060,52 @@ void Facade::encoder(int steps) {
     case View::Step: // another note, or another pad, without leaving the page
         arrow(way > 0 ? Button::Up : Button::Down);
         break;
-    case View::Curves:
-        if (curveTab == 0)
-            point = turned(point / 16, way, 16) * 16;
-        else
-            lane = turned(lane, way, CurveLanes);
+    case View::Repeat: setRepeat(way, 0); break;
+    case View::Pattern: turnPage(way); break;
+    case View::Scene:
+    case View::Arranger:
+        if (timeline.songMode && !timeline.sections.empty()) {
+            if (shift) // the loop moves
+                rack.editSong([&](SongData& data) {
+                    const int last = int(data.sections.size()) - 1, size = std::min(data.loopLast, last) - std::min(data.loopFirst, last);
+                    data.loopFirst = std::clamp(std::min(data.loopFirst, last) + way, 0, last - size);
+                    data.loopLast = data.loopFirst + size;
+                }), host.changed();
+            else {
+                const int now = place.queuedSection >= 0 ? place.queuedSection : timeline.section;
+                rack.chooseSection(std::clamp(now + way, 0, int(timeline.sections.size()) - 1));
+            }
+        } else {
+            int next = place.queuedScene >= 0 ? place.queuedScene : timeline.scene;
+            for (int guard = 0; guard < Scenes; ++guard) {
+                next += way;
+                if (next < 0 || next >= Scenes)
+                    break;
+                if (timeline.scenes[size_t(next)].used) {
+                    sceneBank = next / Pads;
+                    rack.chooseScene(next);
+                    break;
+                }
+            }
+        }
         break;
-    case View::Pattern: patternPad(std::clamp(shown->sequence + way, 0, Sequences - 1)); break;
-    case View::Scene: queueAll(std::clamp(shown->sequence + way, 0, Sequences - 1)); break;
     case View::Events: {
         const int count = int(eventPlaces().size());
         eventAt = std::clamp(eventAt + way, -1, count - 1);
         break;
     }
-    case View::Arranger:
-        if (arrangerTab)
-            songAt = std::clamp(songAt + way, 0, std::max(0, shown->songLength - 1));
-        else
-            songAt = std::clamp(songAt + way, 0, Sequences - 1);
+    case View::Sampling: samplingKnob(5, way); break;
+    case View::Bounce: bounceBars = std::clamp(bounceBars + way, 0, 3); break;
+    case View::Grid: chooseGrid(gridAt() + way); break;
+    case View::Pads:
+        if (isKit(current))
+            selectPad(turned(chosenPad, way, Pads));
         break;
+    case View::Mute:
+    case View::Select:
+    case View::Duplicate:
+    case View::Length:
+    case View::Variation: break;
     case View::File: projectAt = std::max(0, projectAt + way); break;
     case View::Settings: settingAt = std::max(0, settingAt + way); break;
     default: moveStop(way);
@@ -1143,26 +1120,20 @@ void Facade::push() {
         mixerPan = !mixerPan;
         say(mixerPan ? "Les potards règlent la place." : "Les potards règlent le niveau.", 1.5);
         break;
-    case View::Arranger:
-        if (!arrangerTab)
-            queueAll(songAt);
-        break;
     case View::File: soft(5); break;
     case View::Plug: {
         // What can be chosen here: the sounds of an instrument, another effect, or something for a free place.
         const auto item = stopHere();
         if (depth == MasterLevel || frozen())
             break;
+        if (item.kind == Stop::Audio)
+            break;
         const bool sounds = item.kind == Stop::Kit || item.kind == Stop::PadPage || item.kind == Stop::Sample ||
                             (item.kind == Stop::Section && item.slot < 0 && item.device->sounds());
         open(sounds ? View::Browser : View::Machine);
         break;
     }
-    case View::Pages:
-    case View::Channel:
-    case View::Macro:
-    case View::Events:
-    case View::Variation: open(View::Plug); break;
+    case View::Channel: open(View::Plug); break;
     default: break;
     }
 }
@@ -1229,12 +1200,6 @@ void Facade::arrow(Button way) {
                 }
         }
         return;
-    case View::Curves:
-        if (vertical)
-            lane = turned(lane, -vertical, CurveLanes);
-        else
-            point = turned(point / 16, way == Button::Right ? 1 : -1, 16) * 16;
-        return;
     case View::Machine:
         if (vertical)
             tryMachine(-vertical);
@@ -1250,7 +1215,6 @@ void Facade::arrow(Button way) {
             turnPage(way == Button::Right ? 1 : -1);
         return;
     case View::Plug:
-    case View::Pages:
         if (vertical) {
             turnPage(-vertical);
             return;
@@ -1262,7 +1226,23 @@ void Facade::arrow(Button way) {
     case View::Settings:
     case View::Pattern:
     case View::Scene:
+    case View::Grid:
     case View::Events: encoder(vertical ? -vertical : way == Button::Right ? 1 : -1); return;
+    case View::Repeat:
+    case View::Bounce: encoder(vertical ? vertical : way == Button::Right ? 1 : -1); return;
+    case View::Pads:
+    case View::Keys:
+    case View::Chords:
+    case View::Sampling:
+        if (isKit(current) && pads != PadMode::Keys && pads != PadMode::Chords)
+            selectPad(turned(chosenPad, vertical ? vertical * 4 : way == Button::Right ? 1 : -1, Pads));
+        return;
+    case View::Macro: macroAt = turned(macroAt, vertical ? -vertical : way == Button::Right ? 1 : -1, TrackMacros); return;
+    case View::Mute:
+    case View::Select:
+    case View::Duplicate:
+    case View::Length:
+    case View::Variation: return;
     default: moveStop(way == Button::Right || way == Button::Down ? 1 : -1);
     }
 }
@@ -1283,29 +1263,96 @@ void Facade::turnPage(int way) {
             readSounds();
         }
         return;
-    case View::Step: stepTab = std::clamp(stepTab + way, 0, 3); return;
-    case View::Curves: curveTab = std::clamp(curveTab + way, 0, 3); return;
+    case View::Step: arrow(way > 0 ? Button::Right : Button::Left); return;
     case View::Mixer: mixerPage = std::clamp(mixerPage + way, 0, 1); return;
     case View::Settings: settingsTab = std::clamp(settingsTab + way, 0, 2); settingAt = 0; return;
-    case View::Arranger: arrangerTab = std::clamp(arrangerTab + way, 0, 1); songAt = 0; return;
-    case View::Plug:
-    case View::Pages: break;
-    default: mode = View::Plug; return;
+    case View::Pattern: choosePattern(std::clamp(patternHere() + way, 0, Sequences - 1)); return;
+    case View::Scene: sceneBank = std::clamp(sceneBank + way, 0, sceneBanks() - 1); return;
+    case View::Sampling: samplePage = std::clamp(samplePage + way, 0, samplingPages() - 1); return;
+    case View::Plug: break;
+    default: return;
     }
     const auto item = stopHere();
     page = std::clamp(page + way, 0, std::max(0, item.pageCount - 1));
 }
 
 // Buttons -------------------------------------------------------------------------------------------
+// A held button shows its page until it is released, or until it is pressed again
+// when Button 1 has pinned it. The page underneath stays as it was.
+Facade::View Facade::viewOf(Button target) {
+    switch (target) {
+    case Button::Scene: return View::Scene;
+    case Button::Pattern: return View::Pattern;
+    case Button::Events: return View::Events;
+    case Button::Variation: return View::Variation;
+    case Button::Duplicate: return View::Duplicate;
+    case Button::Select: return View::Select;
+    case Button::Mute:
+    case Button::Solo: return View::Mute;
+    case Button::NoteRepeat: return View::Repeat;
+    case Button::Record: return View::Length;
+    default: return View::Count;
+    }
+}
+void Facade::hold(Button target) {
+    const bool again = pinned && holder == target;
+    if (holder != Button::Count)
+        unhold();
+    if (again)
+        return;
+    below = mode;
+    holder = target;
+    mode = viewOf(target);
+    eventAt = -1;
+    duplicateFrom = -1;
+    duplicateTrack = -1;
+    append = false;
+    travel.fill(0.);
+}
+void Facade::unhold() {
+    if (holder == Button::Count)
+        return;
+    const auto old = std::exchange(holder, Button::Count);
+    pinned = append = false;
+    mode = below;
+    eventAt = duplicateFrom = duplicateTrack = -1;
+    if (old == Button::NoteRepeat)
+        endRepeat();
+}
+void Facade::endRepeat() {
+    if (repeatLock || down[size_t(Button::NoteRepeat)] || (pinned && holder == Button::NoteRepeat) || !used(current))
+        return;
+    engine().setNoteRepeat(false);
+    for (int pad = 0; pad < Pads; ++pad)
+        if (held[size_t(pad)].repeatPad >= 0 || held[size_t(pad)].generation)
+            releasePad(pad);
+    stale = true;
+}
+void Facade::home() {
+    if (depth == MasterLevel && homeView == View::Plug && base() != View::Plug)
+        depth = TrackLevel, stop = page = 0;
+    open(homeView);
+}
+// A page is left by its own button.
+void Facade::toggle(View next) {
+    if (base() == next && holder == Button::Count)
+        home();
+    else
+        open(next);
+}
 void Facade::leave(View next) {
-    if (mode == View::Machine && next != View::Machine)
+    if (base() == View::Machine && next != View::Machine)
         cancelTrial();
+    if (base() == View::Sampling && next != View::Sampling && used(current))
+        engine().stopPreview();
 }
 void Facade::open(View next) {
     leave(next);
-    if (next != mode && mode != View::Machine && mode != View::Browser)
-        before = mode;
+    if (holder != Button::Count)
+        unhold();
     mode = next;
+    if (next == View::Plug || next == View::Channel)
+        homeView = next;
     travel.fill(0.);
     switch (next) {
     case View::Machine: {
@@ -1313,9 +1360,9 @@ void Facade::open(View next) {
         const auto item = stopHere();
         trial = {};
         if (depth == TrackLevel && item.kind == Stop::Section && item.slot >= 0) {
-            const auto& shelves = Catalogue::get().shelves();
-            const auto found = std::find(shelves.begin(), shelves.end(), item.device->info().shelf);
-            if (!byFamily && found != shelves.end())
+            const auto shelves = effectFamilies();
+            const auto found = std::find(shelves.begin(), shelves.end(), item.device->info().family);
+            if (found != shelves.end())
                 shelfAt = int(found - shelves.begin());
         }
         const auto list = machineList();
@@ -1350,7 +1397,11 @@ void Facade::open(View next) {
         projectsShown = host.projects();
         projectAt = std::clamp(projectAt, 0, std::max(0, int(projectsShown.size()) - 1));
         break;
-    case View::Events: eventAt = -1; break;
+    case View::Sampling:
+        samplePage = 0;
+        slices = {};
+        takes = host.takes();
+        break;
     default: break;
     }
 }
@@ -1369,6 +1420,8 @@ void Facade::choose(int track) {
     if (another) {
         engine().setNoteRepeat(false);
         engine().setRecordArmed(false);
+        slices = {};
+        eventAt = duplicateFrom = -1;
     }
     current = track;
     stale = true;
@@ -1388,27 +1441,22 @@ void Facade::choose(int track) {
         engine().setRecordArmed(recordArmed);
         adoptNote();
     }
-    if (mode == View::Machine || mode == View::Browser)
-        mode = View::Plug;
+    if (base() == View::Machine || base() == View::Browser)
+        (holder == Button::Count ? mode : below) = View::Plug;
+    if (used(track) && (repeatLock || holds(Button::NoteRepeat)))
+        engine().setNoteRepeat(true, melodic());
     host.trackChosen(track);
     read(true);
 }
 void Facade::letter(int track) {
-    if (lockLatch) {
-        lockLatch = false;
-        freezeTrack(track);
-        return;
-    }
-    if (down[size_t(Button::Mute)]) {
-        usedHold = true;
+    if (holds(Button::Mute)) {
         if (used(track)) {
             rack.setMute(track, !tracks[size_t(track)].mute);
             host.changed();
         }
         return;
     }
-    if (down[size_t(Button::Solo)]) {
-        usedHold = true;
+    if (holds(Button::Solo)) {
         if (used(track))
             rack.setSolo(track, !tracks[size_t(track)].solo);
         return;
@@ -1422,70 +1470,82 @@ void Facade::letter(int track) {
     }
     if (down[size_t(Button::Erase)]) {
         usedHold = true;
-        if (!track)
-            say("La piste A mène le tempo : elle reste toujours là. SHIFT + BROWSER change sa machine.");
-        else if (used(track) && host.confirm("Retirer la piste " + letterOf(track) + " (" + tracks[size_t(track)].name +
-                                             "), ses notes et ses effets ?")) {
+        if (!used(track))
+            return;
+        if (!shift) { // its events in this pattern
+            choose(track);
+            if (patternHere() < 0 || !writable())
+                return;
+            remember();
+            engine().clearPattern();
+            clearPatternMotion();
+            say("Piste " + letterOf(track) + " : notes du pattern effacées. SHIFT + pad 1 les rend.");
+            host.changed();
+        } else if (!track)
+            say("La piste A mène le tempo : elle reste. SHIFT + BROWSER change sa machine.");
+        else if (host.confirm("Retirer la piste " + letterOf(track) + " (" + tracks[size_t(track)].name + "), ses notes et ses effets ?")) {
             if (current == track)
                 choose(0);
             rack.removeTrack(track);
             memory[size_t(track)] = {};
+            forget(track);
             host.changed();
             read(true);
             say("Piste " + letterOf(track) + " retirée.");
         }
         return;
     }
-    if (down[size_t(Button::Duplicate)]) {
-        usedHold = true;
-        if (used(track)) {
-            const auto path = (fs::temp_directory_path() / "labs-one-copie.labsrecette").u8string();
-            std::string error;
-            int copy = -1;
-            if (rack.saveRecipe(track, path, error))
-                copy = rack.openRecipe(path, -1, error);
-            std::error_code ignored;
-            fs::remove(fs::u8path(path), ignored);
-            read(true);
-            say(copy < 0 ? error : "Machine, effets et courbes de la piste " + letterOf(track) + " copiés sur la piste " + letterOf(copy) + ".");
-            host.changed();
-        }
+    if (holds(Button::Duplicate) && duplicateFrom < 0) {
+        copyTrack(track);
         return;
     }
-    const View kept = mode;
+    const View kept = base();
     choose(track);
     if (!used(track)) {
         depth = TrackLevel;
         stop = page = 0;
-        open(View::Machine);
-        return;
+        // The pages of the whole project stay; those of a track have nothing to show.
+        const bool stays = kept == View::Mixer || kept == View::Arranger || kept == View::File || kept == View::Settings || kept == View::Grid;
+        if (!stays && holder == Button::Count) {
+            open(View::Machine);
+            return;
+        }
+        if (!stays)
+            below = View::Plug;
+        say("La piste " + letterOf(track) + " est vide. BROWSER lui donne une machine.");
     }
-    if (kept == View::Machine || kept == View::Browser)
-        mode = View::Plug;
 }
-void Facade::freezeTrack(int track) {
-    if (!used(track)) {
-        say("Cette piste est vide.");
+// DUPLICATE and two letters.
+void Facade::copyTrack(int track) {
+    if (duplicateTrack < 0) {
+        if (!used(track))
+            return;
+        duplicateTrack = track;
+        say("Piste " + letterOf(track) + " : maintenant la lettre où la copier.");
         return;
     }
+    const int from = std::exchange(duplicateTrack, -1);
+    if (from == track)
+        return;
+    if (used(track) && !host.confirm("La piste " + letterOf(track) + " (" + tracks[size_t(track)].name + ") sera remplacée. Continuer ?"))
+        return;
     std::string error;
-    if (tracks[size_t(track)].frozen) {
-        if (rack.thaw(track, error))
-            say("Piste " + letterOf(track) + " dégelée : ta chaîne est revenue comme tu l'avais laissée.", 4.);
-        else
-            say(error, 5.);
-    } else if (rack.freeze(track, error))
-        say("La piste " + letterOf(track) + " gèle. Tu peux continuer à jouer.", 4.);
-    else
-        say(error.empty() ? "Cette piste gèle déjà." : error, 4.);
-    host.changed();
-    stale = true;
-    read(true);
-    if (track == current) {
-        stop = page = 0;
-        if (mode != View::Mixer)
-            mode = View::Plug;
-    }
+    if (rack.duplicateTrack(from, track, copyNotes, error)) {
+        memory[size_t(track)] = memory[size_t(from)];
+        memory[size_t(track)].stop = memory[size_t(track)].page = 0;
+        forget(track);
+        read(true);
+        say("Piste " + letterOf(from) + " copiée sur " + letterOf(track) + (copyNotes ? ", notes comprises." : "."));
+        host.changed();
+    } else
+        say(error, 5.);
+    if (track == current)
+        choose(track);
+}
+// The undo steps of a letter that holds something else now.
+void Facade::forget(int track) {
+    for (auto* list : {&undone, &redone})
+        list->erase(std::remove_if(list->begin(), list->end(), [&](const auto& item) { return item.track == track; }), list->end());
 }
 void Facade::setPadMode(PadMode next) {
     for (int pad = 0; pad < Pads; ++pad)
@@ -1497,566 +1557,13 @@ void Facade::setPadMode(PadMode next) {
         useLane();
     read(true);
 }
-void Facade::button(Button target, bool pressed) {
-    renew();
-    const int index = int(target);
-    if (index < 0 || index >= int(Button::Count))
-        return;
-    const bool was = down[size_t(index)];
-    down[size_t(index)] = pressed;
-    read();
-    if (target == Button::Shift) {
-        shift = pressed;
-        return;
-    }
-    if (pressed)
-        words.clear();
-    if (!pressed) {
-        switch (target) {
-        case Button::Auto:
-            if (was && !usedHold)
-                open(!used(current) ? View::Machine : mode == View::Curves ? View::Plug : View::Curves);
-            else if (was)
-                say("Ton geste est devenu une courbe. AUTO pour la retoucher.");
-            recordingLane = -1;
-            break;
-        case Button::Macro:
-            if (was && !usedHold)
-                open(mode == View::Macro ? View::Plug : View::Macro);
-            macroKnob = -1;
-            break;
-        case Button::Volume:
-        case Button::Swing:
-        case Button::Tempo:
-            if (usedHold && encoderRole == target) { // it was held for one gesture
-                encoderRole = Button::Count;
-                roleTrack = -1;
-            }
-            break;
-        case Button::NoteRepeat:
-            if (!lockLatch) {
-                engine().setNoteRepeat(false);
-                for (int pad = 0; pad < Pads; ++pad)
-                    if (held[size_t(pad)].repeatPad >= 0 || held[size_t(pad)].generation)
-                        releasePad(pad);
-                stale = true;
-            }
-            break;
-        case Button::Scene:
-        case Button::Pattern:
-            if (usedHold && (mode == View::Scene || mode == View::Pattern))
-                open(before == View::Scene || before == View::Pattern ? View::Plug : before);
-            break;
-        case Button::Duplicate: duplicateFrom = -1; break;
-        case Button::Erase:
-        default: break;
-        }
-        return;
-    }
-    if (target != Button::Erase && target != Button::Mute)
-        usedHold = false;
-    if (lockLatch && !(target >= Button::GroupA && target <= Button::GroupH) && target != Button::Lock)
-        lockLatch = false;
-    if (target >= Button::Soft1 && target <= Button::Soft8) {
-        soft(index - int(Button::Soft1));
-        return;
-    }
-    if (target >= Button::GroupA && target <= Button::GroupH) {
-        letter(index - int(Button::GroupA));
-        return;
-    }
-    if (encoderRole != Button::Count &&
-        (target == Button::Up || target == Button::Down || target == Button::Left || target == Button::Right || target == Button::Enter)) {
-        encoderRole = Button::Count;
-        roleTrack = -1;
-        if (target == Button::Enter)
-            return;
-    }
-    // An empty track has nothing to play or to write: first its machine.
-    if (!used(current) && (target == Button::Step || target == Button::Keyboard || target == Button::Chords || target == Button::Auto ||
-                           target == Button::Events || target == Button::Variation || target == Button::Macro)) {
-        open(View::Machine);
-        say("La piste " + letterOf(current) + " est vide. Choisis d'abord sa machine.");
-        return;
-    }
-    switch (target) {
-    case Button::Plugin:
-        if (mode == View::Plug && !shift)
-            depth = depth == TrackLevel && isKick(current) ? int(PadLevel) : int(TrackLevel), stop = page = 0;
-        open(View::Plug);
-        break;
-    case Button::Channel: open(View::Channel); break;
-    case Button::Ideas: open(View::Arranger); break;
-    case Button::Mixer: open(View::Mixer); break;
-    case Button::Browser:
-        if (shift) {
-            if (depth == MasterLevel)
-                depth = TrackLevel, stop = 0;
-            open(View::Machine);
-        } else
-            open(View::Browser);
-        break;
-    case Button::Sampling: host.sampling(current, isKick(current) ? chosenPad : 0); break;
-    case Button::ScreenA: turnPage(-1); break;
-    case Button::ScreenB: turnPage(1); break;
-    case Button::FileSave:
-        if (shift)
-            host.fileJob(FacadeHost::SaveProject);
-        else
-            open(View::File);
-        break;
-    case Button::Settings: open(View::Settings); break;
-    case Button::Up:
-    case Button::Down:
-    case Button::Left:
-    case Button::Right: arrow(target); break;
-    case Button::Enter: push(); break;
-    case Button::Back: open(View::Plug); break;
-    case Button::Volume:
-    case Button::Swing:
-    case Button::Tempo:
-        roleTrack = -1;
-        encoderRole = encoderRole == target ? Button::Count : target;
-        if (encoderRole == target)
-            say(target == Button::Volume  ? "Volume général : " + percent(shown->volume) + ". Tourne l'encodeur, ou tiens A à H."
-                : target == Button::Swing ? "Swing : " + std::to_string(sequence().swing) + " %. Tourne l'encodeur."
-                                          : "Tempo : " + decimal(shown->playbackTempo(), 1) + ". Tourne l'encodeur.");
-        break;
-    case Button::NoteRepeat:
-        engine().setNoteRepeat(true, melodic());
-        stale = true;
-        say(std::string(melodic() ? "Arpège" : "Répétition") + " 1/" + std::to_string(shown->repeatDivision) +
-            ". Tiens des pads ; l'encodeur change la vitesse.");
-        break;
-    case Button::Pitch:
-    case Button::Mod:
-    case Button::Perform:
-    case Button::Notes:
-        stripRole = stripRole == target ? Button::Count : target;
-        if (stripRole == target)
-            say(target == Button::Pitch ? "Bande tactile : hauteur de la note."
-                : target == Button::Mod ? "Bande tactile : modulation du synthé."
-                : target == Button::Notes ? "Bande tactile : elle gratte les pads que tu tiens."
-                                          : "Bande tactile : glisse entre les deux scènes de la piste.");
-        break;
-    case Button::Lock:
-        if (shift) {
-            open(View::Step);
-            stepTab = 3;
-            stripRole = Button::Perform;
-            break;
-        }
-        lockLatch = !lockLatch;
-        if (lockLatch)
-            say("LOCK : touche une lettre, A à H. La piste gèle, ou dégèle.", 5.);
-        break;
-    case Button::Restart:
-        if (shift) {
-            const bool looping = sequence().loopEnd > 0;
-            engine().setSequenceLoop(looping ? 0 : shown->viewBar, looping ? 0 : shown->viewBar + 1);
-            stale = true;
-            say(looping ? "Tout le pattern tourne." : "La mesure " + std::to_string(shown->viewBar + 1) + " tourne en boucle.");
-        } else {
-            rack.conductor().stop();
-            rack.conductor().setPlaying(true);
-        }
-        break;
-    case Button::Tap:
-        if (shift) {
-            auto click = shown->metronome;
-            click.mode = click.mode == MetronomeMode::Off ? MetronomeMode::Both : MetronomeMode::Off;
-            rack.conductor().setMetronome(click);
-            stale = true;
-            say(click.mode == MetronomeMode::Off ? "Métronome coupé." : "Métronome.");
-        } else
-            tapTempo();
-        break;
-    case Button::Follow:
-        follow = !follow;
-        say(follow ? "L'écran suit la lecture." : "L'écran ne suit plus la lecture.");
-        break;
-    case Button::PlayPause: rack.conductor().setPlaying(!shown->playing); break;
-    case Button::Stop:
-        rack.conductor().stop();
-        for (auto& note : held)
-            note = {};
-        break;
-    case Button::Record:
-        if (shift) {
-            auto click = shown->metronome;
-            click.countInBars = 1;
-            click.mode = click.mode == MetronomeMode::Off ? MetronomeMode::Record : click.mode;
-            rack.conductor().setMetronome(click);
-        }
-        recordArmed = !recordArmed || shift;
-        engine().setRecordArmed(recordArmed);
-        if (!recordArmed)
-            engine().finishMelodyRecording();
-        else
-            remember();
-        if (shift)
-            rack.conductor().setPlaying(true);
-        say(recordArmed ? "Enregistrement : joue, ça s'écrit dans le pattern." : "Enregistrement arrêté.");
-        break;
-    case Button::PadMode:
-        if (!isKit(current))
-            for (int track = 0; track < Tracks; ++track)
-                if (used(track) && isKit(track)) {
-                    choose(track);
-                    say("PAD MODE joue les 16 sons d'un kit : te voilà sur la piste " + letterOf(track) + ".");
-                    break;
-                }
-        padNotes = false;
-        setPadMode(isKit(current) ? PadMode::Pads : PadMode::Keys);
-        if (isKick(current)) {
-            depth = PadLevel;
-            stop = page = 0;
-        }
-        open(View::Plug);
-        break;
-    case Button::Keyboard:
-        setPadMode(PadMode::Keys);
-        open(View::Keys);
-        break;
-    case Button::Chords:
-        setPadMode(PadMode::Chords);
-        open(View::Chords);
-        break;
-    case Button::Step:
-        padNotes = isKick(current) && (pads == PadMode::Keys || pads == PadMode::Chords);
-        setPadMode(PadMode::Step);
-        adoptNote();
-        stepTab = 0;
-        open(View::Step);
-        break;
-    case Button::FixedVelocity:
-        if (shift) {
-            sixteenVelocities = !sixteenVelocities;
-            say(sixteenVelocities ? "Les 16 pads jouent le même son à 16 forces." : "Les pads sont redevenus normaux.");
-        } else {
-            fixed = fixed ? 0 : 110;
-            say(fixed ? "Tous les coups ont la même force." : "La force de tes doigts compte.");
-        }
-        break;
-    case Button::Scene: open(View::Scene); break;
-    case Button::Pattern: open(View::Pattern); break;
-    case Button::Events: open(View::Events); break;
-    case Button::Variation: open(shift ? View::Pages : View::Variation); break;
-    case Button::Duplicate:
-        duplicateFrom = -1;
-        say("DUPLICATE : le pad à copier, puis sa place. Avec une lettre : la machine et ses effets sur une piste libre.", 4.);
-        break;
-    default: break;
-    }
-}
-
-// The eight buttons above the screens -----------------------------------------------------------------
-void Facade::soft(int index) {
-    const auto screens = compose();
-    if (screens.soft[size_t(index)].empty() || screens.off >> index & 1)
-        return;
-    const auto level = [&](int which) {
-        depth = which;
-        stop = page = 0;
-        if (which == PadLevel)
-            padNotes = false;
-    };
-    switch (mode) {
-    case View::Plug:
-        if (shift && depth != MasterLevel) {
-            if (index == 2)
-                insertHere();
-            else if (index == 4 || index == 5)
-                moveModule(index == 4 ? -1 : 1);
-            else if (index == 6)
-                bypassModule();
-            else if (index == 7)
-                removeModule();
-            break;
-        }
-        if (index < 3)
-            level(index);
-        else if (frozen() && index == 6) {
-            std::string error;
-            if (!rack.freeze(current, error))
-                say(error);
-            else
-                say("La piste gèle au nouveau tempo.");
-        } else if (frozen() && index == 7)
-            freezeTrack(current);
-        else if (index == 4 || index == 5)
-            moveStop(index == 4 ? -1 : 1);
-        else if (index == 6)
-            open(stopHere().kind == Stop::Empty ? View::Machine : View::Browser);
-        else if (index == 7)
-            saveRecipe();
-        break;
-    case View::Channel:
-        if (index < 3)
-            level(index);
-        break;
-    case View::Machine:
-        if (index < 2)
-            turnPage(index ? 1 : -1);
-        else if (index == 2) {
-            byFamily = !byFamily;
-            shelfAt = listAt = 0;
-            tryMachine(0);
-        } else if (index == 4 || index == 5)
-            tryMachine(index == 4 ? -1 : 1);
-        else if (index == 6)
-            open(View::Plug);
-        else if (index == 7)
-            loadMachine();
-        break;
-    case View::Browser:
-        if (index < 2)
-            turnPage(index ? 1 : -1);
-        else if (index == 2 && soundList.sounds.empty()) {
-            const auto parent = fs::u8path(folder).parent_path();
-            if (!parent.empty() && parent != fs::u8path(folder)) {
-                folder = parent.u8string();
-                listAt = 0;
-                readFiles();
-            }
-        } else if (index == 2 && !soundBefore.empty()) {
-            const auto item = stopHere();
-            if (item.device && item.device->restore(soundBefore))
-                item.device->currentSound = soundBeforeNumber;
-            open(View::Plug);
-            say("Le son d'avant est revenu.");
-        } else if (index == 3)
-            listenAlways = !listenAlways;
-        else if (index == 4 || index == 5)
-            tryEntry(index == 4 ? -1 : 1);
-        else if (index == 6)
-            open(View::Machine);
-        else if (index == 7)
-            loadEntry();
-        break;
-    case View::Mixer:
-        if (mixerPads) {
-            const int pad = mixerPage * 8 + index;
-            if (down[size_t(Button::Mute)])
-                engine().togglePadMute(pad), usedHold = true;
-            else
-                selectPad(pad);
-        } else if (down[size_t(Button::Mute)] || down[size_t(Button::Solo)])
-            letter(index);
-        else if (used(index)) {
-            choose(index);
-            mode = View::Mixer;
-        }
-        break;
-    case View::Step:
-        if (index < 4)
-            stepTab = index;
-        else if (stepTab == 3)
-            captureScene(index - 4);
-        else if (index < 6)
-            arrow(index == 4 ? Button::Left : Button::Right);
-        else if (index == 6) { // twice as long, with the same notes
-            remember();
-            const int bars = sequence().bars, which = shown->sequence;
-            if (bars * 2 > MaxBars)
-                break;
-            engine().setSequenceBars(bars * 2);
-            for (int bar = 0; bar < bars; ++bar)
-                engine().copyBar(which, bar, which, bars + bar);
-            host.changed();
-            say("Pattern doublé : " + std::to_string(bars * 2) + " mesures.");
-        } else {
-            variationKind = isKick(current) && !melodic() ? 2 : 1;
-            applyVariation();
-        }
-        break;
-    case View::Curves:
-        if (index < 4)
-            curveTab = index;
-        else if (index < 6)
-            lane = turned(lane, index == 4 ? -1 : 1, CurveLanes);
-        else if (index == 6) {
-            if (laneCurve().locked)
-                say("Ligne verrouillée : elle ne bouge pas.");
-            else if (laneCurve().data)
-                editLane([&](Curve& curve) { curve.data = std::make_shared<const CurveData>(varyCurve(*curve.data, .25, ++seed)); });
-        } else
-            editLane([](Curve& curve) { curve.locked = !curve.locked; });
-        break;
-    case View::Keys:
-    case View::Chords: {
-        auto& me = here();
-        if (mode == View::Chords && index < 3)
-            me.chordMode = index;
-        else if (index == 4 || index == 5)
-            me.octave = std::clamp(me.octave + (index == 4 ? -1 : 1), -1, 7);
-        else if (index == 6 || index == 7) {
-            me.root += index == 6 ? -1 : 1;
-            if (me.root < 0 || me.root > 11) {
-                me.octave = std::clamp(me.octave + (me.root < 0 ? -1 : 1), -1, 7);
-                me.root = (me.root + 12) % 12;
-            }
-        }
-        break;
-    }
-    case View::Arranger:
-        if (index < 2) {
-            arrangerTab = index;
-            songAt = 0;
-        } else if (!arrangerTab) {
-            if (index == 7)
-                queueAll(songAt);
-        } else if (index == 2)
-            rack.conductor().addSongStep(shown->songLength ? shown->song[size_t(shown->songLength - 1)].sequence : shown->sequence, 1);
-        else if (index == 3)
-            rack.conductor().deleteSongStep(songAt);
-        else if (index == 4 || index == 5)
-            songAt = std::clamp(songAt + (index == 4 ? -1 : 1), 0, std::max(0, shown->songLength - 1));
-        else if (index == 6) {
-            if (host.confirm("Vider le morceau ? Les scènes restent."))
-                rack.conductor().clearSong();
-        } else
-            rack.conductor().playSong();
-        host.changed();
-        break;
-    case View::Scene:
-        if (index == 2) {
-            rack.conductor().addSongStep(shown->sequence, 1);
-            say("Scène " + std::to_string(shown->sequence + 1) + " ajoutée au bout du morceau.");
-        } else if (index == 3 || index == 5) {
-            int free = -1;
-            for (int candidate = 0; candidate < Sequences && index == 3 && free < 0; ++candidate) {
-                bool empty = candidate != shown->sequence;
-                for (int track = 0; track < Tracks && empty; ++track)
-                    if (used(track)) {
-                        empty = !filled(rack.engine(track).snapshot().sequences[size_t(candidate)]);
-                    }
-                if (empty)
-                    free = candidate;
-            }
-            if (index == 3 && free < 0) {
-                say("Les seize scènes sont prises.");
-                break;
-            }
-            if (index == 5 && !host.confirm("Vider la scène " + std::to_string(shown->sequence + 1) + " sur toutes les pistes ?"))
-                break;
-            const int from = shown->sequence;
-            for (int track = 0; track < Tracks; ++track)
-                if (used(track)) {
-                    if (index == 3)
-                        rack.engine(track).copySequence(from, free);
-                    else
-                        rack.engine(track).clearPattern();
-                }
-            if (index == 3) {
-                queueAll(free);
-                say("Scène " + std::to_string(from + 1) + " copiée en " + std::to_string(free + 1) + ".");
-            }
-        }
-        host.changed();
-        break;
-    case View::Pattern: {
-        const int here = shown->sequence;
-        if (index == 1 || index == 5) {
-            remember();
-            engine().clearPattern();
-            say("Pattern " + std::to_string(here + 1) + " vidé. SHIFT + pad 1 pour revenir.");
-        } else if (index == 2) {
-            const int bars = sequence().bars;
-            remember();
-            engine().setSequenceBars(std::min(MaxBars, bars * 2));
-            for (int bar = 0; bar < bars && bars * 2 <= MaxBars; ++bar)
-                engine().copyBar(here, bar, here, bars + bar);
-        } else if (index == 3) {
-            int free = -1;
-            for (int candidate = 0; candidate < Sequences && free < 0; ++candidate)
-                if (candidate != here && !padsOfPattern(candidate))
-                    free = candidate;
-            if (free < 0)
-                say("Les seize patterns de cette piste sont pris.");
-            else {
-                engine().copySequence(here, free);
-                engine().queueSequence(free);
-                say("Pattern " + std::to_string(here + 1) + " copié en " + std::to_string(free + 1) + ".");
-            }
-        }
-        host.changed();
-        break;
-    }
-    case View::Events:
-        if (index == 1)
-            eventAt = -1;
-        else if (index == 4 || index == 5)
-            eventAt = std::clamp(eventAt + (index == 4 ? -1 : 1), -1, int(eventPlaces().size()) - 1);
-        else if (index == 7) {
-            remember();
-            for (const auto& place : eventPlaces())
-                if (eventAt < 0 || &place - eventPlaces().data() == eventAt)
-                    engine().deleteStepEvent(chosenPad, place.step, melodic(), place.note);
-            eventAt = -1;
-            host.changed();
-        }
-        break;
-    case View::Variation:
-        if (index < 3)
-            variationKind = index;
-        else if (index == 6)
-            undo(undone, redone);
-        else if (index == 7)
-            applyVariation();
-        break;
-    case View::Macro: {
-        const int which = index;
-        if (shift) {
-            rack.editMotion(current, [&](TrackMotion& motion) { motion.macros[size_t(which)] = {}; });
-            say("Macro " + std::to_string(which + 1) + " vidée.");
-            host.changed();
-        } else {
-            macroAt = which;
-            say("Macro " + std::to_string(which + 1) + " : tiens MACRO, va sur PLUG-IN et tourne un potard pour lui donner un réglage.", 4.);
-        }
-        break;
-    }
-    case View::File:
-        if (index == 0 || index == 1)
-            fileSide = index;
-        else if (index == 4)
-            host.fileJob(FacadeHost::NewProject);
-        else if (index == 5) {
-            if (fileSide) {
-                static constexpr FacadeHost::FileJob jobs[] = {FacadeHost::ExportSong, FacadeHost::ExportTracks,
-                                                              FacadeHost::LeaveProgram, FacadeHost::PowerOff};
-                host.fileJob(jobs[std::clamp(projectAt, 0, 3)]);
-            } else if (projectAt < int(projectsShown.size()))
-                host.fileJob(FacadeHost::OpenProject, projectsShown[size_t(projectAt)].path);
-            else
-                host.fileJob(FacadeHost::OpenProject);
-        } else if (index == 6)
-            host.fileJob(FacadeHost::SaveProjectAs);
-        else if (index == 7)
-            host.fileJob(FacadeHost::SaveProject);
-        if (mode == View::File)
-            projectsShown = host.projects();
-        break;
-    case View::Settings:
-        if (index < 3) {
-            settingsTab = index;
-            settingAt = 0;
-        }
-        break;
-    case View::Pages:
-        if (index == 0)
-            open(View::Plug);
-        else if (index == 4 || index == 5)
-            moveStop(index == 4 ? -1 : 1), mode = View::Pages;
-        break;
-    default: break;
-    }
-    stale = true;
-    read(true);
-}
-
 // Machines and effects ------------------------------------------------------------------------------------
+std::vector<std::string> Facade::effectFamilies() const {
+    std::set<std::string> families;
+    for (const auto* info : Catalogue::get().effects("KICK"))
+        families.insert(info->family);
+    return {families.begin(), families.end()};
+}
 std::vector<const DeviceInfo*> Facade::machineList() {
     static const DeviceInfo kick{"kick", "KICK", "Batterie", "16 pads, 200 effets", "", true, 0},
         sampler{"sampler", "SAMPLER", "Échantillon", "un son, des notes", "", true, 0};
@@ -2077,33 +1584,24 @@ std::vector<const DeviceInfo*> Facade::machineList() {
     }
     if (item.slot < 0) { // the instrument of the track
         all = {&kick, &sampler};
-        const auto rest = catalogue.instruments();
-        all.insert(all.end(), rest.begin(), rest.end());
+        for (const auto* info : catalogue.instruments())
+            if (info->id == "morphor" || info->id == "swarm")
+                all.push_back(info);
         return all;
     }
-    const auto shelves = byFamily ? catalogue.families() : catalogue.shelves();
+    const auto shelves = effectFamilies();
     if (shelves.empty())
         return all;
     shelfAt = turned(shelfAt, 0, int(shelves.size()));
-    return catalogue.effects(shelves[size_t(shelfAt)]);
+    for (const auto* info : catalogue.effects("KICK"))
+        if (info->family == shelves[size_t(shelfAt)])
+            all.push_back(info);
+    return all;
 }
-// Beside the instruments: the recipes of the user.
 std::vector<Facade::Row> Facade::machineRows() {
     std::vector<Row> rows;
     for (const auto* info : machineList())
         rows.push_back({info->name, info->sounds ? info->text + " · " + std::to_string(info->sounds) + " sons" : info->text.empty() ? info->family : info->text});
-    if (depth == TrackLevel && stopHere().slot < 0) {
-        files.clear();
-        std::error_code problem;
-        const auto root = fs::u8path(host.recipeFolder());
-        if (!root.empty())
-            for (fs::directory_iterator it(root, problem), end; !problem && it != end; it.increment(problem))
-                if (it->path().extension() == ".labsrecette")
-                    files.push_back({it->path().stem().u8string(), it->path().u8string(), false});
-        std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
-        for (const auto& file : files)
-            rows.push_back({file.name, "ta recette"});
-    }
     return rows;
 }
 void Facade::tryMachine(int way) {
@@ -2191,7 +1689,7 @@ void Facade::loadMachine() {
         return;
     }
     if (frozen()) {
-        say("Dégèle la piste avant de changer de machine : LOCK + " + letterOf(current) + ".");
+        sleeping();
         return;
     }
     if (item.slot >= 0) {
@@ -2207,22 +1705,16 @@ void Facade::loadMachine() {
     const auto list = machineList();
     std::string error;
     const bool added = !used(current);
-    if (listAt >= int(list.size())) {
-        const auto& recipe = files[size_t(std::min<size_t>(size_t(listAt) - list.size(), files.size() - 1))];
-        int made = -1;
-        if (added) {
-            const int empty = rack.addTrack(Instrument::Sampler, error, current);
-            made = empty < 0 ? -1 : rack.openRecipe(recipe.path, empty, error);
-        } else
-            made = rack.openRecipe(recipe.path, current, error);
-        if (made < 0) {
-            say(error, 5.);
-            return;
-        }
-        say("Recette « " + recipe.name + " » chargée.");
-    } else {
+    if (list.empty())
+        return;
+    if (tracks[size_t(current)].loop.on) {
+        say("Cette lettre joue un bounce. Prends une lettre vide pour une autre machine.", 4.);
+        return;
+    }
+    {
+        listAt = std::clamp(listAt, 0, int(list.size()) - 1);
         const auto& info = *list[size_t(listAt)];
-        if (info.sounds || info.id == "bbd") { // a cartridge: seconds on Maschine+ the first time
+        if (info.sounds) { // a cartridge: seconds on Maschine+ the first time
             say(info.name + " se charge...", 60.);
             host.showNow();
         }
@@ -2237,11 +1729,11 @@ void Facade::loadMachine() {
         }
         if (const auto device = rack.device(current, -1); device && device->sounds())
             rack.loadSound(current, -1, 0);
-        else if (info.id == "bbd") // no sounds, so no measured level
-            rack.setTrim(current, 6.);
         say(info.name + (info.sounds ? " est chargé. BROWSER ouvre ses " + std::to_string(info.sounds) + " sons." : " est chargé."), 4.);
     }
     host.changed();
+    if (list[size_t(listAt)]->id == "kick")
+        rack.shareKits();
     read(true);
     memory[size_t(current)] = {};
     pads = isKit(current) ? PadMode::Pads : PadMode::Keys;
@@ -2259,11 +1751,6 @@ void Facade::loadMachine() {
     host.trackChosen(current);
 }
 void Facade::insertHere() {
-    const auto item = stopHere();
-    if (item.kind == Stop::Section && item.slot < 0 && item.device->bricks()) {
-        // A brick of MODULAR goes after this one.
-        say("Choisis une place libre au bout de la chaîne : les briques de MODULAR y sont aussi, sur leur étagère.", 4.);
-    }
     const auto all = stops();
     for (size_t index = 0; index < all.size(); ++index)
         if (all[index].kind == Stop::Empty) {
@@ -2322,26 +1809,6 @@ void Facade::bypassModule() {
     stale = true;
     host.changed();
     say(item.on ? "Module coupé : le son passe à côté." : "Module remis.");
-}
-void Facade::saveRecipe() {
-    if (depth == MasterLevel || !used(current))
-        return;
-    std::string name = tracks[size_t(current)].name;
-    if (!host.askName("Nom de la recette", name) || name.empty())
-        return;
-    const auto root = fs::u8path(host.recipeFolder());
-    if (root.empty())
-        return;
-    std::error_code problem;
-    fs::create_directories(root, problem);
-    for (auto& letter : name)
-        if (std::string("/\\:*?\"<>|").find(letter) != std::string::npos)
-            letter = '-';
-    std::string error;
-    say(rack.saveRecipe(current, (root / fs::u8path(name + ".labsrecette")).u8string(), error)
-            ? "Recette « " + name + " » gardée. SHIFT + BROWSER la remet sur n'importe quelle piste."
-            : error,
-        4.);
 }
 
 // Sounds and samples ----------------------------------------------------------------------------------------
@@ -2437,7 +1904,7 @@ void Facade::loadEntry() {
         return;
     }
     engine().stopPreview();
-    if (!isKick(current) && tracks[size_t(current)].instrument != Instrument::Sampler) {
+    if (!takesSamples()) {
         say("Cette machine fabrique ses sons. Un sample va sur KICK ou SAMPLER.");
         return;
     }
@@ -2463,12 +1930,17 @@ void Facade::selectPad(int pad) {
     memory[size_t(current)].pad = chosenPad;
     stale = true;
 }
+bool Facade::takesSamples() const {
+    const auto& me = tracks[size_t(current)];
+    return me.used && !me.loop.on && !me.frozen && (me.instrument == Instrument::DrumKit || me.instrument == Instrument::Sampler);
+}
 bool Facade::playsDirectly() const {
     for (const auto button : {Button::Select, Button::Mute, Button::Solo, Button::Erase, Button::Duplicate, Button::NoteRepeat})
-        if (down[size_t(button)])
+        if (holds(button))
             return false;
-    return used(current) && isKick(current) && !frozen() && pads == PadMode::Pads && !shift && !sixteenVelocities && mode != View::Curves &&
-           mode != View::Pages && mode != View::Pattern && mode != View::Scene;
+    return used(current) && isKick(current) && !frozen() && pads == PadMode::Pads && !shift && !sixteenVelocities && !shown->noteRepeat &&
+           mode != View::Pattern && mode != View::Scene && mode != View::Events && mode != View::Grid &&
+           !(mode == View::Sampling && sampleTab == 2);
 }
 void Facade::pad(int index, int velocity) {
     renew();
@@ -2484,88 +1956,101 @@ void Facade::pad(int index, int velocity) {
 }
 void Facade::pressPad(int index, int velocity) {
     flashes[size_t(index)] = Clock::now() + std::chrono::milliseconds(140);
-    if (shift) {
-        shiftPad(index);
-        return;
-    }
-    switch (mode) {
-    case View::Curves: curvePad(index); return;
-    case View::Pages: {
-        const auto item = stopHere();
-        if (index < item.pageCount) {
-            page = index;
-            mode = View::Plug;
-        }
-        return;
-    }
-    case View::Pattern:
-        if (down[size_t(Button::Duplicate)] || duplicateFrom >= 0) {
-            if (duplicateFrom < 0)
-                duplicateFrom = index;
-            else {
-                engine().copySequence(duplicateFrom, index);
-                say("Pattern " + std::to_string(duplicateFrom + 1) + " copié en " + std::to_string(index + 1) + ".");
-                duplicateFrom = -1;
-                host.changed();
-            }
-            return;
-        }
-        patternPad(index);
+    if (shift && down[size_t(Button::Erase)]) {
         usedHold = true;
-        return;
-    case View::Scene:
-        queueAll(index);
-        usedHold = true;
-        return;
-    default: break;
-    }
-    if (!used(current))
-        return;
-    if (down[size_t(Button::Select)]) {
-        selectPad(index);
-        if (!isKit(current))
-            here().notes = {noteOf(index)}, here().played = true;
-        return;
-    }
-    if (down[size_t(Button::Mute)] && isKick(current)) {
-        engine().togglePadMute(index);
-        host.changed();
-        return;
-    }
-    if (down[size_t(Button::Solo)] && isKick(current)) {
-        engine().setTrackSolo(index, !engine().trackData(index).solo);
-        return;
-    }
-    if (down[size_t(Button::Erase)]) {
-        usedHold = true;
-        eraseWhilePlaying(index);
-        return;
-    }
-    if (down[size_t(Button::Duplicate)] && isKick(current) && pads == PadMode::Pads) {
-        std::string error;
-        if (duplicateFrom < 0) {
-            duplicateFrom = index;
-            say("Pad " + std::to_string(index + 1) + " : maintenant sa nouvelle place.");
-        } else {
-            if (engine().copyProgramPad(duplicateFrom, index, error))
-                say("Pad " + std::to_string(duplicateFrom + 1) + " copié en " + std::to_string(index + 1) + ".");
-            else
-                say(error);
-            duplicateFrom = -1;
+        if (used(current) && isKick(current) && engine().deleteProgramPad(index)) {
+            say("Son du pad " + std::to_string(index + 1) + " retiré.");
+            stale = true;
             host.changed();
         }
         return;
     }
-    if (pads == PadMode::Step) {
-        if (frozen()) {
-            say("Piste gelée : ses notes sont protégées. LOCK + " + letterOf(current) + " pour la rouvrir.");
+    if (shift) {
+        shiftPad(index);
+        return;
+    }
+    if (mode == View::Scene) {
+        scenePad(index);
+        return;
+    }
+    if (mode == View::Grid) {
+        if (index < GridChoices - 1 || index == Pads - 1)
+            chooseGrid(index == Pads - 1 ? GridChoices - 1 : index);
+        return;
+    }
+    if (!used(current))
+        return;
+    if (mode == View::Pattern) {
+        if (down[size_t(Button::Duplicate)]) {
+            if (duplicateFrom < 0) {
+                duplicateFrom = index;
+                say("Pattern " + std::to_string(index + 1) + " : maintenant sa nouvelle place.");
+            } else if (duplicateFrom != index) {
+                copyPattern(duplicateFrom, index);
+                say("Pattern " + std::to_string(duplicateFrom + 1) + " copié en " + std::to_string(index + 1) + ".");
+                duplicateFrom = -1;
+            }
             return;
         }
-        stepPad(index);
+        choosePattern(index);
+        return;
+    }
+    if (mode == View::Sampling && sampleTab == 2) {
+        playSlice(index);
+        return;
+    }
+    if (holds(Button::Erase)) {
+        usedHold = true;
+        eraseWhilePlaying(index);
+        return;
+    }
+    if (holds(Button::Select) || mode == View::Events) {
+        selectPad(index);
+        eventAt = -1;
+        if (!isKit(current))
+            here().notes = {noteOf(index)}, here().played = true;
+        return;
+    }
+    if (holds(Button::Mute)) {
+        if (isKick(current)) {
+            engine().togglePadMute(index);
+            host.changed();
+        }
+        return;
+    }
+    if (holds(Button::Solo)) {
+        if (isKick(current))
+            engine().setTrackSolo(index, !engine().trackData(index).solo);
+        return;
+    }
+    if (holds(Button::Duplicate)) {
+        if (!isKick(current)) {
+            say("Ici un pad est une note. DUPLICATE copie les sons d'un KICK, ou une lettre entière.", 4.);
+            return;
+        }
+        if (duplicateFrom < 0) {
+            duplicateFrom = index;
+            duplicateTrack = -1;
+            say("Pad " + std::to_string(index + 1) + " : maintenant sa nouvelle place.");
+        } else
+            copyPad(std::exchange(duplicateFrom, -1), index);
+        return;
+    }
+    if (tracks[size_t(current)].loop.on) {
+        say("Cette lettre joue un bounce : pas de notes ici.");
+        return;
+    }
+    if (pads == PadMode::Step) {
+        if (frozen()) {
+            sleeping();
+            return;
+        }
+        if (writable())
+            stepPad(index);
         return;
     }
     if (frozen()) {
-        say("Piste gelée. LOCK + " + letterOf(current) + " pour la rouvrir.");
+        sleeping();
         return;
     }
     const int sound = sixteenVelocities ? chosenPad : index;
@@ -2574,28 +2059,28 @@ void Facade::pressPad(int index, int velocity) {
     if (pads == PadMode::Pads && isKick(current)) {
         padNotes = false;
         selectPad(sound);
-        if (mode == View::Plug && depth == TrackLevel && stop == 0) {
+        if (base() == View::Plug && depth == TrackLevel && stop == 0) {
             depth = PadLevel; // its settings come under the fingers
             page = 0;
         }
-        if (mode == View::Mixer)
+        if (base() == View::Mixer)
             mixerPage = sound / 8;
         auto& note = held[size_t(index)];
         note.active = true;
         note.padPlayed = sound;
-        if (down[size_t(Button::NoteRepeat)] || shown->noteRepeat) {
+        if (repeats()) {
             note.repeatPad = sound;
             engine().setNoteRepeat(true, false);
             engine().setRepeatVoice(sound, 0, true, velocity);
         } else if (!alreadySounds)
             engine().triggerVelocity(sound, 0, velocity);
-        if (recordArmed && engine().recordHit(sound, -1, 16, velocity))
+        if (recordArmed && writable() && engine().recordHit(sound, -1, 16, velocity))
             host.changed();
         return;
     }
     if (pads == PadMode::Pads) { // a kit of a cartridge
         selectPad(sound);
-        if (mode == View::Plug && depth == TrackLevel) { // the page of this pad
+        if (base() == View::Plug && depth == TrackLevel) { // the page of this pad
             const auto all = stops();
             const auto name = "PAD " + std::to_string(sound + 1);
             for (size_t at = 0; at < all.size(); ++at)
@@ -2628,13 +2113,14 @@ void Facade::playNotes(int index, const MelodyNotes& notes, int velocity) {
         heldOrder.push_back(index);
     note.active = true;
     const int source = sequence().melodySourceTrack();
-    if (down[size_t(Button::NoteRepeat)]) {
+    const bool writes = recordArmed && writable();
+    if (repeats()) {
         engine().setNoteRepeat(true, true);
         note.arpeggio = notes;
         note.generation = engine().holdArpeggioNotes(source, notes, velocity);
         return;
     }
-    note.notes = engine().pressMelodyNotes(source, notes, sequence().rootNote, velocity, 16, recordArmed);
+    note.notes = engine().pressMelodyNotes(source, notes, sequence().rootNote, velocity, 16, writes);
     if (std::any_of(note.notes.begin(), note.notes.end(), [](const auto& key) { return key.sequence >= 0; }))
         host.changed();
 }
@@ -2657,6 +2143,8 @@ void Facade::releasePad(int index) {
     note = {};
 }
 void Facade::eraseWhilePlaying(int index) {
+    if (patternHere() < 0 || !writable())
+        return;
     remember();
     const int last = sequence().bars * Steps - 1;
     int count = 0;
@@ -2748,6 +2236,27 @@ void Facade::editStep(int step, const std::function<void(StepEvent&)>& job) {
     host.changed();
 }
 void Facade::shiftPad(int index) {
+    if (base() == View::Sampling && sampleTab == 1 && index < 4) { // a sample goes back one edit
+        std::string error;
+        if (index % 2)
+            say("Rien à refaire sur un sample.");
+        else
+            say(engine().undoSampleEdit(samplePad(), error) ? "Sample comme avant." : error, 3.);
+        slices = {};
+        stale = true;
+        host.changed();
+        return;
+    }
+    if (!used(current) || (index > 3 && patternHere() < 0)) {
+        say("Aucun pattern ici. PATTERN + un pad en choisit un.");
+        return;
+    }
+    if (index > 3 && frozen()) {
+        sleeping();
+        return;
+    }
+    if (index > 3 && (index < 12 || melodic()) && !writable())
+        return;
     const auto shiftNotes = [&](int semitones) {
         remember();
         editEvents([&](int, int& note, StepEvent&) { note += semitones; }, true);
@@ -2799,29 +2308,25 @@ void Facade::shiftPad(int index) {
         say("Notes effacées. SHIFT + pad 1 pour revenir.");
         return;
     case 9:
+        clearPatternMotion();
         rack.editMotion(current, [&](TrackMotion& motion) {
-            motion.locks[size_t(shown->sequence)].clear();
             for (auto& curve : motion.curves)
-                if (!curve.locked)
-                    curve.on = false;
+                curve = {};
         });
-        for (int step = 0; step < sequence().bars * Steps; ++step)
-            for (int pad = 0; pad < Pads; ++pad)
-                engine().clearPadLocks(shown->sequence, step, pad);
         host.changed();
-        say("Mouvements effacés : réglages par pas vidés, courbes éteintes.");
+        say("Automation effacée.");
         return;
     case 10:
-        duplicateFrom = shown->sequence;
+        copiedTrack = current;
+        copiedPattern = shown->sequence;
         say("Pattern copié. SHIFT + pad 12 pour le coller.");
         return;
     case 11:
-        if (duplicateFrom < 0 || duplicateFrom == shown->sequence)
-            say("Copie d'abord un pattern : SHIFT + pad 11.");
+        if (copiedTrack != current || copiedPattern < 0 || copiedPattern == shown->sequence)
+            say("Copie d'abord un pattern de cette piste : SHIFT + pad 11.");
         else {
             remember();
-            engine().copySequence(duplicateFrom, shown->sequence);
-            host.changed();
+            copyPattern(copiedPattern, shown->sequence);
             say("Pattern collé.");
         }
         return;
@@ -2884,26 +2389,14 @@ void Facade::editEvents(const std::function<void(int, int&, StepEvent&)>& job, b
     stale = true;
     host.changed();
 }
-void Facade::patternPad(int index) {
-    engine().queueSequence(index);
-    stale = true;
-    say("Piste " + letterOf(current) + " : pattern " + std::to_string(index + 1) + (shown->playing ? " à la fin de la mesure." : "."), 1.5);
-}
-void Facade::queueAll(int index) {
-    index = std::clamp(index, 0, Sequences - 1);
-    for (int track = 0; track < Tracks; ++track)
-        if (used(track))
-            rack.engine(track).queueSequence(index);
-    stale = true;
-    say("Scène " + std::to_string(index + 1) + (shown->playing ? " à la fin de la mesure." : "."), 1.5);
-}
 void Facade::remember(bool always) {
     const auto now = Clock::now();
-    if (!always && now - rememberedAt < std::chrono::seconds(1)) {
+    if (!always && !undone.empty() && now - rememberedAt < std::chrono::seconds(1)) {
         rememberedAt = now;
         return; // the same gesture
     }
     rememberedAt = now;
+    writable();
     EditTarget target;
     target.scope = EditScope::Sequence;
     target.sequence = shown->sequence;
@@ -2928,6 +2421,8 @@ void Facade::undo(std::deque<Undo>& from, std::deque<Undo>& to) {
     to.push_back({item.track, item.sequence, where.captureEdit(target)});
     std::string error;
     where.applyEdit(target, item.contents.get(), error);
+    if (timeline.scenes[size_t(timeline.scene)].patterns[size_t(item.track)] == NoPattern)
+        rack.choosePattern(item.track, item.sequence);
     say(error.empty() ? (&from == &undone ? "Annulé." : "Refait.") : error);
     stale = true;
     host.changed();
@@ -2936,20 +2431,7 @@ void Facade::applyVariation() {
     remember();
     std::mt19937 random(++seed * 7919u);
     std::uniform_real_distribution<double> chance(0., 1.);
-    if (variationKind == 2 && isKick(current) && !melodic()) {
-        const int from = shown->sequence;
-        // Written over a copy: createDrumVariation wants another pattern.
-        const int spare = from == Sequences - 1 ? Sequences - 2 : Sequences - 1;
-        EditTarget target;
-        target.scope = EditScope::Sequence;
-        target.sequence = spare;
-        const auto kept = engine().captureEdit(target);
-        std::string error;
-        if (engine().createDrumVariation(from, spare, chosenPad, 1 + int(variation[4] * 3.99), seed))
-            engine().copySequence(spare, from);
-        engine().applyEdit(target, kept.get(), error);
-        say("Variation de " + padName(chosenPad) + ". ANNULER pour revenir.");
-    } else if (variationKind == 1) { // other notes, with the density of the knob
+    if (variationKind == 1) { // other notes, with the density of the knob
         for (const auto& place : eventPlaces())
             engine().deleteStepEvent(chosenPad, place.step, melodic(), place.note);
         const auto& scale = scales()[size_t(here().scale)].steps;
@@ -2961,8 +2443,6 @@ void Facade::applyVariation() {
                 continue;
             StepEvent event;
             event.velocity = std::clamp(int(127. * (variation[0] + (variation[1] - variation[0]) * chance(random))), 1, 127);
-            event.probability = chance(random) < variation[5] ? 60 : 100;
-            event.ratchet = chance(random) < variation[6] ? 2 + int(chance(random) * 2.) : 1;
             const int note = !tuned ? (melodic() ? 36 + chosenPad : chosenPad)
                                     : base + scale[size_t(chance(random) * double(scale.size())) % scale.size()] +
                                           (chance(random) < .2 ? 12 : 0);
@@ -2982,156 +2462,13 @@ void Facade::applyVariation() {
 }
 
 // Curves --------------------------------------------------------------------------------------------------------------
-Curve Facade::laneCurve() const {
-    return rack.motion(current).curves[size_t(lane)];
-}
-void Facade::editLane(const std::function<void(Curve&)>& job) {
-    const bool aimed = bool(laneCurve().target);
-    rack.editMotion(current, [&](TrackMotion& motion) { job(motion.curves[size_t(lane)]); });
-    if (const auto target = laneCurve().target; target && !aimed && laneCurve().data)
-        say("Cette ligne bouge : " + targetLabel(target) + ". CIBLE en choisit un autre.");
-    host.changed();
-}
-void Facade::touchCurve(double value) {
-    if (laneCurve().locked) {
-        say("Ligne verrouillée. VERROU pour la rouvrir.");
-        return;
-    }
-    const double bars = laneCurve().bars;
-    const auto target = usualTarget();
-    editLane([&](Curve& curve) {
-        CurveData data;
-        if (curve.data)
-            data = *curve.data;
-        else
-            data.fill(.5f);
-        if (shown->playing) {
-            const int at = int(patternPhase(bars) * CurvePoints) % CurvePoints;
-            const int from = recordingLane == lane ? point : at;
-            for (int index = from, guard = 0; guard < CurvePoints / 2; index = (index + 1) % CurvePoints, ++guard) {
-                data[size_t(index)] = float(value);
-                if (index == at)
-                    break;
-            }
-            point = at;
-            recordingLane = lane;
-        } else
-            setCurvePoint(data, point / 16, value);
-        if (!curve.target)
-            curve.target = target;
-        curve.words.clear();
-        curve.data = std::make_shared<const CurveData>(data);
-    });
-}
-void Facade::curvePad(int index) {
-    if (curveTab == 3) {
-        if (index < CurveLanes)
-            lane = index;
-        else if (index < 2 * CurveLanes) {
-            lane = index - CurveLanes;
-            editLane([](Curve& curve) { curve.on = !curve.on; });
-        }
-        return;
-    }
-    if (curveTab == 0) {
-        point = index * 16;
-        return;
-    }
-    if (laneCurve().locked) {
-        say("Ligne verrouillée. VERROU pour la rouvrir.");
-        return;
-    }
-    const auto target = usualTarget();
-    if (curveTab == 1) {
-        editLane([&](Curve& curve) {
-            curve.data = std::make_shared<const CurveData>(curveShape(index));
-            curve.words.clear();
-            curve.on = true;
-            if (!curve.target)
-                curve.target = target;
-        });
-        return;
-    }
-    editLane([&](Curve& curve) {
-        const auto removeLast = [&] {
-            const auto space = curve.words.find_last_of(' ');
-            curve.words = space == std::string::npos ? "" : curve.words.substr(0, space);
-        };
-        if (index < CurveWords) {
-            if (curve.words.size() < 200)
-                curve.words += (curve.words.empty() ? "" : " ") + std::string(curveWord(index));
-        } else if (index == 12) {
-            if (curve.data)
-                curve.data = std::make_shared<const CurveData>(varyCurve(*curve.data, .25, ++seed));
-            return;
-        } else if (index == 13)
-            removeLast();
-        else if (index == 14)
-            curve.words.clear();
-        CurveData data;
-        if (curveFromWords(curve.words, data)) {
-            curve.data = std::make_shared<const CurveData>(data);
-            curve.on = true;
-            if (!curve.target)
-                curve.target = target;
-        }
-    });
-}
-// Two states of the machine; only what differs goes in the scenes.
-void Facade::captureScene(int side) {
-    if (side < 0 || side > 3)
-        return;
-    if (side >= 2) {
-        rack.editMotion(current, [&](TrackMotion& motion) {
-            if (side == 2)
-                motion.scenes[size_t(motion.sceneA)] = {};
-            motion.scenes[size_t(motion.sceneB)] = {};
-        });
-        captured = {};
-        say("Scènes vidées.");
-        return;
-    }
-    auto& values = captured[size_t(side)];
-    values.clear();
-    for (int slot = -1; slot < ChainSlots; ++slot)
-        if (const auto device = rack.device(current, slot))
-            for (const auto& one : device->pages())
-                for (const int parameter : one.parameters)
-                    if (parameter >= 0)
-                        values.push_back({{device->uid(), parameter}, device->get(parameter)});
-    values.push_back({{StripTarget, 0}, rack.targetBase(current, {StripTarget, 0})});
-    values.push_back({{StripTarget, 1}, rack.targetBase(current, {StripTarget, 1})});
-    if (captured[0].empty() || captured[1].empty()) {
-        say(side ? "Scène B retenue. Change le son, puis RETENIR A." : "Scène A retenue. Change le son, puis RETENIR B.", 4.);
-        return;
-    }
-    int count = 0;
-    rack.editMotion(current, [&](TrackMotion& motion) {
-        MotionScene a, b;
-        for (const auto& first : captured[0])
-            for (const auto& second : captured[1])
-                if (first.target == second.target && std::abs(first.value - second.value) > 1e-4 && a.values.size() < 48) {
-                    a.values.push_back(first);
-                    b.values.push_back(second);
-                }
-        count = int(a.values.size());
-        motion.scenes[size_t(motion.sceneA)] = a;
-        motion.scenes[size_t(motion.sceneB)] = b;
-    });
-    say(std::to_string(count) + " réglages glissent de A à B. Pose le doigt sur la bande tactile.", 4.);
-    stripRole = Button::Perform;
-    host.changed();
-}
 
 // Tempo -----------------------------------------------------------------------------------------------------------------
 void Facade::changeTempo(double tempo) {
     tempo = std::clamp(tempo, 40., 240.);
     rack.conductor().setTempo(tempo);
     stale = true;
-    int old = 0;
-    for (int track = 0; track < Tracks; ++track)
-        old += tracks[size_t(track)].frozen;
-    say("Tempo : " + decimal(tempo, 1) + (old ? ". Les pistes gelées sont à regeler." : ""), 2.);
+    say("Tempo : " + decimal(tempo, 1), 2.);
     host.changed();
 }
 void Facade::tapTempo() {
@@ -3153,21 +2490,29 @@ void Facade::tick() {
     if (const auto message = rack.service(); !message.empty()) {
         say(message, 5.);
         stale = true;
-        if (tracks[size_t(current)].frozen != rack.track(current).frozen)
+        const auto now = rack.track(current);
+        if (tracks[size_t(current)].frozen != now.frozen || tracks[size_t(current)].loop.on != now.loop.on)
             stop = page = 0;
+        host.changed();
+        takes = host.takes();
+        slices = {};
     }
     // Another oscillator or another brick changes the pages.
     if (const auto now = Clock::now(); now - pagesReadAt > std::chrono::milliseconds(150)) {
         pagesReadAt = now;
-        if (depth == TrackLevel && used(current) && mode != View::Machine)
+        if (depth == TrackLevel && used(current) && base() != View::Machine)
             if (const auto item = stopHere(); item.device && item.device->refreshPages())
                 stopHere();
     }
     read();
-    if (follow && shown->playing && shown->playBar != shown->viewBar && shown->playBar < sequence().bars) {
+    if (follow && heldStep < 0 && shown->playing && shown->playBar != shown->viewBar && shown->playBar < sequence().bars) {
         engine().setViewBar(shown->playBar);
         stale = true;
     }
+    if (replacing && recordArmed && shown->playing)
+        replaceAhead();
+    else
+        replacedTo = -1;
     if (!words.empty() && Clock::now() > wordsUntil)
         words.clear();
 }

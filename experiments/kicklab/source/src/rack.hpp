@@ -107,7 +107,7 @@ struct SongData {
     int scene = 0, section = 0;
     bool songMode = false, loop = true;
     int loopFirst = 0, loopLast = 1 << 20;
-    double grid = 4.; // quarter notes: where a change lands, 0 at once
+    double grid = 4.; // quarter notes: where a change lands, 0 at once, below 0 the end of the scene
 };
 struct SongPlace {
     int queuedScene = -1, queuedSection = -1;
@@ -231,6 +231,8 @@ public:
     void chooseSection(int section); // in Song
     void choosePattern(int track, int pattern); // NoPattern: the track rests in this scene
     void setSongMode(bool on);
+    void play(bool on);  // a Song that ended starts again
+    void halt();         // STOP: what waited for the grid is there at the next start
     void restartSong(); // back to the start of the scene, or of the loop of the Song
     // A pattern to write in: the one of the scene, else the first free one.
     int ensurePattern(int track);
@@ -242,6 +244,8 @@ public:
     void copyScene(int from, int to);
     bool exportAudio(const std::string& path, bool song, std::string& error);
     void shareKits();
+    // The instrument, its chain, its curves and its mix on another letter; its patterns too when `notes`.
+    bool duplicateTrack(int from, int to, bool notes, std::string& error);
 
     // The recorder. One take at a time.
     void setFolders(const std::string& bounces, const std::string& takes);

@@ -46,6 +46,7 @@ public:
         SaveProject,
         SaveProjectAs,
         ExportSong,
+        ExportScene,
         ExportTracks,
         LeaveProgram,
         PowerOff
@@ -55,9 +56,10 @@ public:
     virtual bool fileJob(FileJob, const std::string& = {}) { return false; } // a path for OpenProject
     virtual std::vector<HostPlace> projects() { return {}; }
     virtual std::vector<HostPlace> places() { return {}; }     // where the samples are: USB key, SD card, library
-    virtual std::string recipeFolder() { return {}; }
     virtual std::string sampleFolder() { return {}; }          // the root of the relative paths of a kit
-    virtual void sampling(int /*track*/, int /*pad*/) {}       // records and cuts a sample
+    virtual std::string takeFolder() { return {}; }            // the sampler writes there
+    virtual std::vector<HostPlace> takes() { return {}; }      // the oldest first
+    virtual bool removeTake(const std::string&) { return false; }
     virtual std::vector<HostSetting> settings(int /*tab*/) { return {}; }
     virtual void showNow() {} // draws at once, before a long job
     virtual std::string leaveName() { return "Quitter LABS ONE"; }
@@ -74,20 +76,28 @@ public:
         Machine,
         Channel,
         Mixer,
-        Step,
-        Curves,
+        Pads,
         Keys,
         Chords,
+        Step,
+        Bounce,
         Browser,
-        Arranger,
+        Arranger, // Ideas and Song
+        Macro,
+        File,
+        Settings,
+        Sampling,
+        Grid,
+        // Shown while their button is held, or pinned with Button 1.
         Scene,
         Pattern,
         Events,
         Variation,
-        Pages,
-        Macro,
-        File,
-        Settings,
+        Repeat,
+        Mute,
+        Select,
+        Duplicate,
+        Length,
         Count
     };
     enum class PadMode {
@@ -135,6 +145,8 @@ public:
     std::string help();
 
     View view() const { return mode; }
+    bool pinnedPage() const { return pinned; }
+    std::string exitHint() const; // written on every page but the two of the start
     PadMode padMode() const { return pads; }
     int track() const { return current; }
     int selectedPad() const { return chosenPad; }
@@ -173,8 +185,6 @@ private:
             Tiles,
             Grid,
             Strips,
-            Curve,
-            Lanes,
             Bars,
             Wave
         } type = Nothing;
@@ -186,13 +196,13 @@ private:
         std::vector<double> meters;     // Strips
         std::vector<std::vector<int>> cells; // Grid: 0 empty, 1 note, 2 note with a condition
         int playing = -1, columns = Steps, picture = 0;
-        std::vector<CurveData> curves;
+        std::vector<double> marks; // Wave
         double from = 0., to = 1.;
     };
     struct Screens {
         std::array<std::string, 8> soft;
         unsigned lit = 0, off = 0;
-        std::string left, leftInfo, right, rightInfo;
+        std::string left, leftInfo, right, rightInfo, exit;
         std::array<Panel, 2> panels;
         Knobs knobs;
         std::string help;
@@ -201,6 +211,7 @@ private:
     // One place of the chain that the encoder visits.
     struct Stop {
         enum Kind {
+            Audio,   // a bounce
             Kit,     // KICK as a whole
             PadPage, // the sound of a pad
             Insert,  // one of its four effects
@@ -236,10 +247,15 @@ private:
     std::array<TrackSettings, Tracks> tracks{};
     std::array<TrackStatus, Tracks> status{};
     bool stale = true;
-    View mode = View::Plug, before = View::Plug;
+    SongData timeline;
+    SongPlace place;
+    View mode = View::Plug, below = View::Plug, homeView = View::Plug;
+    Button holder = Button::Count; // whose page is shown
+    bool pinned = false;
     PadMode pads = PadMode::Pads;
     int current = 0, depth = TrackLevel, stop = 0, page = 0, chosenPad = 0;
-    bool shift = false, lockLatch = false, recordArmed = false, follow = false, usedHold = false;
+    bool shift = false, recordArmed = false, follow = false, usedHold = false, autoLatch = false, armedBefore = false, replacing = false;
+    int replacedTo = -1, strummed = -1;
     std::array<bool, int(MidiCommandTarget::Count)> down{};
     std::array<double, 8> travel{};
     int touched = -1;
@@ -262,17 +278,45 @@ private:
     int roleTrack = -1;
     std::vector<std::chrono::steady_clock::time_point> taps;
     // Steps
-    int stepTab = 0;
     StepEvent draft{100, 100};
     int heldStep = -1; // absolute
     bool heldStepWasThere = false, heldStepUsed = false;
     // Lists
-    int listAt = 0, shelfAt = 0, familyAt = 0, placeAt = 0, eventAt = -1, songAt = 0, settingsTab = 0, settingAt = 0,
-        projectAt = 0, fileSide = 0, macroAt = 0, mixerPage = 0, arrangerTab = 0, variationKind = 0, layerAt = 0;
-    bool mixerPads = false, mixerPan = false, byFamily = false, listenAlways = true, repeatWasOn = false;
-    int duplicateFrom = -1;
-    // Curves
-    int curveTab = 0, lane = 0, point = 0;
+    int listAt = 0, shelfAt = 0, familyAt = 0, placeAt = 0, eventAt = -1, settingsTab = 0, settingAt = 0, projectAt = 0, fileSide = 0,
+        macroAt = 0, mixerPage = 0, variationKind = 0, layerAt = 0, sceneBank = 0;
+    bool mixerPads = false, mixerPan = false, listenAlways = true, append = false, copyNotes = true;
+    int duplicateFrom = -1, duplicateTrack = -1, copiedTrack = -1, copiedPattern = -1;
+    // Note Repeat
+    struct Repeat {
+        int rate = 2;
+        bool triplet = false;
+    };
+    std::array<Repeat, 4> presets{{{0, false}, {1, false}, {2, false}, {3, false}}};
+    int repeatPreset = 2;
+    bool repeatLock = false;
+    // LOCK
+    struct Kept {
+        bool on = false;
+        std::array<bool, Tracks> used{};
+        std::array<double, Tracks> levels{}, pans{};
+        std::array<std::vector<SceneValue>, Tracks> values;
+        std::array<std::array<PadEdit, Pads>, Tracks> edits;
+    } snapshot;
+    // Bounce and Sampling
+    int bounceBars = 2;
+    int sampleTab = 0, samplePage = 0, takeAt = 0, editAt = 0, zoom = 0;
+    int recSource = 0, recInput = 0, recMode = 0, recThreshold = -30, recBars = 2;
+    bool recMonitor = false, sliceTarget = false, sliceHere = false;
+    int sliceMode = 0, sliceSense = 24, sliceCount = 8, sliceGrid = 8;
+    double scroll = 0.;
+    std::vector<HostPlace> takes;
+    struct Slices {
+        std::string path;
+        std::shared_ptr<const Engine::PreviewSample> sound;
+        std::vector<double> cuts;
+        std::array<double, 6> key{};
+        int at = 0;
+    } slices;
     // The effect that is only tried
     struct Trial {
         int track = -1, slot = -1;
@@ -303,10 +347,9 @@ private:
     uint32_t seed = 1;
     std::array<std::chrono::steady_clock::time_point, Pads> flashes{};
     std::chrono::steady_clock::time_point pagesReadAt{};
-    int recordingLane = -1, macroKnob = -1;
+    int recordingLane = -1, macroKnob = -1, point = 0;
     MotionTarget lastTarget;
     std::string lastName;
-    std::array<std::vector<SceneValue>, 2> captured;
     double macroStart = 0.;
 
     // Reading --------------------------------------------------------------------
@@ -356,7 +399,15 @@ private:
     Screens channel();
     Screens mixer();
     Screens steps();
-    Screens curves();
+    Screens padsPage();
+    Screens bouncePage();
+    Screens repeatPage();
+    Screens mutePage();
+    Screens selectPage();
+    Screens duplicatePage();
+    Screens lengthPage();
+    Screens gridPage();
+    Screens sampling();
     Screens keyboard();
     Screens chords();
     Screens browser();
@@ -365,18 +416,74 @@ private:
     Screens pattern();
     Screens events();
     Screens variations();
-    Screens pagesOnPads();
     Screens macros();
     Screens filePage();
     Screens settingsPage();
     Panel chainPanel();
     Panel picturePanel(const Stop& stop, const Knobs& knobs);
     Panel noteGrid();
+    static Panel tiles(const std::function<void(int pad, Row& row, uint32_t& colour)>& job);
+    Panel soundTiles();
+    Panel trackTiles();
+    Panel sceneTiles(int bank);
+    Panel sectionTiles(int bank);
+    Panel sceneLines(int scene);
+    Panel songLines();
+    std::string patternText(int track, int scene) const;
     static Panel list(std::vector<Row> rows, int selected);
 
     // Actions -------------------------------------------------------------------------
+    // One page underneath, at most one held page over it: there is always one way back.
     void open(View next);
+    void toggle(View next);
     void leave(View next);
+    void home();
+    void hold(Button target);
+    void unhold();
+    void released(Button target);
+    static View viewOf(Button target);
+    View base() const { return holder == Button::Count ? mode : below; }
+    bool holds(Button target) const { return down[size_t(target)] || (pinned && holder == target); }
+    void padPage(PadMode wanted, View view);
+    void recordKey();
+    void lockKey();
+    void sleeping();
+    void endRepeat();
+    bool repeats() const;
+    void setRepeat(int rate, int unit);
+    std::string repeatText(int preset) const;
+    int patternHere() const; // of this track in the scene, NoPattern: it rests
+    bool writable();
+    void choosePattern(int index);
+    void copyPattern(int from, int to);
+    void clearPatternMotion();
+    void patternKey(int index);
+    void setLength(int bars);
+    void copyPad(int from, int to);
+    void copyTrack(int track);
+    void forget(int track);
+    void replaceAhead();
+    int sceneBanks() const;
+    void scenePad(int index);
+    void sceneKey(int index);
+    static constexpr int GridChoices = 7;
+    int gridAt() const;
+    void chooseGrid(int index);
+    int audioTrack() const;
+    void bounceKey(int index);
+    bool takesSamples() const;
+    int samplePad() const;
+    int samplingPages() const;
+    RecordOrder takeOrder() const;
+    void setInput();
+    void refreshSample();
+    std::pair<double, double> sliceAt(int index) const;
+    void playSlice(int index);
+    void loadTake(int way);
+    void samplingKey(int index);
+    void samplingKnob(int index, int way);
+    void applySlices();
+    std::vector<std::string> effectFamilies() const;
     void soft(int index);
     void arrow(Button way);
     void push();
@@ -396,15 +503,12 @@ private:
     void readSounds();
     void tryEntry(int way);
     void loadEntry();
-    void freezeTrack(int track);
     void pressPad(int pad, int velocity);
     void releasePad(int pad);
     void playNotes(int pad, const MelodyNotes& notes, int velocity);
     void stepPad(int pad);
     void stepReleased();
     void shiftPad(int pad);
-    void curvePad(int pad);
-    void patternPad(int pad);
     void remember(bool always = true);
     void undo(std::deque<Undo>& from, std::deque<Undo>& to);
     void adoptNote();
@@ -419,19 +523,10 @@ private:
     void applyVariation();
     void tapTempo();
     void changeTempo(double tempo);
-    void saveRecipe();
-    void captureScene(int side);
-    std::vector<MotionTarget> targetChoices();
-    MotionTarget nextTarget(MotionTarget now, int way);
-    MotionTarget usualTarget(); // of a new curve: the last knob, a filter, or the level
     std::string targetLabel(MotionTarget target);
-    void queueAll(int index);
     void selectPad(int pad);
     void setPadMode(PadMode next);
     void eraseWhilePlaying(int pad);
-    Curve laneCurve() const;
-    void editLane(const std::function<void(Curve&)>& job);
-    void touchCurve(double value);
     double patternPhase(double bars) const;
     int padsOfPattern(int index) const; // 0 empty, 1 filled
     static bool filled(const SequenceData& pattern);

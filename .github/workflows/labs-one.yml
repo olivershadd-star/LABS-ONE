@@ -3,7 +3,7 @@ name: LABS ONE
 on:
   workflow_dispatch:
   push:
-    branches: [main, "labs-one-*"]
+    branches: [socle]
 
 permissions:
   contents: read
@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        systeme: [ubuntu-22.04, windows-2022]
-        machine: [swarm, granit, morphor, sxt, modular, bbd, rmc7, anksfx, platines, briques, bbdbriques]
+        systeme: [ubuntu-22.04]
+        machine: [swarm, morphor]
     name: ${{ matrix.machine }} (${{ matrix.systeme }})
     runs-on: ${{ matrix.systeme }}
     timeout-minutes: 90
@@ -48,83 +48,6 @@ jobs:
           path: cartouches/
           if-no-files-found: error
           retention-days: 3
-
-  windows:
-    needs: cartouches
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release --parallel 4
-      - run: ctest --test-dir build -C Release --output-on-failure
-      - name: Try the interface
-        shell: pwsh
-        run: |
-          $folder = "build/incremental-port/Release"
-          $process = Start-Process "$folder/LabsOne.exe" -ArgumentList "--smoke-test" -PassThru -Wait
-          if (Test-Path "$folder/smoke-trace.txt") { Get-Content "$folder/smoke-trace.txt" }
-          if ($process.ExitCode -ne 0) { throw "LABS ONE exited with $($process.ExitCode)" }
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: cartouche-Windows-*
-          path: cartouches
-          merge-multiple: true
-      - name: Play every machine and every effect
-        shell: pwsh
-        run: |
-          Copy-Item experiments/kicklab/source/cartouches/*.txt cartouches/
-          Get-ChildItem cartouches
-          cmake --build build --config Release --parallel 4 --target LabsOne-Device-Test
-          if ($LASTEXITCODE) { exit 1 }
-          $folder = "build/incremental-port/Release"
-          & "$folder/LabsOne-Device-Test.exe" cartouches essais
-          if ($LASTEXITCODE) { throw "code $LASTEXITCODE" }
-          & "$folder/LabsOne-Facade-Test.exe" cartouches experiments/kicklab/source/demo-kit essais-facade 4000
-          if ($LASTEXITCODE) { throw "code $LASTEXITCODE" }
-      - name: Assemble
-        shell: pwsh
-        run: |
-          $package = "dist/LABS-ONE-Windows-x64"
-          $source = "experiments/kicklab/source"
-          New-Item -ItemType Directory -Force "$package/demo-kit", "$package/profiles", "$package/Licences" | Out-Null
-          Copy-Item build/incremental-port/Release/LabsOne.exe, demo/LABS-ONE-Demo.labsone "$package/"
-          Copy-Item cartouches "$package/cartouches" -Recurse
-          Copy-Item "$source/demo-kit/*.wav" "$package/demo-kit/"
-          Copy-Item experiments/kicklab/profiles/README.txt "$package/profiles/"
-          Copy-Item LABS-ONE.md "$package/Lire-moi.md"
-          Copy-Item "$source/LICENSE" "$package/Licences/LABS-ONE-AGPL.txt"
-          Copy-Item NOTICES.md "$package/Licences/"
-          Copy-Item "$source/vendor/modular/THIRD_PARTY_NOTICES.md" "$package/Licences/Modular.md"
-          Copy-Item "$source/vendor/modular/third_party/surge/licenses" "$package/Licences/Surge" -Recurse
-          Copy-Item "$source/vendor/AudIO/airwindows/LICENSE" "$package/Licences/Airwindows-MIT.txt"
-      - name: Open the package as the user does
-        shell: powershell
-        run: |
-          Copy-Item dist/LABS-ONE-Windows-x64 essai -Recurse
-          & experiments/kicklab/source/tests/fenetre-windows.ps1 "$pwd/essai/LabsOne.exe" "$pwd/photos"
-      - name: Small copies of the pictures in the log of a trial
-        if: always() && github.ref != 'refs/heads/main'
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem photos/*.png) {
-            $b = [System.Drawing.Image]::FromFile($f.FullName)
-            $s = New-Object System.Drawing.Bitmap($b, 800, [int](800 * $b.Height / $b.Width))
-            $m = New-Object System.IO.MemoryStream
-            $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-            "PHOTO $($f.Name) " + [Convert]::ToBase64String($m.ToArray())
-          }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: photos-windows
-          path: photos/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LABS-ONE-Windows-x64
-          path: dist/LABS-ONE-Windows-x64/
-          if-no-files-found: error
 
   maschine-plus:
     needs: cartouches
@@ -269,11 +192,10 @@ jobs:
           path: dist/LABS-ONE-Maschine-Plus/
           if-no-files-found: error
 
-  # A new version number on main is published once both versions have passed
-  # their tests, as for KINETAKT and RMC7.
+  # A trial for Maschine+: it does not take the place of the last version.
   release:
-    if: github.ref == 'refs/heads/main'
-    needs: [windows, installeur]
+    if: github.ref == 'refs/heads/socle'
+    needs: installeur
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -281,9 +203,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: LABS-ONE-*
-          path: packages
-      - name: Publish both ZIP files
+          name: LABS-ONE-Maschine-Plus
+          path: packages/LABS-ONE-Maschine-Plus
+      - name: Publish the ZIP file
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -295,6 +217,6 @@ jobs:
             exit 0
           fi
           cd packages
-          for package in LABS-ONE-Windows-x64 LABS-ONE-Maschine-Plus; do zip -qr $package.zip $package; done
-          gh release create "$tag" LABS-ONE-Windows-x64.zip LABS-ONE-Maschine-Plus.zip \
-            --target "$GITHUB_SHA" --latest --title "LABS ONE $version" --notes-file ../NOTES-DE-VERSION.md
+          zip -qr LABS-ONE-Maschine-Plus.zip LABS-ONE-Maschine-Plus
+          gh release create "$tag" LABS-ONE-Maschine-Plus.zip --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "LABS ONE $version, essai pour Maschine+" --notes-file ../NOTES-DE-VERSION.md

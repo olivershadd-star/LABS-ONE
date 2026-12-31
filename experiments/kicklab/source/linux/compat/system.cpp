@@ -490,6 +490,7 @@ struct Alsa {
     int (*open)(void**, const char*, int, int) = nullptr;
     int (*setup)(void*, int, int, unsigned, unsigned, int, unsigned) = nullptr;
     long (*write)(void*, const void*, unsigned long) = nullptr;
+    long (*read)(void*, void*, unsigned long) = nullptr;
     int (*recover)(void*, int, int) = nullptr;
     int (*drop)(void*) = nullptr;
     int (*close)(void*) = nullptr;
@@ -503,7 +504,7 @@ struct Alsa {
             return f != nullptr;
         };
         ready = load(open, "snd_pcm_open") && load(setup, "snd_pcm_set_params") &&
-                load(write, "snd_pcm_writei") && load(recover, "snd_pcm_recover") &&
+                load(write, "snd_pcm_writei") && load(read, "snd_pcm_readi") && load(recover, "snd_pcm_recover") &&
                 load(drop, "snd_pcm_drop") && load(close, "snd_pcm_close");
     }
 };
@@ -576,6 +577,74 @@ struct compat::WaveOut {
             thread.join();
     }
 };
+// LABS_INPUT names another ALSA device than LABS_AUDIO.
+namespace {
+struct Capture {
+    std::thread thread;
+    std::atomic<bool> closing{false}, running{false};
+};
+Capture& capture() {
+    static Capture instance;
+    return instance;
+}
+} // namespace
+void compat::startCapture(std::function<void(const float*, int)> job) {
+    stopCapture();
+    const char* wanted = std::getenv("LABS_INPUT");
+    const std::string name = wanted && *wanted ? wanted : audioDevice();
+    if (name == "none" || name.rfind("raw:", 0) == 0 || !alsa().ready)
+        return;
+    auto& now = capture();
+    now.closing = false;
+    now.thread = std::thread([&now, name, job = std::move(job)] {
+        AvSetMmThreadCharacteristicsW(nullptr, nullptr);
+        constexpr int Frames = 256;
+        std::array<int32_t, Frames * 2> wide{};
+        std::array<int16_t, Frames * 2> narrow{};
+        std::array<float, Frames * 2> sound{};
+        while (!now.closing) {
+            void* pcm = nullptr;
+            bool deep = true;
+            // Formats of ALSA: 10 is S32_LE, 2 is S16_LE. A little more delay than the output is harmless here.
+            if (alsa().open(&pcm, name.c_str(), 1, 0) >= 0 && alsa().setup(pcm, 10, 3, 2, 48000, 1, 20000) < 0) {
+                deep = false;
+                if (alsa().setup(pcm, 2, 3, 2, 48000, 1, 20000) < 0) {
+                    alsa().close(pcm);
+                    pcm = nullptr;
+                }
+            }
+            now.running = pcm != nullptr;
+            int failures = 0;
+            while (pcm && !now.closing && failures < 20) {
+                const long read = alsa().read(pcm, deep ? static_cast<void*>(wide.data()) : narrow.data(), Frames);
+                if (read < 0) {
+                    ++failures;
+                    if (alsa().recover(pcm, int(read), 1) < 0)
+                        break;
+                    continue;
+                }
+                failures = 0;
+                for (long n = 0; n < read * 2; ++n)
+                    sound[size_t(n)] = deep ? float(wide[size_t(n)] / 2147483648.) : float(narrow[size_t(n)] / 32768.f);
+                job(sound.data(), int(read));
+            }
+            now.running = false;
+            if (pcm)
+                alsa().close(pcm);
+            for (int wait = 0; wait < 20 && !now.closing; ++wait) // the card was unplugged, or another program holds it
+                std::this_thread::sleep_for(Milliseconds(100));
+        }
+    });
+}
+void compat::stopCapture() {
+    auto& now = capture();
+    now.closing = true;
+    if (now.thread.joinable())
+        now.thread.join();
+}
+std::string compat::captureState() {
+    return capture().running ? "En marche" : "Aucune entrée";
+}
 UINT waveOutGetNumDevs() {
     return 1;
 }
